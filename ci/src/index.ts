@@ -131,12 +131,27 @@ export class Ci {
     const cargoGit = dag.cacheVolume("shitty-cargo-git");
     const cargoRegistry = dag.cacheVolume("shitty-cargo-registry");
     const cargoTarget = dag.cacheVolume("shitty-cargo-target");
+    const miseData = dag.cacheVolume("shitty-rust-mise-data");
+    const miseInstaller = dag.http(
+      "https://github.com/jdx/mise/releases/download/v2026.9.5/install.sh",
+    );
 
     return dag
       .container()
       .from("rust:1.98.1-bookworm")
       .withEnvVariable("DEBIAN_FRONTEND", "noninteractive")
       .withEnvVariable("CARGO_INCREMENTAL", "0")
+      .withEnvVariable("MISE_VERSION", "2026.9.5")
+      .withEnvVariable("MISE_INSTALL_FROM_GITHUB", "1")
+      .withEnvVariable("MISE_INSTALL_HELP", "0")
+      .withEnvVariable("MISE_INSTALL_MUSL", "1")
+      .withEnvVariable("MISE_INSTALL_PATH", "/usr/local/bin/mise")
+      .withEnvVariable("MISE_DATA_DIR", "/mise")
+      .withEnvVariable("MISE_CACHE_DIR", "/mise/cache")
+      .withEnvVariable(
+        "PATH",
+        "/mise/shims:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      )
       .withExec(["apt-get", "update", "-qq"])
       .withExec([
         "apt-get",
@@ -144,6 +159,8 @@ export class Ci {
         "-y",
         "-qq",
         "--no-install-recommends",
+        "ca-certificates",
+        "curl",
         "libayatana-appindicator3-dev",
         "libgtk-3-dev",
         "librsvg2-dev",
@@ -157,6 +174,13 @@ export class Ci {
       .withMountedCache("/usr/local/cargo/git", cargoGit)
       .withMountedCache("/usr/local/cargo/registry", cargoRegistry)
       .withMountedCache("/app/src-tauri/target", cargoTarget)
+      .withMountedCache("/mise", miseData)
+      .withFile("/tmp/install-mise.sh", miseInstaller)
+      .withExec(["/bin/sh", "/tmp/install-mise.sh"])
+      .withFile("/app/mise.toml", source.file("mise.toml"))
+      .withFile("/app/mise.lock", source.file("mise.lock"))
+      .withExec(["mise", "trust", "/app/mise.toml"])
+      .withExec(["mise", "install", "--locked", "zig"])
       .withDirectory("/app", source, { exclude: SOURCE_EXCLUDES });
   }
 
