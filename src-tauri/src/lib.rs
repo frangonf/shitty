@@ -1,0 +1,214 @@
+//! shitty — a mobile-first SSH terminal.
+//!
+//! Rust owns VT emulation, mode-aware input, SSH transport and terminal
+//! effects. Each Ghostty terminal lives on a dedicated actor thread; the web
+//! frontend only renders versioned binary snapshots and never parses escape
+//! bytes. See `docs/ADR-0001-architecture.md` for the full decision record.
+
+pub mod blocks;
+pub mod engine;
+pub mod osc;
+pub mod ssh;
+
+use engine::ghostty::{KeyInput, MouseInput};
+use engine::snapshot::Snapshot;
+use ssh::known_hosts::KnownHosts;
+use ssh::manager::SessionManager;
+use ssh::session::{ConnectOptions, SessionEvent};
+use tauri::Manager;
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AppInfo {
+    pub name: &'static str,
+    pub focus: &'static str,
+}
+
+pub fn app_info() -> AppInfo {
+    AppInfo {
+        name: "shitty",
+        focus: "ssh-terminal",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tauri::ipc::{InvokeResponseBody, IpcResponse};
+
+    use super::*;
+
+    #[test]
+    fn demo_snapshot_uses_raw_binary_ipc() {
+        let body = demo_snapshot().body().unwrap();
+        assert!(matches!(body, InvokeResponseBody::Raw(_)));
+    }
+}
+
+#[tauri::command]
+fn app_info_cmd() -> AppInfo {
+    app_info()
+}
+
+/// Synthetic snapshot so the renderer pipeline is demonstrable before the
+/// M1 engine bridge lands. Returns the binary format documented in
+/// `engine::snapshot`; the frontend decodes it with a mirrored decoder.
+#[tauri::command]
+fn demo_snapshot() -> tauri::ipc::Response {
+    tauri::ipc::Response::new(Snapshot::demo().encode())
+}
+
+#[tauri::command]
+async fn session_connect(
+    options: ConnectOptions,
+    events: tauri::ipc::Channel<SessionEvent>,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<u64, String> {
+    let (session_id, mut receiver) = manager
+        .connect(options)
+        .await
+        .map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = receiver.recv().await {
+            if events.send(event).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(session_id)
+}
+
+#[tauri::command]
+async fn session_frame(
+    session_id: u64,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<tauri::ipc::Response, String> {
+    manager
+        .frame(session_id)
+        .await
+        .map(tauri::ipc::Response::new)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_key(
+    session_id: u64,
+    input: KeyInput,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .key(session_id, input)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_text(
+    session_id: u64,
+    text: String,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .text(session_id, text)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_paste(
+    session_id: u64,
+    text: String,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .paste(session_id, text)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_focus(
+    session_id: u64,
+    focused: bool,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .focus(session_id, focused)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_mouse(
+    session_id: u64,
+    input: MouseInput,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .mouse(session_id, input)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_resize(
+    session_id: u64,
+    rows: u16,
+    cols: u16,
+    cell_width: u32,
+    cell_height: u32,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .resize(session_id, rows, cols, cell_width, cell_height)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_host_key_decision(
+    session_id: u64,
+    accept: bool,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .decide_host_key(session_id, accept)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_disconnect(
+    session_id: u64,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .disconnect(session_id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let known_hosts_path = app.path().app_data_dir()?.join("known-hosts.json");
+            let known_hosts = KnownHosts::load(&known_hosts_path)?;
+            app.manage(SessionManager::new(known_hosts, Some(known_hosts_path)));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info_cmd,
+            demo_snapshot,
+            session_connect,
+            session_frame,
+            session_key,
+            session_text,
+            session_paste,
+            session_focus,
+            session_mouse,
+            session_resize,
+            session_host_key_decision,
+            session_disconnect
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running shitty");
+}

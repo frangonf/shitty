@@ -1,0 +1,100 @@
+import { useState } from "react";
+
+import {
+  makeCharacterInput,
+  makeKeyInput,
+  type KeyInput,
+  type SpecialKeyKind,
+} from "./terminalInput";
+
+interface KeyBarProps {
+  onKey: (input: KeyInput) => void;
+}
+
+export function KeyBar({ onKey }: KeyBarProps) {
+  const [control, setControl] = useState(false);
+  const [alt, setAlt] = useState(false);
+
+  const send = (kind: SpecialKeyKind): void => {
+    onKey(makeKeyInput(kind, { control, alt }));
+    setControl(false);
+    setAlt(false);
+  };
+
+  const button =
+    "min-w-11 shrink-0 rounded bg-zinc-800 px-2 py-2 font-mono text-sm text-zinc-200 active:bg-zinc-700 select-none";
+
+  return (
+    <div
+      className="flex items-center gap-1 overflow-x-auto border-t border-zinc-800 bg-zinc-900 px-2 py-2"
+      role="toolbar"
+      aria-label="Terminal keys"
+    >
+      <button
+        type="button"
+        className={`${button} ${control ? "bg-amber-600 text-white" : ""}`}
+        aria-pressed={control}
+        onClick={() => setControl((value) => !value)}
+      >
+        Ctrl
+      </button>
+      <button
+        type="button"
+        className={`${button} ${alt ? "bg-amber-600 text-white" : ""}`}
+        aria-pressed={alt}
+        onClick={() => setAlt((value) => !value)}
+      >
+        Alt
+      </button>
+      <button type="button" className={button} onClick={() => send("escape")}>
+        Esc
+      </button>
+      <button type="button" className={button} onClick={() => send("tab")}>
+        Tab
+      </button>
+      <div className="min-w-2 flex-1" />
+      {(
+        [
+          ["arrowLeft", "←", "Arrow left"],
+          ["arrowDown", "↓", "Arrow down"],
+          ["arrowUp", "↑", "Arrow up"],
+          ["arrowRight", "→", "Arrow right"],
+        ] as const
+      ).map(([kind, label, ariaLabel]) => (
+        <button
+          key={kind}
+          type="button"
+          className={button}
+          onClick={() => send(kind)}
+          aria-label={ariaLabel}
+        >
+          {label}
+        </button>
+      ))}
+      <button
+        type="button"
+        className={button}
+        onClick={() => send("backspace")}
+        aria-label="Backspace"
+      >
+        ⌫
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={() => send("enter")}
+        aria-label="Enter"
+      >
+        ↵
+      </button>
+      <button
+        type="button"
+        className={button}
+        onClick={() => onKey(makeCharacterInput("c", { control: true }))}
+        aria-label="Ctrl+C"
+      >
+        ^C
+      </button>
+    </div>
+  );
+}

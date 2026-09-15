@@ -1,0 +1,8 @@
+flows:
+  - "flows/**"
+executionOrder:
+  continueOnFailure: false
+testOutputDir: .maestro/results
+platform:
+  android:
+    disableAnimations: true

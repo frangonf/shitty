@@ -1,0 +1,16 @@
+packages:
+  - .
+
+minimumReleaseAge: 1440
+blockExoticSubdeps: true
+strictPeerDependencies: true
+strictDepBuilds: true
+verifyStoreIntegrity: true
+strictStorePkgContentCheck: true
+preferFrozenLockfile: true
+saveExact: true
+engineStrict: true
+trustLockfile: true
+
+allowBuilds:
+  esbuild: true

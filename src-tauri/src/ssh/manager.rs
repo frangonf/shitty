@@ -1,0 +1,267 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::engine::actor::{ActorError, TerminalActor, TerminalHandle};
+use crate::engine::ghostty::{KeyInput, MouseInput};
+use crate::engine::snapshot::MAX_DIM;
+use crate::ssh::known_hosts::{HostKeyBroker, HostKeyPrompt, KnownHosts};
+use crate::ssh::session::{ConnectOptions, SessionError, SessionEvent, run_session};
+
+const SESSION_EVENT_CAPACITY: usize = 64;
+const HOST_PROMPT_CAPACITY: usize = 1;
+const MAX_TEXT_BYTES: usize = 64 * 1024;
+const MAX_PASTE_BYTES: usize = 1024 * 1024;
+const MAX_CELL_PIXELS: u32 = 16 * 1024;
+
+#[derive(Debug, Clone)]
+struct SessionEntry {
+    terminal: TerminalHandle,
+    cancel: watch::Sender<bool>,
+    host_key_decision: Arc<tokio::sync::Mutex<Option<oneshot::Sender<bool>>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagerError(String);
+
+impl ManagerError {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl std::fmt::Display for ManagerError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ManagerError {}
+
+impl From<ActorError> for ManagerError {
+    fn from(error: ActorError) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
+impl From<SessionError> for ManagerError {
+    fn from(error: SessionError) -> Self {
+        Self::new(error.to_string())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionManager {
+    sessions: Arc<tokio::sync::Mutex<HashMap<u64, SessionEntry>>>,
+    known_hosts: Arc<Mutex<KnownHosts>>,
+    known_hosts_path: Option<Arc<PathBuf>>,
+    next_id: Arc<AtomicU64>,
+}
+
+impl SessionManager {
+    #[must_use]
+    pub fn new(known_hosts: KnownHosts, known_hosts_path: Option<PathBuf>) -> Self {
+        Self {
+            sessions: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            known_hosts: Arc::new(Mutex::new(known_hosts)),
+            known_hosts_path: known_hosts_path.map(Arc::new),
+            next_id: Arc::new(AtomicU64::new(1)),
+        }
+    }
+
+    pub async fn connect(
+        &self,
+        options: ConnectOptions,
+    ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
+        options.validate()?;
+        let terminal = TerminalActor::spawn(options.cols, options.rows, 10_000)?;
+        let terminal_handle = terminal.handle();
+        let (session_events, event_receiver) = mpsc::channel(SESSION_EVENT_CAPACITY);
+        let (host_prompts, prompt_receiver) = mpsc::channel(HOST_PROMPT_CAPACITY);
+        let mut broker = HostKeyBroker::new(Arc::clone(&self.known_hosts), host_prompts);
+        if let Some(path) = &self.known_hosts_path {
+            broker = broker.with_persistence_path(Arc::clone(path));
+        }
+        let (cancel, cancel_receiver) = watch::channel(false);
+        let host_key_decision = Arc::new(tokio::sync::Mutex::new(None));
+        let session_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.sessions.lock().await.insert(
+            session_id,
+            SessionEntry {
+                terminal: terminal_handle,
+                cancel,
+                host_key_decision: Arc::clone(&host_key_decision),
+            },
+        );
+
+        let sessions = Arc::clone(&self.sessions);
+        tokio::spawn(async move {
+            let prompt_events = session_events.clone();
+            let prompt_task = tokio::spawn(forward_host_prompts(
+                prompt_receiver,
+                prompt_events,
+                host_key_decision,
+            ));
+            let _ = run_session(options, terminal, broker, session_events, cancel_receiver).await;
+            prompt_task.abort();
+            sessions.lock().await.remove(&session_id);
+        });
+        Ok((session_id, event_receiver))
+    }
+
+    pub async fn frame(&self, session_id: u64) -> Result<Vec<u8>, ManagerError> {
+        self.entry(session_id)
+            .await?
+            .terminal
+            .frame()
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn key(&self, session_id: u64, input: KeyInput) -> Result<(), ManagerError> {
+        self.entry(session_id)
+            .await?
+            .terminal
+            .key(input)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn text(&self, session_id: u64, text: String) -> Result<(), ManagerError> {
+        if text.len() > MAX_TEXT_BYTES {
+            return Err(ManagerError::new("text input is too large"));
+        }
+        self.entry(session_id)
+            .await?
+            .terminal
+            .text(text)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn paste(&self, session_id: u64, text: String) -> Result<(), ManagerError> {
+        if text.len() > MAX_PASTE_BYTES {
+            return Err(ManagerError::new("paste is too large"));
+        }
+        self.entry(session_id)
+            .await?
+            .terminal
+            .paste(text)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn focus(&self, session_id: u64, focused: bool) -> Result<(), ManagerError> {
+        self.entry(session_id)
+            .await?
+            .terminal
+            .focus(focused)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn mouse(&self, session_id: u64, input: MouseInput) -> Result<(), ManagerError> {
+        self.entry(session_id)
+            .await?
+            .terminal
+            .mouse(input)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn resize(
+        &self,
+        session_id: u64,
+        rows: u16,
+        cols: u16,
+        cell_width: u32,
+        cell_height: u32,
+    ) -> Result<(), ManagerError> {
+        if rows == 0
+            || cols == 0
+            || rows > MAX_DIM
+            || cols > MAX_DIM
+            || cell_width == 0
+            || cell_height == 0
+            || cell_width > MAX_CELL_PIXELS
+            || cell_height > MAX_CELL_PIXELS
+        {
+            return Err(ManagerError::new("invalid terminal dimensions"));
+        }
+        self.entry(session_id)
+            .await?
+            .terminal
+            .resize(rows, cols, cell_width, cell_height)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn decide_host_key(&self, session_id: u64, accept: bool) -> Result<(), ManagerError> {
+        let entry = self.entry(session_id).await?;
+        let decision = entry
+            .host_key_decision
+            .lock()
+            .await
+            .take()
+            .ok_or_else(|| ManagerError::new("session has no pending host-key decision"))?;
+        decision
+            .send(accept)
+            .map_err(|_| ManagerError::new("host-key prompt is no longer active"))
+    }
+
+    pub async fn disconnect(&self, session_id: u64) -> Result<(), ManagerError> {
+        let entry = self.entry(session_id).await?;
+        entry
+            .cancel
+            .send(true)
+            .map_err(|_| ManagerError::new("session is already disconnected"))
+    }
+
+    async fn entry(&self, session_id: u64) -> Result<SessionEntry, ManagerError> {
+        self.sessions
+            .lock()
+            .await
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| ManagerError::new(format!("unknown session {session_id}")))
+    }
+}
+
+async fn forward_host_prompts(
+    mut prompts: mpsc::Receiver<HostKeyPrompt>,
+    events: mpsc::Sender<SessionEvent>,
+    decision_slot: Arc<tokio::sync::Mutex<Option<oneshot::Sender<bool>>>>,
+) {
+    while let Some(prompt) = prompts.recv().await {
+        let HostKeyPrompt {
+            host,
+            port,
+            algorithm,
+            fingerprint,
+            previous_fingerprint,
+            decision,
+        } = prompt;
+        if let Some(previous) = decision_slot.lock().await.replace(decision) {
+            let _ = previous.send(false);
+        }
+        if events
+            .send(SessionEvent::HostKeyPrompt {
+                host,
+                port,
+                algorithm,
+                fingerprint,
+                previous_fingerprint,
+            })
+            .await
+            .is_err()
+        {
+            if let Some(decision) = decision_slot.lock().await.take() {
+                let _ = decision.send(false);
+            }
+            break;
+        }
+    }
+}

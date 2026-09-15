@@ -1,0 +1,88 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+
+export const ANDROID_BACKUP_RULES = `<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>
+`;
+
+const BACKUP_ATTRIBUTES = {
+  allowBackup: "false",
+  fullBackupContent: "false",
+  dataExtractionRules: "@xml/backup_rules",
+} as const;
+
+export function hardenAndroidManifest(manifest: string): string {
+  const application = manifest.match(/<application\b[^>]*>/)?.[0];
+  if (!application) {
+    throw new Error("Generated Android manifest has no <application> element.");
+  }
+
+  let hardened = application;
+  for (const [name, value] of Object.entries(BACKUP_ATTRIBUTES)) {
+    const existing = new RegExp(`\\sandroid:${name}="[^"]*"`);
+    hardened = existing.test(hardened)
+      ? hardened.replace(existing, ` android:${name}="${value}"`)
+      : hardened.replace(
+          "<application",
+          `<application\n        android:${name}="${value}"`,
+        );
+  }
+
+  return manifest.replace(application, hardened);
+}
+
+/**
+ * Post-process the Tauri-generated Android project after `tauri android
+ * init`: nothing sensitive (SSH keys, known hosts, scrollback) may leak
+ * into cloud backups or device transfer, so every data domain is excluded
+ * and backup flags are forced off.
+ */
+export function configureGeneratedAndroidProject(
+  projectRoot = process.cwd(),
+): boolean {
+  const manifestPath = resolve(
+    projectRoot,
+    "src-tauri/gen/android/app/src/main/AndroidManifest.xml",
+  );
+  if (!existsSync(manifestPath)) return false;
+
+  const original = readFileSync(manifestPath, "utf8");
+  const hardened = hardenAndroidManifest(original);
+  if (hardened !== original) writeFileSync(manifestPath, hardened);
+
+  const rulesPath = resolve(
+    projectRoot,
+    "src-tauri/gen/android/app/src/main/res/xml/backup_rules.xml",
+  );
+  mkdirSync(dirname(rulesPath), { recursive: true });
+  if (
+    !existsSync(rulesPath) ||
+    readFileSync(rulesPath, "utf8") !== ANDROID_BACKUP_RULES
+  ) {
+    writeFileSync(rulesPath, ANDROID_BACKUP_RULES);
+  }
+  return true;
+}
