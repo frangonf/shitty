@@ -20,10 +20,10 @@ The useful reference implementations are:
 - **huevish** and **shitty-experiment** (ours): renderer invariants,
   dirty-row rendering and high-frequency UI lessons.
 
-The original draft selected `alacritty_terminal` because using Ghostty from
-Rust was thought to require a custom Zig/C/JNI bridge. That premise is no
-longer true: `libghostty-vt` exposes a safe Rust API, cross-compiles with the
-Android NDK, and has been exercised on the pinned x86_64 Android emulator.
+The original draft selected `alacritty_terminal` because Ghostty's Android
+support had not been validated. `libghostty-vt` now exposes the Rust API the
+MVP needs, cross-compiles with the Android NDK, and has been exercised on the
+pinned x86_64 Android emulator and the physical ARM64 target.
 
 ## Decision
 
@@ -64,9 +64,11 @@ Android NDK, and has been exercised on the pinned x86_64 Android emulator.
    never reflows.
 9. **Send semantic input to Rust.** The web layer reports keys, committed
    text, paste and dimensions. Ghostty performs mode-aware byte encoding. A
-   hidden textarea provides the first Android IME implementation; a small
-   native `InputConnection` plugin is permitted only if device testing shows
-   WebView composition cannot be made correct.
+   hidden textarea provides the Android IME implementation, with Gboard as the
+   MVP keyboard target. A small native `InputConnection` plugin is permitted
+   only if physical Gboard testing exposes WebView composition or deletion
+   failures, because it would provide direct access to Android's committed,
+   composing and surrounding-text edit operations.
 10. **Keep one frontend and one Rust crate.** Split only after measured need.
     Blocks, shell bootstrap, DOM reflow, agent features, Kitty images, mosh
     and multi-session UI are post-MVP work.
@@ -90,8 +92,9 @@ Android NDK, and has been exercised on the pinned x86_64 Android emulator.
   current Ghostty API.
 - Full self-contained frames cost more bandwidth than deltas, but simplify
   recovery and allow the consumer to skip stale frames safely.
-- WebView IME behavior remains the largest device-specific product risk and
-  must be tested with Gboard, Samsung Keyboard and SwiftKey.
+- WebView IME behavior remains the largest device-specific product risk.
+  Gboard is the MVP acceptance target; Samsung Keyboard and SwiftKey coverage
+  is deferred until after the MVP.
 - The block layer cannot distort the MVP terminal model. It begins only after
   vim/Neovim, tmux, less, fzf, htop/btop, Unicode, paste, mouse and resize
   compatibility pass.

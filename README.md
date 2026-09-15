@@ -44,6 +44,11 @@ mise run deploy:android     # build, install and verify on the Moto G85 5G
 the recorded Motorola identity and ARM64 ABI, and passes its serial only to the
 install and launch subprocesses. The serial is redacted from command output.
 
+Gboard is the MVP mobile-keyboard target. Input uses the WebView's hidden
+textarea; a native Android `InputConnection` is reserved for reproducible
+Gboard composition or deletion failures that the WebView cannot represent
+correctly.
+
 ## Why "shitty"?
 
 It rhymes with ghostty. The name was previously used by an AI-coding
