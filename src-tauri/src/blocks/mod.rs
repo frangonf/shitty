@@ -10,9 +10,9 @@
 //!   reflowable-DOM renderer the same code path, instead of scraping
 //!   wrap flags off a live grid.
 //! * Alt-screen sessions never enter the block model: the renderer keeps
-//!   the rigid grid for them, and resizes during agent TUIs must clear
-//!   rather than reflow so stale frames do not leak into scrollback
-//!   (the GH #9838 lesson documented in `docs/learnings/renderer-perf.md`).
+//!   the rigid grid for them. Resizes preserve existing cells rather than
+//!   reflowing them into primary-screen history, then let the remote TUI
+//!   repaint incrementally.
 //!
 //! Reference implementation: Warp's `warp_terminal` model (AGPL-3.0,
 //! same license as this repo — copy freely, attribute honestly).

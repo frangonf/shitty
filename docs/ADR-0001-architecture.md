@@ -70,8 +70,9 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    failures, because it would provide direct access to Android's committed,
    composing and surrounding-text edit operations.
 10. **Keep one frontend and one Rust crate.** Split only after measured need.
-    Blocks, shell bootstrap, DOM reflow, agent features, Kitty images, mosh
-    and multi-session UI are post-MVP work.
+    Shell bootstrap and blocks are the differentiating M2 MVP work. Agent
+    features, Kitty images, mosh, further SSH product work and multi-session
+    UI remain post-MVP.
 
 ## Security boundaries
 
@@ -95,16 +96,22 @@ pinned x86_64 Android emulator and the physical ARM64 target.
 - WebView IME behavior remains the largest device-specific product risk.
   Gboard is the MVP acceptance target; Samsung Keyboard and SwiftKey coverage
   is deferred until after the MVP.
-- The block layer cannot distort the MVP terminal model. It begins only after
-  vim/Neovim, tmux, less, fzf, htop/btop, Unicode, paste, mouse and resize
-  compatibility pass.
+- The M1 SSH implementation is sufficient for product development. Until the
+  mobile block experience is proven, transport and authentication work is
+  limited to correctness or security fixes; broader SSH work resumes alongside
+  mosh.
+- The block layer cannot distort the terminal model. Primary-screen blocks
+  must coexist with a classic Ghostty scrollback fallback, while alternate
+  screens remain a rigid grid.
 
 ## Milestones
 
-- **M0:** toolchain, quality gates and a binary demo render pipeline.
-- **M1 (current):** Ghostty actor, snapshot v1, Canvas renderer, semantic
-  keyboard/IME path, secure russh lifecycle and Android integration testing.
-- **M2:** shell bootstrap, OSC 133 semantics, flat logical lines and a
-  reflowable block renderer for primary-screen command output only.
-- **Post-MVP:** widgets, agent integration, Kitty images, mosh and
-  multi-session UX.
+- **M0 (complete):** toolchain, quality gates and a binary demo render
+  pipeline.
+- **M1 (complete):** Ghostty actor, snapshot v1, Canvas renderer, semantic
+  keyboard/IME path, secure russh lifecycle and Android deployment.
+- **M2 (current MVP):** touch interaction, Gboard activation, classic Ghostty
+  scrollback, shell bootstrap, OSC 133 semantics, flat logical lines and a
+  reflowable block renderer for primary-screen command output.
+- **Post-MVP:** widgets, agent integration, Kitty images, mosh, further SSH
+  connection work and multi-session UX.

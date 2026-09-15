@@ -2,10 +2,11 @@
 
 A mobile-first SSH terminal with a Rust core and web UI.
 
-**Status:** M1 in progress. The app has a Ghostty-backed terminal actor,
-binary snapshot renderer, semantic input path, explicit SSH host-key trust and
-russh session lifecycle. Android APK/IME compatibility testing is the current
-integration gate. See [docs/ADR-0001-architecture.md](docs/ADR-0001-architecture.md).
+**Status:** M1 established the Ghostty terminal and secure SSH foundation. M2
+now focuses on the differentiating mobile MVP: touch interaction, Gboard,
+scrollback and reflowable command blocks. See
+[docs/roadmap.md](docs/roadmap.md) and
+[docs/ADR-0001-architecture.md](docs/ADR-0001-architecture.md).
 
 ## Stack
 
@@ -17,9 +18,10 @@ integration gate. See [docs/ADR-0001-architecture.md](docs/ADR-0001-architecture
 - semantic keyboard, paste and hidden-textarea IME input encoded by Ghostty
 - mise + pnpm + hk + Dagger CI + Maestro on a pinned Pixel 9 AVD
 
-Blocks, shell bootstrap, DOM reflow, agent features, Kitty images, mosh and
-multi-session UI are deliberately deferred until ordinary terminal and TUI
-compatibility is solid.
+The secure SSH path is frozen except for correctness and security fixes while
+we prove the mobile block experience. Further SSH product work resumes in the
+later transport phase alongside mosh. Agents, Kitty images and multi-session
+UI also remain post-MVP.
 
 ## Quick start
 

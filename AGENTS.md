@@ -43,14 +43,18 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 
 - **mbx + Tauri**: `src-tauri/.mbx.toml` disables mbx's cached build-script execution. Tauri 2.x propagates its core ACL manifests to downstream build scripts via colon-keyed `links` metadata (`DEP_TAURI_CORE:path__CORE_PLUGIN___PERMISSION_FILES_PATH`), and mbx's replay drops those env vars, which makes `tauri::generate_context!` panic with `SetPermissionNotFound { permission: "core:path:default" }`. If you nuke `target/` and the panic comes back, verify that file still exists and is next to `Cargo.toml`.
 - **`dynamic-acl`**: tauri 2.11's default features include `dynamic-acl`, which routes permission resolution through the runtime `acl` crate instead of the build-script manifests we generate. We build with `default-features = false` and re-list the defaults we need so static resolution keeps working with `tauri-build` 2.6.
-- **Registry availability**: if crates.io is unreachable, `alacritty_terminal`/`russh` pins land in M1; the M0 tree deliberately compiles without them.
+
+## Product direction
+
+- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until the mobile block experience is proven; broader SSH work resumes alongside mosh.
+- The differentiating MVP is mobile terminal interaction and primary-screen command blocks: touch scrollback, reliable Gboard activation, shell semantics and readable reflowable output.
+- Keep classic Ghostty scrollback as the fallback for unsupported or unintegrated shells after blocks land.
 
 ## Boundaries
 
-- Rust owns VT emulation, SSH transport, OSC interception and the block layer. React consumes decoded snapshots and key encodings; it never parses escape bytes and never talks to the network.
-- Terminal emulation sits behind the `VtEngine` trait; renderers and commands depend on the trait and the snapshot format, not on the concrete engine.
+- Rust owns VT emulation, SSH transport, OSC interception and the block layer. React consumes decoded snapshots and semantic block state; it never parses escape bytes and never talks to the network.
 - The snapshot format is a contract: Rust (`src-tauri/src/engine/snapshot.rs`) and TypeScript (`src/terminal/snapshot.ts`) codecs move in the same commit and bump `version` together on breaking changes.
-- Alt-screen content is always rendered as a rigid grid and never reflowed; resizes during TUI sessions clear the grid instead of reflowing it.
+- Alt-screen content is always rendered as a rigid grid and never reflowed. Resizes preserve existing cells, blank newly exposed cells and let the remote application repaint.
 - Keep the single-crate, single-frontend layout until measured needs justify another package.
 - Keep Android end-to-end coverage small. Prefer Rust and React tests for domain behavior, and reserve Maestro for critical installed-app journeys. Maestro stories are written for the pinned Pixel 9 AVD only; use visible text or stable accessibility identifiers, never coordinates or fixed sleeps.
 - Renderer experiments go through named feature flags in `src/terminal/rendererFlags.ts` (`shitty:renderer:*`), never ad-hoc query-param reads in components.

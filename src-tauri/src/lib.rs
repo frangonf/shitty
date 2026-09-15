@@ -48,9 +48,9 @@ fn app_info_cmd() -> AppInfo {
     app_info()
 }
 
-/// Synthetic snapshot so the renderer pipeline is demonstrable before the
-/// M1 engine bridge lands. Returns the binary format documented in
-/// `engine::snapshot`; the frontend decodes it with a mirrored decoder.
+/// Synthetic snapshot for the disconnected screen and plain renderer demos.
+/// Returns the binary format documented in `engine::snapshot`; the frontend
+/// decodes it with a mirrored decoder.
 #[tauri::command]
 fn demo_snapshot() -> tauri::ipc::Response {
     tauri::ipc::Response::new(Snapshot::demo().encode())

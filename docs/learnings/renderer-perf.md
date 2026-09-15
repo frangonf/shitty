@@ -34,8 +34,10 @@ grid painter and stay binding for every future renderer.
   traverse real cells and measure the actual instance-building path, or
   they will lie to you.
 
-## TUI resize (from Warp GH #9838)
+## TUI resize
 
-- Resizing while a TUI/agent app is on screen must **clear** the grid,
-  not reflow it, or the previous frame leaks into scrollback before the
-  app redraws.
+- Alternate-screen content must never reflow into primary-screen scrollback.
+- Clearing the alternate grid before resize was tested and rejected: many TUIs
+  repaint incrementally, leaving blank or damaged content. Preserve existing
+  cell coordinates, blank only newly exposed cells and notify the remote PTY so
+  the application can repaint.
