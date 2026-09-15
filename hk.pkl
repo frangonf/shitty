@@ -1,0 +1,84 @@
+amends "package://github.com/jdx/hk/releases/download/v1.58.1/hk@1.58.1#/Config.pkl"
+
+local prettier = new Step {
+  glob = List(
+    "**/*.css",
+    "**/*.html",
+    "**/*.js",
+    "**/*.json",
+    "**/*.md",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.yaml",
+    "**/*.yml",
+  )
+  check = "pnpm prettier --check --ignore-unknown {{files}}"
+  fix = "pnpm prettier --write --ignore-unknown {{files}}"
+}
+
+local oxlint = new Step {
+  glob = List("**/*.js", "**/*.ts", "**/*.tsx")
+  check = "pnpm oxlint --format=default {{files}}"
+  fix = "pnpm oxlint --fix --format=default {{files}}"
+}
+
+local typecheck = new Step {
+  glob = List("src/**/*.ts", "src/**/*.tsx", "*.config.ts")
+  check = "mise run typecheck"
+  exclusive = true
+}
+
+local rustfmt = new Step {
+  glob = List("src-tauri/**/*.rs")
+  check = "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check"
+  fix = "cargo fmt --manifest-path src-tauri/Cargo.toml --all"
+}
+
+local clippy = new Step {
+  glob = List("src-tauri/**/*.rs", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock")
+  check = "mise run lint:rust"
+  exclusive = true
+}
+
+local shellcheck = new Step {
+  glob = List("bootstrap/**/*.sh")
+  check = "mise run lint:bootstrap"
+}
+
+local workflowLint = new Step {
+  glob = List(".github/workflows/*.yml", ".github/workflows/*.yaml")
+  check = "mise run actions:lint"
+}
+
+local workflowAudit = new Step {
+  glob = List(".github/workflows/*.yml", ".github/workflows/*.yaml")
+  check = "mise run actions:audit"
+}
+
+local allSteps = new Mapping<String, Step> {
+  ["prettier"] = prettier
+  ["oxlint"] = oxlint
+  ["typecheck"] = typecheck
+  ["rustfmt"] = rustfmt
+  ["clippy"] = clippy
+  ["shellcheck"] = shellcheck
+  ["workflow-lint"] = workflowLint
+  ["workflow-audit"] = workflowAudit
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "patch-file"
+    steps = allSteps
+  }
+
+  ["check"] {
+    steps = allSteps
+  }
+
+  ["fix"] {
+    fix = true
+    steps = allSteps
+  }
+}

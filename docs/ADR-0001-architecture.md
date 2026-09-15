@@ -1,0 +1,107 @@
+# ADR-0001: Architecture for the shitty MVP
+
+**Status:** Accepted (supersedes the Alacritty-first draft)
+**Date:** 2026-09-15
+**Updated:** 2026-09-16
+
+## Context
+
+shitty is a mobile-first SSH terminal. Correct VT behavior, Unicode, resizing,
+IME input and ordinary TUI applications come before blocks or agent features.
+The useful reference implementations are:
+
+- **Ghostty/libghostty-vt:** the terminal parser, state machine and mode-aware
+  input encoders used by the MVP.
+- **Chuchu** (MIT): a behavioral reference for single-threaded Ghostty
+  ownership, grapheme-aware snapshots, Android input and frame coalescing.
+- **Warp** (AGPL-3.0-only): a future reference for semantic blocks. Warp's
+  production block model is substantially more than OSC 133 plus HTML and is
+  intentionally not part of the MVP.
+- **huevish** and **shitty-experiment** (ours): renderer invariants,
+  dirty-row rendering and high-frequency UI lessons.
+
+The original draft selected `alacritty_terminal` because using Ghostty from
+Rust was thought to require a custom Zig/C/JNI bridge. That premise is no
+longer true: `libghostty-vt` exposes a safe Rust API, cross-compiles with the
+Android NDK, and has been exercised on the pinned x86_64 Android emulator.
+
+## Decision
+
+1. **Keep Tauri v2, React and a Rust-heavy core.** Rust owns SSH transport,
+   terminal state, effects and input encoding. React decodes snapshots and
+   paints a rigid canvas grid; it never parses escape bytes or talks directly
+   to the network.
+2. **Use pinned `libghostty-vt` for the MVP.** Ghostty receives remote bytes
+   unchanged and produces render state, PTY replies, title/cwd/bell effects
+   and mode-aware key/paste encodings. Kitty graphics remain disabled.
+3. **Own each Ghostty terminal on one dedicated actor thread.** Ghostty
+   handles are deliberately `!Send + !Sync`. Bounded channels serialize feed,
+   frame, key, text, paste, resize and shutdown messages. The Tokio SSH task
+   communicates with the actor rather than placing a terminal in a mutex.
+4. **Use async `russh` transport with explicit trust.** The client uses
+   bounded channel queues, password or OpenSSH private-key authentication,
+   PTY allocation, keepalives, window changes and complete cancellation.
+   Unknown and changed host keys block until the user explicitly accepts or
+   rejects them; accepted fingerprints are persisted with restrictive file
+   permissions. Changed keys are never accepted silently.
+5. **Feed host output directly to Ghostty.** The existing chunk-safe OSC
+   filter remains tested research code but is not in the M1 data path. Running
+   two parsers over one stream risks disagreement. Ghostty callbacks surface
+   terminal effects. OSC 52 clipboard writes are denied by default and size
+   bounded.
+6. **Use snapshot format v1 as the Rust/TypeScript contract.** It represents
+   grapheme extras, wide/spacer cells, resolved colors and decorations,
+   cursor shape, alternate-screen and input modes, wrap semantics, row damage
+   and frame sequence. Frames are self-contained and carry dirty-row hints;
+   delta-only recovery is deferred.
+7. **Use genuinely binary Tauri IPC.** Frame-ready events contain no cell
+   payload. React pulls the latest frame through `tauri::ipc::Response` at
+   most once per animation frame. Actor-side latest-state-wins coalescing
+   bounds work under sustained output.
+8. **Keep Canvas2D for the rigid terminal grid.** Rendering handles DPR,
+   grapheme clusters, wide-cell spacers, styles, cursor forms and dirty rows.
+   Resizing updates both Ghostty and the remote PTY. Alternate-screen content
+   never reflows.
+9. **Send semantic input to Rust.** The web layer reports keys, committed
+   text, paste and dimensions. Ghostty performs mode-aware byte encoding. A
+   hidden textarea provides the first Android IME implementation; a small
+   native `InputConnection` plugin is permitted only if device testing shows
+   WebView composition cannot be made correct.
+10. **Keep one frontend and one Rust crate.** Split only after measured need.
+    Blocks, shell bootstrap, DOM reflow, agent features, Kitty images, mosh
+    and multi-session UI are post-MVP work.
+
+## Security boundaries
+
+- Host-key verification is TOFU with explicit approval and changed-key
+  warnings.
+- Credentials are passed only to the Rust connection command, are not logged
+  or persisted, and are zeroized after authentication where practical.
+- Clipboard writes from remote hosts are denied by default.
+- Terminal and transport queues are bounded to preserve backpressure.
+- The webview has an explicit content security policy; remote title and cwd
+  data are rendered as text only.
+
+## Consequences
+
+- Building `libghostty-vt` requires the pinned Zig toolchain in addition to
+  Rust and the Android NDK.
+- One native thread per active terminal is the correct ownership cost for the
+  current Ghostty API.
+- Full self-contained frames cost more bandwidth than deltas, but simplify
+  recovery and allow the consumer to skip stale frames safely.
+- WebView IME behavior remains the largest device-specific product risk and
+  must be tested with Gboard, Samsung Keyboard and SwiftKey.
+- The block layer cannot distort the MVP terminal model. It begins only after
+  vim/Neovim, tmux, less, fzf, htop/btop, Unicode, paste, mouse and resize
+  compatibility pass.
+
+## Milestones
+
+- **M0:** toolchain, quality gates and a binary demo render pipeline.
+- **M1 (current):** Ghostty actor, snapshot v1, Canvas renderer, semantic
+  keyboard/IME path, secure russh lifecycle and Android integration testing.
+- **M2:** shell bootstrap, OSC 133 semantics, flat logical lines and a
+  reflowable block renderer for primary-screen command output only.
+- **Post-MVP:** widgets, agent integration, Kitty images, mosh and
+  multi-session UX.

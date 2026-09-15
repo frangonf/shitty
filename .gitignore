@@ -1,0 +1,98 @@
+# Ignore files by default; allow directory traversal for explicit exceptions.
+# Add narrow !folder/file allowances as the project grows.
+*
+!*/
+
+# Current repository metadata and documentation.
+!/.gitignore
+!/LICENSE
+!/README.md
+!/AGENTS.md
+!/docs/*.md
+!/docs/learnings/*.md
+!/bootstrap/README.md
+!/bootstrap/*.sh
+
+# Toolchain and workspace configuration currently tracked by the project.
+!/.editorconfig
+!/.prettierignore
+!/.github/zizmor.yml
+!/.github/workflows/ci.yml
+!/.maestro/config.yaml
+!/.maestro/flows/smoke.yaml
+!/.oxlintrc.json
+!/hk.pkl
+!/index.html
+!/mise.lock
+!/mise.toml
+!/package.json
+!/pnpm-lock.yaml
+!/pnpm-workspace.yaml
+!/prettier.config.ts
+!/scripts/*.ts
+!/tsconfig.app.json
+!/tsconfig.json
+!/tsconfig.node.json
+!/vite.config.ts
+!/vitest.config.ts
+
+# Application and CI module sources. Sensitive extensions remain excluded below.
+!/src/**
+!/src-tauri/.mbx.toml
+!/src-tauri/Cargo.lock
+!/src-tauri/Cargo.toml
+!/src-tauri/build.rs
+!/src-tauri/capabilities/*.json
+!/src-tauri/icons/icon.png
+!/src-tauri/src/**
+!/src-tauri/tests/**
+!/src-tauri/tauri.conf.json
+!/ci/.gitattributes
+!/ci/.gitignore
+!/ci/dagger.json
+!/ci/package.json
+!/ci/pnpm-lock.yaml
+!/ci/src/**
+!/ci/tsconfig.json
+
+# Add future project-file allowances above the general exclusions below.
+
+# Dependencies, build outputs and caches.
+node_modules/
+dist/
+build/
+target/
+.pnpm-store/
+.vite/
+.turbo/
+.gradle/
+.cxx/
+.cache/
+cache/
+streams/
+.maestro/results/
+
+# Local editor and OS files.
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Credentials and machine-local configuration.
+.env*
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+*.cert
+*.crt
+local.properties
+
+# Runtime diagnostics and packaged builds.
+*.log
+*.zst
+*.apk
+*.aab
+*.dex
+*.class

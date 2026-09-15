@@ -1,0 +1,414 @@
+//! Dedicated-thread owner for Ghostty's `!Send + !Sync` handles.
+
+use std::thread::JoinHandle;
+
+use bytes::Bytes;
+use tokio::sync::{mpsc, oneshot};
+
+use super::ghostty::{EngineEffect, GhosttyEngine, KeyInput, MouseInput};
+
+const COMMAND_CAPACITY: usize = 64;
+const EVENT_CAPACITY: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalEvent {
+    FrameReady,
+    TransportWrite(Vec<u8>),
+    WindowChange {
+        rows: u16,
+        cols: u16,
+        pixel_width: u32,
+        pixel_height: u32,
+    },
+    Bell,
+    Title(String),
+    WorkingDirectory(String),
+    ClipboardDenied,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActorError(String);
+
+impl ActorError {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl std::fmt::Display for ActorError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ActorError {}
+
+type Reply<T> = oneshot::Sender<Result<T, ActorError>>;
+
+enum TerminalCommand {
+    Feed(Bytes),
+    Key(KeyInput, Reply<()>),
+    Text(String, Reply<()>),
+    Paste(String, Reply<()>),
+    Focus(bool, Reply<()>),
+    Mouse(MouseInput, Reply<()>),
+    Resize {
+        rows: u16,
+        cols: u16,
+        cell_width: u32,
+        cell_height: u32,
+        reply: Reply<()>,
+    },
+    Frame(Reply<Vec<u8>>),
+    Shutdown(oneshot::Sender<()>),
+}
+
+#[derive(Clone)]
+pub struct TerminalHandle {
+    commands: mpsc::Sender<TerminalCommand>,
+}
+
+impl std::fmt::Debug for TerminalHandle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TerminalHandle")
+            .finish_non_exhaustive()
+    }
+}
+
+pub struct TerminalActor {
+    handle: TerminalHandle,
+    events: mpsc::Receiver<TerminalEvent>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for TerminalActor {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TerminalActor")
+            .finish_non_exhaustive()
+    }
+}
+
+impl TerminalActor {
+    pub fn spawn(cols: u16, rows: u16, max_scrollback: usize) -> Result<Self, ActorError> {
+        let (command_tx, command_rx) = mpsc::channel(COMMAND_CAPACITY);
+        let (event_tx, event_rx) = mpsc::channel(EVENT_CAPACITY);
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new()
+            .name("shitty-terminal".to_owned())
+            .spawn(move || {
+                let engine = GhosttyEngine::new(cols, rows, max_scrollback)
+                    .map_err(|error| ActorError::new(error.to_string()));
+                match engine {
+                    Ok(engine) => {
+                        let _ = ready_tx.send(Ok(()));
+                        run(engine, command_rx, event_tx);
+                    }
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error));
+                    }
+                }
+            })
+            .map_err(|error| ActorError::new(error.to_string()))?;
+        ready_rx
+            .recv()
+            .map_err(|_| ActorError::new("terminal thread stopped during startup"))??;
+        Ok(Self {
+            handle: TerminalHandle {
+                commands: command_tx,
+            },
+            events: event_rx,
+            thread: Some(thread),
+        })
+    }
+
+    #[must_use]
+    pub fn handle(&self) -> TerminalHandle {
+        self.handle.clone()
+    }
+
+    pub async fn feed(&self, bytes: Bytes) -> Result<(), ActorError> {
+        self.handle.feed(bytes).await
+    }
+
+    pub async fn key(&self, input: KeyInput) -> Result<(), ActorError> {
+        self.handle.key(input).await
+    }
+
+    pub async fn text(&self, text: String) -> Result<(), ActorError> {
+        self.handle.text(text).await
+    }
+
+    pub async fn paste(&self, text: String) -> Result<(), ActorError> {
+        self.handle.paste(text).await
+    }
+
+    pub async fn focus(&self, focused: bool) -> Result<(), ActorError> {
+        self.handle.focus(focused).await
+    }
+
+    pub async fn mouse(&self, input: MouseInput) -> Result<(), ActorError> {
+        self.handle.mouse(input).await
+    }
+
+    pub async fn resize(
+        &self,
+        rows: u16,
+        cols: u16,
+        cell_width: u32,
+        cell_height: u32,
+    ) -> Result<(), ActorError> {
+        self.handle
+            .resize(rows, cols, cell_width, cell_height)
+            .await
+    }
+
+    pub async fn frame(&self) -> Result<Vec<u8>, ActorError> {
+        self.handle.frame().await
+    }
+
+    pub async fn next_event(&mut self) -> Option<TerminalEvent> {
+        self.events.recv().await
+    }
+
+    pub async fn close(mut self) -> Result<(), ActorError> {
+        let handle = self.handle.clone();
+        let shutdown = handle.shutdown();
+        tokio::pin!(shutdown);
+        loop {
+            tokio::select! {
+                result = &mut shutdown => {
+                    result?;
+                    break;
+                }
+                event = self.events.recv() => {
+                    if event.is_none() {
+                        shutdown.await?;
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(thread) = self.thread.take() {
+            thread
+                .join()
+                .map_err(|_| ActorError::new("terminal thread panicked"))?;
+        }
+        Ok(())
+    }
+}
+
+impl TerminalHandle {
+    pub async fn feed(&self, bytes: Bytes) -> Result<(), ActorError> {
+        self.send(TerminalCommand::Feed(bytes)).await
+    }
+
+    pub async fn key(&self, input: KeyInput) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Key(input, reply)).await?;
+        receive_reply(receive).await
+    }
+
+    pub async fn text(&self, text: String) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Text(text, reply)).await?;
+        receive_reply(receive).await
+    }
+
+    pub async fn paste(&self, text: String) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Paste(text, reply)).await?;
+        receive_reply(receive).await
+    }
+
+    pub async fn focus(&self, focused: bool) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Focus(focused, reply)).await?;
+        receive_reply(receive).await
+    }
+
+    pub async fn mouse(&self, input: MouseInput) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Mouse(input, reply)).await?;
+        receive_reply(receive).await
+    }
+
+    pub async fn resize(
+        &self,
+        rows: u16,
+        cols: u16,
+        cell_width: u32,
+        cell_height: u32,
+    ) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Resize {
+            rows,
+            cols,
+            cell_width,
+            cell_height,
+            reply,
+        })
+        .await?;
+        receive_reply(receive).await
+    }
+
+    pub async fn frame(&self) -> Result<Vec<u8>, ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Frame(reply)).await?;
+        receive_reply(receive).await
+    }
+
+    async fn shutdown(&self) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Shutdown(reply)).await?;
+        receive
+            .await
+            .map_err(|_| ActorError::new("terminal stopped before shutdown acknowledgement"))
+    }
+
+    async fn send(&self, command: TerminalCommand) -> Result<(), ActorError> {
+        self.commands
+            .send(command)
+            .await
+            .map_err(|_| ActorError::new("terminal actor is closed"))
+    }
+}
+
+impl Drop for TerminalActor {
+    fn drop(&mut self) {
+        let (reply, _receive) = oneshot::channel();
+        let _ = self
+            .handle
+            .commands
+            .try_send(TerminalCommand::Shutdown(reply));
+    }
+}
+
+async fn receive_reply<T>(
+    receive: oneshot::Receiver<Result<T, ActorError>>,
+) -> Result<T, ActorError> {
+    receive
+        .await
+        .map_err(|_| ActorError::new("terminal actor dropped a reply"))?
+}
+
+fn run(
+    mut engine: GhosttyEngine,
+    mut commands: mpsc::Receiver<TerminalCommand>,
+    events: mpsc::Sender<TerminalEvent>,
+) {
+    let mut frame_notified = false;
+    while let Some(command) = commands.blocking_recv() {
+        match command {
+            TerminalCommand::Feed(bytes) => {
+                engine.feed(&bytes);
+                emit_effects(&engine, &events);
+                if !frame_notified {
+                    if events.blocking_send(TerminalEvent::FrameReady).is_err() {
+                        break;
+                    }
+                    frame_notified = true;
+                }
+            }
+            TerminalCommand::Key(input, reply) => {
+                let result = engine
+                    .encode_key(&input)
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|bytes| emit_write(&events, bytes));
+                let _ = reply.send(result);
+            }
+            TerminalCommand::Text(text, reply) => {
+                let result = emit_write(&events, engine.encode_text(&text));
+                let _ = reply.send(result);
+            }
+            TerminalCommand::Paste(text, reply) => {
+                let result = engine
+                    .encode_paste(&text)
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|bytes| emit_write(&events, bytes));
+                let _ = reply.send(result);
+            }
+            TerminalCommand::Focus(focused, reply) => {
+                let result = engine
+                    .encode_focus(focused)
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|bytes| emit_write(&events, bytes));
+                let _ = reply.send(result);
+            }
+            TerminalCommand::Mouse(input, reply) => {
+                let result = engine
+                    .encode_mouse(&input)
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|bytes| emit_write(&events, bytes));
+                let _ = reply.send(result);
+            }
+            TerminalCommand::Resize {
+                rows,
+                cols,
+                cell_width,
+                cell_height,
+                reply,
+            } => {
+                let result = engine
+                    .resize(rows, cols, cell_width, cell_height)
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|()| {
+                        events
+                            .blocking_send(TerminalEvent::WindowChange {
+                                rows,
+                                cols,
+                                pixel_width: u32::from(cols).saturating_mul(cell_width),
+                                pixel_height: u32::from(rows).saturating_mul(cell_height),
+                            })
+                            .map_err(|_| ActorError::new("terminal event receiver closed"))
+                    });
+                if result.is_ok()
+                    && !frame_notified
+                    && events.blocking_send(TerminalEvent::FrameReady).is_ok()
+                {
+                    frame_notified = true;
+                }
+                let _ = reply.send(result);
+            }
+            TerminalCommand::Frame(reply) => {
+                let result = engine
+                    .snapshot()
+                    .map(|snapshot| snapshot.encode())
+                    .map_err(|error| ActorError::new(error.to_string()));
+                if result.is_ok() {
+                    frame_notified = false;
+                }
+                let _ = reply.send(result);
+            }
+            TerminalCommand::Shutdown(reply) => {
+                let _ = reply.send(());
+                break;
+            }
+        }
+    }
+}
+
+fn emit_write(events: &mpsc::Sender<TerminalEvent>, bytes: Vec<u8>) -> Result<(), ActorError> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    events
+        .blocking_send(TerminalEvent::TransportWrite(bytes))
+        .map_err(|_| ActorError::new("terminal event receiver closed"))
+}
+
+fn emit_effects(engine: &GhosttyEngine, events: &mpsc::Sender<TerminalEvent>) {
+    for effect in engine.take_effects() {
+        let event = match effect {
+            EngineEffect::PtyWrite(bytes) => TerminalEvent::TransportWrite(bytes),
+            EngineEffect::Bell => TerminalEvent::Bell,
+            EngineEffect::Title(title) => TerminalEvent::Title(title),
+            EngineEffect::WorkingDirectory(path) => TerminalEvent::WorkingDirectory(path),
+            EngineEffect::ClipboardDenied => TerminalEvent::ClipboardDenied,
+        };
+        if events.blocking_send(event).is_err() {
+            break;
+        }
+    }
+}

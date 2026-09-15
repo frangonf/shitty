@@ -1,0 +1,513 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+
+import {
+  initialSessionState,
+  reduceSessionEvent,
+  type HostKeyPrompt,
+  type SessionEvent,
+} from "./sessionState";
+import { KeyBar } from "./terminal/KeyBar";
+import {
+  TerminalInput,
+  type TerminalInputHandle,
+} from "./terminal/TerminalInput";
+import { TerminalView } from "./terminal/TerminalView";
+import type { KeyInput, MouseInput } from "./terminal/terminalInput";
+import {
+  decodeSnapshot,
+  demoSnapshot,
+  type Snapshot,
+} from "./terminal/snapshot";
+
+interface GridDimensions {
+  rows: number;
+  cols: number;
+  cellWidth: number;
+  cellHeight: number;
+}
+
+type Authentication =
+  | { type: "password"; password: string }
+  | { type: "privateKey"; privateKey: string; passphrase: string | null };
+
+interface ConnectOptions extends GridDimensions {
+  host: string;
+  port: number;
+  username: string;
+  authentication: Authentication;
+}
+
+const DEFAULT_GRID: GridDimensions = {
+  rows: 24,
+  cols: 80,
+  cellWidth: 9,
+  cellHeight: 20,
+};
+
+function App() {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [sessionId, setSessionId] = useState<number | null>(null);
+  const sessionIdRef = useRef<number | null>(null);
+  const [session, dispatch] = useReducer(
+    reduceSessionEvent,
+    initialSessionState,
+  );
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const grid = useRef<GridDimensions>(DEFAULT_GRID);
+  const resizeTimer = useRef<number | null>(null);
+  const terminalInput = useRef<TerminalInputHandle | null>(null);
+  const wantedFrame = useRef(0);
+  const pulledFrame = useRef(0);
+  const framePulling = useRef(false);
+
+  useEffect(() => {
+    if (sessionId !== null) return;
+    let active = true;
+    void invoke<ArrayBuffer>("demo_snapshot")
+      .then((bytes) => {
+        if (active) setSnapshot(decodeSnapshot(bytes));
+      })
+      .catch(() => {
+        if (active) setSnapshot(demoSnapshot());
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    wantedFrame.current = session.frameRevision;
+    if (sessionId === null || framePulling.current) return;
+    requestAnimationFrame(() => {
+      if (sessionIdRef.current !== sessionId || framePulling.current) return;
+      framePulling.current = true;
+      const pull = async (): Promise<void> => {
+        do {
+          const revision = wantedFrame.current;
+          try {
+            const bytes = await invoke<ArrayBuffer>("session_frame", {
+              sessionId,
+            });
+            if (sessionIdRef.current !== sessionId) return;
+            setSnapshot(decodeSnapshot(bytes));
+            pulledFrame.current = revision;
+          } catch (error) {
+            if (sessionIdRef.current === sessionId) {
+              setConnectError(String(error));
+            }
+            return;
+          }
+        } while (
+          pulledFrame.current < wantedFrame.current &&
+          sessionIdRef.current === sessionId
+        );
+      };
+      void pull().finally(() => {
+        framePulling.current = false;
+      });
+    });
+  }, [session.frameRevision, sessionId]);
+
+  useEffect(() => {
+    document.title =
+      session.title === "" ? "shitty" : `${session.title} — shitty`;
+  }, [session.title]);
+
+  useEffect(() => {
+    if (sessionId === null) return;
+    const reportFocus = (focused: boolean): void => {
+      void invoke("session_focus", { sessionId, focused }).catch((error) =>
+        setConnectError(String(error)),
+      );
+    };
+    const gained = (): void => reportFocus(true);
+    const lost = (): void => reportFocus(false);
+    window.addEventListener("focus", gained);
+    window.addEventListener("blur", lost);
+    reportFocus(document.hasFocus());
+    return () => {
+      window.removeEventListener("focus", gained);
+      window.removeEventListener("blur", lost);
+    };
+  }, [sessionId]);
+
+  const sendKey = useCallback((input: KeyInput): void => {
+    const activeSession = sessionIdRef.current;
+    if (activeSession === null) return;
+    void invoke("session_key", { sessionId: activeSession, input }).catch(
+      (error) => setConnectError(String(error)),
+    );
+  }, []);
+
+  const sendText = useCallback((text: string): void => {
+    const activeSession = sessionIdRef.current;
+    if (activeSession === null || text === "") return;
+    void invoke("session_text", { sessionId: activeSession, text }).catch(
+      (error) => setConnectError(String(error)),
+    );
+  }, []);
+
+  const sendPaste = useCallback((text: string): void => {
+    const activeSession = sessionIdRef.current;
+    if (activeSession === null || text === "") return;
+    void invoke("session_paste", { sessionId: activeSession, text }).catch(
+      (error) => setConnectError(String(error)),
+    );
+  }, []);
+
+  const sendMouse = useCallback((input: MouseInput): void => {
+    terminalInput.current?.reset();
+    const activeSession = sessionIdRef.current;
+    if (activeSession === null) return;
+    void invoke("session_mouse", { sessionId: activeSession, input }).catch(
+      (error) => setConnectError(String(error)),
+    );
+  }, []);
+
+  const onGridSize = useCallback((dimensions: GridDimensions): void => {
+    grid.current = dimensions;
+    const activeSession = sessionIdRef.current;
+    if (activeSession === null) return;
+    if (resizeTimer.current !== null) clearTimeout(resizeTimer.current);
+    resizeTimer.current = window.setTimeout(() => {
+      void invoke("session_resize", {
+        sessionId: activeSession,
+        ...dimensions,
+      }).catch((error) => setConnectError(String(error)));
+    }, 100);
+  }, []);
+
+  const connect = async (options: ConnectOptions): Promise<void> => {
+    setConnectError(null);
+    dispatch({ type: "reset" });
+    let endedBeforeCommandReturned = false;
+    const events = new Channel<SessionEvent>();
+    events.onmessage = (event) => {
+      dispatch(event);
+      if (event.type === "error") setConnectError(event.message);
+      if (event.type === "clipboardDenied") {
+        setConnectError("Remote clipboard write blocked by policy.");
+      }
+      if (event.type === "bell") navigator.vibrate?.(30);
+      if (event.type === "status" && event.status === "disconnected") {
+        endedBeforeCommandReturned = true;
+        sessionIdRef.current = null;
+        setSessionId(null);
+      }
+    };
+    try {
+      const id = await invoke<number>("session_connect", {
+        options: { ...options, ...grid.current },
+        events,
+      });
+      if (endedBeforeCommandReturned) return;
+      sessionIdRef.current = id;
+      setSessionId(id);
+      setSnapshot(null);
+      terminalInput.current?.focus();
+    } catch (error) {
+      setConnectError(String(error));
+    }
+  };
+
+  const disconnect = (): void => {
+    if (sessionId === null) return;
+    void invoke("session_disconnect", { sessionId }).catch((error) =>
+      setConnectError(String(error)),
+    );
+  };
+
+  const decideHostKey = (accept: boolean): void => {
+    if (sessionId === null) return;
+    void invoke("session_host_key_decision", { sessionId, accept })
+      .then(() => {
+        dispatch({ type: "status", status: "connecting" });
+      })
+      .catch((error) => setConnectError(String(error)));
+  };
+
+  const connected = sessionId !== null;
+
+  return (
+    <main className="flex h-dvh min-h-0 flex-col bg-zinc-950 text-zinc-100">
+      <header className="flex items-center gap-3 border-b border-zinc-800 px-3 py-2">
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate font-semibold tracking-tight">
+            {session.title || "shitty"}
+          </h1>
+          <p className="truncate text-xs text-zinc-500">
+            {connected ? session.status : "mobile SSH terminal"}
+            {session.workingDirectory ? ` · ${session.workingDirectory}` : ""}
+          </p>
+        </div>
+        {connected && (
+          <button
+            type="button"
+            className="rounded border border-zinc-700 px-3 py-1 text-sm text-zinc-300 active:bg-zinc-800"
+            onClick={disconnect}
+          >
+            Disconnect
+          </button>
+        )}
+      </header>
+
+      <TerminalView
+        snapshot={snapshot}
+        onGridSize={onGridSize}
+        onFocusInput={() => terminalInput.current?.focus()}
+        onMouse={sendMouse}
+      />
+
+      {connectError && (
+        <div className="border-t border-red-900 bg-red-950 px-3 py-2 text-sm text-red-200">
+          {connectError}
+        </div>
+      )}
+
+      {connected ? (
+        <KeyBar
+          onKey={(input) => {
+            terminalInput.current?.reset();
+            sendKey(input);
+          }}
+        />
+      ) : (
+        <ConnectionForm disabled={false} onConnect={connect} />
+      )}
+
+      <TerminalInput
+        ref={terminalInput}
+        disabled={!connected}
+        onKey={sendKey}
+        onText={sendText}
+        onPaste={sendPaste}
+      />
+
+      {session.hostKeyPrompt && sessionId !== null && (
+        <HostKeyDialog
+          prompt={session.hostKeyPrompt}
+          onDecision={decideHostKey}
+        />
+      )}
+    </main>
+  );
+}
+
+function ConnectionForm({
+  disabled,
+  onConnect,
+}: {
+  disabled: boolean;
+  onConnect: (options: ConnectOptions) => Promise<void>;
+}) {
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState("22");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [privateKey, setPrivateKey] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [method, setMethod] = useState<"password" | "privateKey">("password");
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    const authentication: Authentication =
+      method === "password"
+        ? { type: "password", password }
+        : {
+            type: "privateKey",
+            privateKey,
+            passphrase: passphrase || null,
+          };
+    setSubmitting(true);
+    void onConnect({
+      host,
+      port: Number(port),
+      username,
+      authentication,
+      ...DEFAULT_GRID,
+    }).finally(() => setSubmitting(false));
+  };
+
+  const input =
+    "min-w-0 rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-base text-zinc-100 outline-none focus:border-amber-500";
+
+  return (
+    <form
+      className="grid gap-2 border-t border-zinc-800 bg-zinc-950 p-3 sm:grid-cols-[minmax(0,2fr)_6rem_minmax(0,1.3fr)]"
+      onSubmit={submit}
+    >
+      <label className="grid gap-1 text-xs text-zinc-400">
+        Host
+        <input
+          className={input}
+          value={host}
+          onChange={(event) => setHost(event.currentTarget.value)}
+          placeholder="server.example.com"
+          required
+          autoCapitalize="none"
+          autoCorrect="off"
+        />
+      </label>
+      <label className="grid gap-1 text-xs text-zinc-400">
+        Port
+        <input
+          className={input}
+          value={port}
+          onChange={(event) => setPort(event.currentTarget.value)}
+          type="number"
+          min="1"
+          max="65535"
+          required
+          inputMode="numeric"
+        />
+      </label>
+      <label className="grid gap-1 text-xs text-zinc-400">
+        Username
+        <input
+          className={input}
+          value={username}
+          onChange={(event) => setUsername(event.currentTarget.value)}
+          required
+          autoCapitalize="none"
+          autoCorrect="off"
+        />
+      </label>
+      <div
+        className="flex gap-2 sm:col-span-3"
+        role="group"
+        aria-label="Authentication method"
+      >
+        {(["password", "privateKey"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={`rounded px-3 py-1.5 text-sm ${
+              method === value
+                ? "bg-amber-600 text-white"
+                : "bg-zinc-800 text-zinc-300"
+            }`}
+            onClick={() => setMethod(value)}
+          >
+            {value === "password" ? "Password" : "Private key"}
+          </button>
+        ))}
+      </div>
+      {method === "password" ? (
+        <label className="grid gap-1 text-xs text-zinc-400 sm:col-span-2">
+          Password
+          <input
+            className={input}
+            value={password}
+            onChange={(event) => setPassword(event.currentTarget.value)}
+            type="password"
+            required
+            autoComplete="current-password"
+          />
+        </label>
+      ) : (
+        <>
+          <label className="grid gap-1 text-xs text-zinc-400 sm:col-span-2">
+            OpenSSH private key
+            <textarea
+              className={`${input} max-h-28 min-h-20 resize-y font-mono text-xs`}
+              value={privateKey}
+              onChange={(event) => setPrivateKey(event.currentTarget.value)}
+              required
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+          </label>
+          <label className="grid gap-1 text-xs text-zinc-400">
+            Passphrase (optional)
+            <input
+              className={input}
+              value={passphrase}
+              onChange={(event) => setPassphrase(event.currentTarget.value)}
+              type="password"
+            />
+          </label>
+        </>
+      )}
+      <button
+        type="submit"
+        className="rounded bg-amber-600 px-4 py-2 font-semibold text-white active:bg-amber-500 disabled:opacity-50 sm:col-start-3"
+        disabled={disabled || submitting}
+      >
+        {submitting ? "Connecting…" : "Connect"}
+      </button>
+    </form>
+  );
+}
+
+function HostKeyDialog({
+  prompt,
+  onDecision,
+}: {
+  prompt: HostKeyPrompt;
+  onDecision: (accept: boolean) => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-20 flex items-end bg-black/70 p-3 sm:items-center sm:justify-center">
+      <section
+        className="w-full max-w-lg rounded-lg border border-zinc-700 bg-zinc-900 p-4 shadow-2xl"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="host-key-title"
+      >
+        <h2 id="host-key-title" className="text-lg font-semibold">
+          {prompt.previousFingerprint ? "Host key changed" : "Unknown host"}
+        </h2>
+        <p className="mt-2 text-sm text-zinc-300">
+          Verify this fingerprint through a trusted channel before connecting to{" "}
+          <strong>{prompt.host}</strong>:{prompt.port}.
+        </p>
+        <dl className="mt-3 grid gap-2 rounded bg-zinc-950 p-3 font-mono text-xs break-all">
+          <div>
+            <dt className="text-zinc-500">Algorithm</dt>
+            <dd>{prompt.algorithm}</dd>
+          </div>
+          <div>
+            <dt className="text-zinc-500">Fingerprint</dt>
+            <dd>{prompt.fingerprint}</dd>
+          </div>
+          {prompt.previousFingerprint && (
+            <div>
+              <dt className="text-red-400">Previously trusted</dt>
+              <dd>{prompt.previousFingerprint}</dd>
+            </div>
+          )}
+        </dl>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            className="rounded bg-zinc-700 px-4 py-2"
+            onClick={() => onDecision(false)}
+          >
+            Reject
+          </button>
+          <button
+            type="button"
+            className={`rounded px-4 py-2 font-semibold text-white ${
+              prompt.previousFingerprint ? "bg-red-700" : "bg-amber-600"
+            }`}
+            onClick={() => onDecision(true)}
+          >
+            Trust and connect
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export default App;

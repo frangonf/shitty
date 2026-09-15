@@ -1,0 +1,243 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
+} from "react";
+
+import { getRendererFlag } from "./rendererFlags";
+import {
+  fitGrid,
+  measureGridMetrics,
+  paintGrid,
+  type GridSize,
+} from "./gridRenderer";
+import type { Snapshot } from "./snapshot";
+import type { KeyModifiers, MouseButton, MouseInput } from "./terminalInput";
+
+interface TerminalViewProps {
+  snapshot: Snapshot | null;
+  onGridSize?: (
+    size: GridSize & { cellWidth: number; cellHeight: number },
+  ) => void;
+  onFocusInput?: () => void;
+  onMouse?: (input: MouseInput) => void;
+}
+
+const FONT_FAMILY =
+  '"JetBrains Mono", "Noto Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+const FONT_SIZE = 16;
+
+export function TerminalView({
+  snapshot,
+  onGridSize,
+  onFocusInput,
+  onMouse,
+}: TerminalViewProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastGrid = useRef("");
+  const pendingMotion = useRef<MouseInput | null>(null);
+  const motionFrame = useRef(0);
+  const debugPaint = useMemo(() => getRendererFlag("debugPaint"), []);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas || !onGridSize) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const metrics = measureGridMetrics(context, FONT_SIZE, FONT_FAMILY);
+    const style = getComputedStyle(container);
+    const horizontalPadding =
+      Number.parseFloat(style.paddingLeft) +
+      Number.parseFloat(style.paddingRight);
+    const verticalPadding =
+      Number.parseFloat(style.paddingTop) +
+      Number.parseFloat(style.paddingBottom);
+    let animationFrame = 0;
+    const publish = (): void => {
+      cancelAnimationFrame(animationFrame);
+      animationFrame = requestAnimationFrame(() => {
+        const size = fitGrid(
+          Math.max(0, container.clientWidth - horizontalPadding),
+          Math.max(0, container.clientHeight - verticalPadding),
+          metrics,
+        );
+        const key = `${size.cols}x${size.rows}:${metrics.cellWidth}x${metrics.cellHeight}`;
+        if (key === lastGrid.current) return;
+        lastGrid.current = key;
+        onGridSize({
+          ...size,
+          cellWidth: metrics.cellWidth,
+          cellHeight: metrics.cellHeight,
+        });
+      });
+    };
+    const observer = new ResizeObserver(publish);
+    observer.observe(container);
+    publish();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(animationFrame);
+    };
+  }, [onGridSize]);
+
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(motionFrame.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !snapshot) return;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const dpr = window.devicePixelRatio || 1;
+    const metrics = measureGridMetrics(context, FONT_SIZE, FONT_FAMILY);
+    const width = snapshot.cols * metrics.cellWidth;
+    const height = snapshot.rows * metrics.cellHeight;
+    const backingWidth = Math.round(width * dpr);
+    const backingHeight = Math.round(height * dpr);
+    const resized =
+      canvas.width !== backingWidth || canvas.height !== backingHeight;
+    if (resized) {
+      canvas.width = backingWidth;
+      canvas.height = backingHeight;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+    }
+    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const started = performance.now();
+    paintGrid(context, snapshot, metrics, resized);
+    if (debugPaint) {
+      console.debug(
+        `[shitty] painted ${snapshot.cols}x${snapshot.rows} in ${(
+          performance.now() - started
+        ).toFixed(1)}ms`,
+      );
+    }
+  }, [snapshot, debugPaint]);
+
+  const mouseInput = (
+    event: ReactPointerEvent<HTMLCanvasElement>,
+    action: MouseInput["action"],
+  ): MouseInput => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return {
+      action,
+      button: action === "motion" ? null : mouseButton(event.button),
+      x: Math.max(0, event.clientX - bounds.left),
+      y: Math.max(0, event.clientY - bounds.top),
+      modifiers: eventModifiers(event),
+      anyButtonPressed: event.buttons !== 0,
+    };
+  };
+
+  const sendMotion = (input: MouseInput): void => {
+    pendingMotion.current = input;
+    if (motionFrame.current !== 0) return;
+    motionFrame.current = requestAnimationFrame(() => {
+      motionFrame.current = 0;
+      const latest = pendingMotion.current;
+      pendingMotion.current = null;
+      if (latest) onMouse?.(latest);
+    });
+  };
+
+  const onWheel = (event: ReactWheelEvent<HTMLCanvasElement>): void => {
+    if (!snapshot?.mouseTracking || !onMouse || event.deltaY === 0) return;
+    event.preventDefault();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    onMouse({
+      action: "press",
+      button: event.deltaY < 0 ? "four" : "five",
+      x: Math.max(0, event.clientX - bounds.left),
+      y: Math.max(0, event.clientY - bounds.top),
+      modifiers: eventModifiers(event),
+      anyButtonPressed: false,
+    });
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className="min-h-0 flex-1 overflow-auto bg-[#0a0a0a] p-2"
+      onPointerDown={onFocusInput}
+    >
+      <canvas
+        ref={canvasRef}
+        className={`max-w-none ${snapshot ? "" : "hidden"}`}
+        role="img"
+        aria-label={
+          snapshot
+            ? `Terminal grid ${snapshot.cols} by ${snapshot.rows}`
+            : "Terminal grid"
+        }
+        onPointerDown={(event) => {
+          if (!snapshot?.mouseTracking || !onMouse) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          onMouse(mouseInput(event, "press"));
+        }}
+        onPointerUp={(event) => {
+          if (!snapshot?.mouseTracking || !onMouse) return;
+          event.preventDefault();
+          onMouse(mouseInput(event, "release"));
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        }}
+        onPointerMove={(event) => {
+          if (!snapshot?.mouseTracking || !onMouse) return;
+          sendMotion(mouseInput(event, "motion"));
+        }}
+        onWheel={onWheel}
+        onContextMenu={(event) => {
+          if (snapshot?.mouseTracking) event.preventDefault();
+        }}
+      />
+      {!snapshot && (
+        <p className="flex h-full items-center justify-center text-sm text-zinc-500">
+          waiting for terminal output…
+        </p>
+      )}
+    </div>
+  );
+}
+
+function mouseButton(button: number): MouseButton | null {
+  switch (button) {
+    case 0:
+      return "left";
+    case 1:
+      return "middle";
+    case 2:
+      return "right";
+    case 3:
+      return "four";
+    case 4:
+      return "five";
+    default:
+      return null;
+  }
+}
+
+function eventModifiers(event: {
+  shiftKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+}): KeyModifiers {
+  return {
+    shift: event.shiftKey,
+    alt: event.altKey,
+    control: event.ctrlKey,
+    meta: event.metaKey,
+    capsLock: false,
+    numLock: false,
+  };
+}

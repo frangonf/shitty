@@ -1,0 +1,15 @@
+appId: com.frangonf.shitty
+name: shitty launch smoke
+androidWebViewHierarchy: devtools
+tags:
+  - smoke
+---
+- launchApp:
+    clearState: true
+- assertVisible: shitty
+- extendedWaitUntil:
+    visible: mobile SSH terminal
+    timeout: 10000
+- assertVisible: Host
+- assertVisible: Password
+- assertVisible: Connect

@@ -1,0 +1,9 @@
+node_modules
+dist
+target
+ci/sdk
+src-tauri/gen
+src-tauri/target
+pnpm-lock.yaml
+ci/pnpm-lock.yaml
+mise.lock

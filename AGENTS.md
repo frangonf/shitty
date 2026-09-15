@@ -1,0 +1,56 @@
+# shitty development guide
+
+## Toolchain
+
+Use mise as the command entry point and version manager. Install the pinned tools and project dependencies with:
+
+```bash
+mise install
+mise run setup:linux   # desktop build + emulator packages (Debian/Ubuntu)
+mise run install
+mise run hooks:install
+```
+
+The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. The Dagger module in `ci/` runs the same quality gates in containers.
+
+## Common commands
+
+- `mise run dev` — run the Tauri desktop development shell.
+- `mise run dev:web` — run the React UI in a browser (snapshot demo falls back to the client-side twin).
+- `mise run android:sdk` — install the pinned Android SDK components through `sdkmanager`.
+- `mise run android:doctor` — check Java, Android SDK/NDK and Tauri discovery.
+- `mise run android:init` — install the ARM64 Rust target and generate Android.
+- `mise run android:avd:init` — install and create the pinned Pixel 9/API 36 AVD.
+- `mise run android:avd:doctor` — check that AVD and host acceleration.
+- `mise run android:device` — reuse a device or start and wait for an emulator.
+- `mise run dev:android` — run the Tauri Android development build on a connected device.
+- `mise run build:android` — build a debug APK for the connected device's ABI.
+- `mise run install:android` — install the latest debug APK on one ready device.
+- `mise run deploy:android` — build ARM64, install, cold-launch and verify on the Moto G85 5G.
+- `mise run test:android` — build, install and run the Maestro launch smoke on a device.
+- `mise run test:android:avd` — run that smoke on the pinned Pixel 9 AVD (the supported way).
+- `mise run test:android:rerun` — rerun the smoke against the installed app.
+- `mise run clean:android` — remove generated Android build artifacts.
+- `mise run format` — format frontend, documentation and Rust files.
+- `mise run lint` — run Oxlint, Clippy, shellcheck, actionlint and zizmor.
+- `mise run typecheck` — type-check the frontend and repository scripts.
+- `mise run test` — run frontend, tooling and Rust tests.
+- `mise run build` — build the frontend and Rust/Tauri crate.
+- `mise run verify` — run every local quality gate.
+- `mise run ci:dagger` — run the containerized CI pipeline used by GitHub Actions.
+
+## Gotchas
+
+- **mbx + Tauri**: `src-tauri/.mbx.toml` disables mbx's cached build-script execution. Tauri 2.x propagates its core ACL manifests to downstream build scripts via colon-keyed `links` metadata (`DEP_TAURI_CORE:path__CORE_PLUGIN___PERMISSION_FILES_PATH`), and mbx's replay drops those env vars, which makes `tauri::generate_context!` panic with `SetPermissionNotFound { permission: "core:path:default" }`. If you nuke `target/` and the panic comes back, verify that file still exists and is next to `Cargo.toml`.
+- **`dynamic-acl`**: tauri 2.11's default features include `dynamic-acl`, which routes permission resolution through the runtime `acl` crate instead of the build-script manifests we generate. We build with `default-features = false` and re-list the defaults we need so static resolution keeps working with `tauri-build` 2.6.
+- **Registry availability**: if crates.io is unreachable, `alacritty_terminal`/`russh` pins land in M1; the M0 tree deliberately compiles without them.
+
+## Boundaries
+
+- Rust owns VT emulation, SSH transport, OSC interception and the block layer. React consumes decoded snapshots and key encodings; it never parses escape bytes and never talks to the network.
+- Terminal emulation sits behind the `VtEngine` trait; renderers and commands depend on the trait and the snapshot format, not on the concrete engine.
+- The snapshot format is a contract: Rust (`src-tauri/src/engine/snapshot.rs`) and TypeScript (`src/terminal/snapshot.ts`) codecs move in the same commit and bump `version` together on breaking changes.
+- Alt-screen content is always rendered as a rigid grid and never reflowed; resizes during TUI sessions clear the grid instead of reflowing it.
+- Keep the single-crate, single-frontend layout until measured needs justify another package.
+- Keep Android end-to-end coverage small. Prefer Rust and React tests for domain behavior, and reserve Maestro for critical installed-app journeys. Maestro stories are written for the pinned Pixel 9 AVD only; use visible text or stable accessibility identifiers, never coordinates or fixed sleeps.
+- Renderer experiments go through named feature flags in `src/terminal/rendererFlags.ts` (`shitty:renderer:*`), never ad-hoc query-param reads in components.

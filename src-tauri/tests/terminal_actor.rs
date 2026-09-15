@@ -1,0 +1,137 @@
+use std::time::Duration;
+
+use bytes::Bytes;
+use shitty_lib::engine::actor::{TerminalActor, TerminalEvent};
+use shitty_lib::engine::ghostty::{
+    KeyAction, KeyCode, KeyInput, KeyModifiers, MouseAction, MouseButton, MouseInput,
+};
+use shitty_lib::engine::snapshot::Snapshot;
+
+async fn next_event(actor: &mut TerminalActor) -> TerminalEvent {
+    tokio::time::timeout(Duration::from_secs(1), actor.next_event())
+        .await
+        .expect("terminal event timed out")
+        .expect("terminal actor stopped")
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn coalesces_remote_output_until_the_frame_is_pulled() {
+    let mut actor = TerminalActor::spawn(20, 4, 100).unwrap();
+
+    actor.feed(Bytes::from_static(b"one")).await.unwrap();
+    actor.feed(Bytes::from_static(b" two")).await.unwrap();
+
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), actor.next_event())
+            .await
+            .is_err()
+    );
+    let frame = actor.frame().await.unwrap();
+    let snapshot = Snapshot::decode(&frame).unwrap();
+    assert_eq!(snapshot.grapheme_at(0).unwrap(), vec!['o']);
+
+    actor.feed(Bytes::from_static(b" three")).await.unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    actor.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn drains_effect_bursts_larger_than_the_bounded_event_queue() {
+    let mut actor = TerminalActor::spawn(20, 4, 100).unwrap();
+
+    actor.feed(Bytes::from(vec![0x07; 100])).await.unwrap();
+
+    for _ in 0..100 {
+        assert!(matches!(next_event(&mut actor).await, TerminalEvent::Bell));
+    }
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    actor.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn shutdown_drains_pending_events_before_joining_the_actor_thread() {
+    let actor = TerminalActor::spawn(20, 4, 100).unwrap();
+    actor.feed(Bytes::from(vec![0x07; 100])).await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(1), actor.close())
+        .await
+        .expect("terminal shutdown timed out")
+        .unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn emits_mode_aware_input_and_resize_for_the_transport() {
+    let mut actor = TerminalActor::spawn(80, 24, 100).unwrap();
+    actor.feed(Bytes::from_static(b"\x1b[?1h")).await.unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    let _ = actor.frame().await.unwrap();
+
+    actor
+        .key(KeyInput {
+            code: KeyCode::ArrowUp,
+            action: KeyAction::Press,
+            modifiers: KeyModifiers::default(),
+            text: None,
+            unshifted: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::TransportWrite(bytes) if bytes == b"\x1bOA"
+    ));
+
+    actor.resize(30, 100, 8, 16).await.unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::WindowChange {
+            rows: 30,
+            cols: 100,
+            pixel_width: 800,
+            pixel_height: 480
+        }
+    ));
+
+    actor
+        .feed(Bytes::from_static(b"\x1b[?1004h\x1b[?1000h\x1b[?1006h"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    actor.focus(true).await.unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::TransportWrite(bytes) if bytes == b"\x1b[I"
+    ));
+    actor
+        .mouse(MouseInput {
+            action: MouseAction::Press,
+            button: Some(MouseButton::Left),
+            x: 9.0,
+            y: 17.0,
+            modifiers: KeyModifiers::default(),
+            any_button_pressed: true,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::TransportWrite(bytes) if bytes == b"\x1b[<0;2;2M"
+    ));
+    actor.close().await.unwrap();
+}
