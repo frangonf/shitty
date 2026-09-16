@@ -1,0 +1,60 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, it, vi } from "vitest";
+
+import { TerminalSettings } from "./TerminalSettings";
+
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+describe("terminal settings", () => {
+  it("exposes connection, presentation, and current-orientation header controls", () => {
+    const onHeaderVisible = vi.fn();
+    const onMode = vi.fn();
+    const onDisconnect = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+
+    act(() => {
+      root.render(
+        <TerminalSettings
+          host="example.com"
+          mode="blocks"
+          modeDisabled={false}
+          headerVisible={false}
+          orientation="landscape"
+          onMode={onMode}
+          onHeaderVisible={onHeaderVisible}
+          onDisconnect={onDisconnect}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+
+    expect(host.textContent).toContain("connected · example.com");
+    expect(host.textContent).toContain("Landscape preference");
+    const headerSwitch = host.querySelector<HTMLButtonElement>(
+      'button[role="switch"]',
+    );
+    expect(headerSwitch?.getAttribute("aria-checked")).toBe("false");
+    act(() => headerSwitch?.click());
+    expect(onHeaderVisible).toHaveBeenCalledWith(true);
+
+    const terminalMode = Array.from(host.querySelectorAll("button")).find(
+      (button) => button.textContent === "Terminal",
+    );
+    act(() => terminalMode?.click());
+    expect(onMode).toHaveBeenCalledWith("terminal");
+
+    const disconnect = Array.from(host.querySelectorAll("button")).find(
+      (button) => button.textContent === "Disconnect",
+    );
+    act(() => disconnect?.click());
+    expect(onDisconnect).toHaveBeenCalledOnce();
+
+    act(() => root.unmount());
+    host.remove();
+  });
+});

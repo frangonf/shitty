@@ -28,6 +28,14 @@ The initial vertical slice now includes:
      Ghostty grid references and semantic output selection;
    - reflowable React blocks for completed commands;
    - the live command and alternate screen retained on Canvas2D.
+4. **Mobile presentation controls**
+   - explicit block/classic-terminal selection with a header-only swipe
+     shortcut and scrollable key-row settings;
+   - a connected top bar that defaults visible in portrait and hidden in
+     landscape, with separate persisted orientation preferences;
+   - automatic rigid terminal presentation for alternate-screen applications;
+   - Android edge-to-edge layout with a transiently revealable hidden status
+     bar, while system navigation and Gboard remain untouched.
 
 The next MVP work is selection/copy and navigation for command output,
 rendering-performance measurement, and physical Motorola/Gboard acceptance of

@@ -84,7 +84,20 @@ pinned x86_64 Android emulator and the physical ARM64 target.
     stay on Canvas2D. Missing Bash falls back to the untouched login shell and
     classic terminal path. Shell start requests remain reply-free for
     compatibility with servers that close channels on reply-requested starts.
-11. **Keep one frontend and one Rust crate.** Split only after measured need.
+11. **Keep block and terminal presentation reversible.** The React header,
+    its title-area swipe and the scrollable key-row settings control switch only
+    primary-screen view. Rust keeps collecting bounded blocks in either mode,
+    terminal mode exposes Ghostty's complete classic viewport, and
+    alternate-screen applications temporarily force the rigid terminal without
+    changing the selected mode. While connected, the top bar defaults visible
+    in portrait and hidden in landscape, with bounded per-orientation
+    preferences stored in the WebView; the disconnected form keeps it visible.
+12. **Use native Android status-bar control.** Tauri's generic fullscreen
+    operation does not provide Android immersive behavior. The generated
+    `MainActivity` is therefore configured reproducibly to hide only the status
+    bar, permit transient system-swipe reveal and reapply the policy after focus
+    changes. Navigation bars and the IME remain system-owned.
+13. **Keep one frontend and one Rust crate.** Split only after measured need.
     Agent features, Kitty images, mosh, further SSH product work and
     multi-session UI remain post-MVP.
 
