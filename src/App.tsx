@@ -6,12 +6,14 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 
 import {
   resolveTestConnectionDefaults,
   type TestConnectionDefaults,
 } from "./testConnectionDefaults";
+import { sessionHeaderLabel } from "./sessionHeader";
 import {
   initialSessionState,
   reduceSessionEvent,
@@ -20,12 +22,29 @@ import {
 } from "./sessionState";
 import { CommandBlocks, type CommandBlock } from "./terminal/CommandBlocks";
 import { KeyBar } from "./terminal/KeyBar";
+import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
+import { TerminalSettings } from "./terminal/TerminalSettings";
 import {
   TerminalInput,
   type TerminalInputHandle,
 } from "./terminal/TerminalInput";
 import { TerminalView } from "./terminal/TerminalView";
+import {
+  detectLayoutOrientation,
+  isHeaderVisible,
+  loadHeaderVisibilityPreferences,
+  saveHeaderVisibilityPreferences,
+  shouldShowTopBar,
+  updateHeaderVisibility,
+  type HeaderVisibilityPreferences,
+} from "./terminal/headerVisibility";
 import type { KeyInput, MouseInput } from "./terminal/terminalInput";
+import {
+  modeAfterHeaderSwipe,
+  presentedTerminalViewMode,
+  showsCompletedBlocks,
+  type TerminalViewMode,
+} from "./terminal/terminalViewMode";
 import { resolveTerminalViewport } from "./terminal/viewportLayout";
 import {
   decodeSnapshot,
@@ -60,10 +79,34 @@ const DEFAULT_GRID: GridDimensions = {
 
 const TEST_CONNECTION_DEFAULTS = resolveTestConnectionDefaults(import.meta.env);
 
+function currentLayoutOrientation() {
+  return detectLayoutOrientation(
+    window.screen.orientation?.type,
+    window.innerWidth,
+    window.innerHeight,
+  );
+}
+
+function loadStoredHeaderVisibility(): HeaderVisibilityPreferences {
+  try {
+    return loadHeaderVisibilityPreferences(window.localStorage);
+  } catch {
+    return {};
+  }
+}
+
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [blocks, setBlocks] = useState<CommandBlock[]>([]);
+  const [viewMode, setViewMode] = useState<TerminalViewMode>("blocks");
+  const [connectedHost, setConnectedHost] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [layoutOrientation, setLayoutOrientation] = useState(
+    currentLayoutOrientation,
+  );
+  const [headerVisibility, setHeaderVisibility] =
+    useState<HeaderVisibilityPreferences>(loadStoredHeaderVisibility);
   const sessionIdRef = useRef<number | null>(null);
   const [session, dispatch] = useReducer(
     reduceSessionEvent,
@@ -78,9 +121,54 @@ function App() {
   const resizeInFlight = useRef(false);
   const terminalInput = useRef<TerminalInputHandle | null>(null);
   const blocksScroll = useRef<HTMLDivElement | null>(null);
+  const lastTailedBlock = useRef<number | null>(null);
+  const headerSwipe = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+  } | null>(null);
   const wantedFrame = useRef(0);
   const pulledFrame = useRef(0);
   const framePulling = useRef(false);
+  const connected = sessionId !== null;
+  const alternateScreen = snapshot?.altScreen === true;
+  const selectedHeaderVisible = isHeaderVisible(
+    layoutOrientation,
+    headerVisibility,
+  );
+  const showTopBar = shouldShowTopBar(
+    connected,
+    layoutOrientation,
+    headerVisibility,
+  );
+  const presentedViewMode = presentedTerminalViewMode(
+    viewMode,
+    alternateScreen,
+  );
+  const showCompletedBlocks = showsCompletedBlocks(
+    viewMode,
+    alternateScreen,
+    blocks.length,
+  );
+
+  useEffect(() => {
+    const update = (): void => setLayoutOrientation(currentLayoutOrientation());
+    const orientation = window.screen.orientation;
+    orientation?.addEventListener("change", update);
+    window.addEventListener("orientationchange", update);
+    return () => {
+      orientation?.removeEventListener("change", update);
+      window.removeEventListener("orientationchange", update);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      saveHeaderVisibilityPreferences(window.localStorage, headerVisibility);
+    } catch {
+      // A denied WebView store must not block the terminal.
+    }
+  }, [headerVisibility]);
 
   useEffect(() => {
     let animationFrame = 0;
@@ -176,13 +264,20 @@ function App() {
   }, [session.blockRevision, sessionId]);
 
   useEffect(() => {
-    if (blocks.length === 0) return;
+    if (blocks.length === 0) {
+      lastTailedBlock.current = null;
+      return;
+    }
+    if (!showCompletedBlocks) return;
+    const latestBlock = blocks.at(-1)?.id ?? null;
+    if (latestBlock === lastTailedBlock.current) return;
+    lastTailedBlock.current = latestBlock;
     const animationFrame = requestAnimationFrame(() => {
       const container = blocksScroll.current;
       if (container) container.scrollTop = container.scrollHeight;
     });
     return () => cancelAnimationFrame(animationFrame);
-  }, [blocks]);
+  }, [blocks, showCompletedBlocks]);
 
   useEffect(() => {
     document.title =
@@ -284,6 +379,7 @@ function App() {
 
   const connect = async (options: ConnectOptions): Promise<void> => {
     setConnectError(null);
+    setConnectedHost(null);
     setBlocks([]);
     dispatch({ type: "reset" });
     let endedBeforeCommandReturned = false;
@@ -299,6 +395,8 @@ function App() {
         endedBeforeCommandReturned = true;
         sessionIdRef.current = null;
         setSessionId(null);
+        setConnectedHost(null);
+        setSettingsOpen(false);
         setBlocks([]);
       }
     };
@@ -310,6 +408,7 @@ function App() {
       if (endedBeforeCommandReturned) return;
       sessionIdRef.current = id;
       setSessionId(id);
+      setConnectedHost(options.host);
       setSnapshot(null);
       terminalInput.current?.focus();
     } catch (error) {
@@ -334,37 +433,88 @@ function App() {
       .catch((error) => setConnectError(String(error)));
   };
 
-  const connected = sessionId !== null;
+  const setCurrentHeaderVisibility = (visible: boolean): void => {
+    setHeaderVisibility((current) =>
+      updateHeaderVisibility(current, layoutOrientation, visible),
+    );
+  };
+
+  const beginHeaderSwipe = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!connected || alternateScreen || event.pointerType !== "touch") return;
+    headerSwipe.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const finishHeaderSwipe = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void => {
+    const started = headerSwipe.current;
+    headerSwipe.current = null;
+    if (!started || started.pointerId !== event.pointerId) return;
+    setViewMode((current) =>
+      modeAfterHeaderSwipe(
+        current,
+        started.x,
+        started.y,
+        event.clientX,
+        event.clientY,
+      ),
+    );
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
 
   return (
     <main
       className="fixed inset-x-0 flex min-h-0 flex-col overflow-hidden bg-zinc-950 text-zinc-100"
       style={{ height: `${viewport.height}px`, top: `${viewport.top}px` }}
     >
-      <header className="flex items-center gap-3 border-b border-zinc-800 px-3 py-2">
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate font-semibold tracking-tight">
-            {session.title || "shitty"}
-          </h1>
-          <p className="truncate text-xs text-zinc-500">
-            {connected ? session.status : "mobile SSH terminal"}
-            {session.workingDirectory ? ` · ${session.workingDirectory}` : ""}
-          </p>
-        </div>
-        {connected && (
-          <button
-            type="button"
-            className="rounded border border-zinc-700 px-3 py-1 text-sm text-zinc-300 active:bg-zinc-800"
-            onClick={disconnect}
+      {showTopBar && (
+        <header className="flex items-center gap-2 border-b border-zinc-800 px-2 py-0.5">
+          <div
+            className="flex min-w-0 flex-1 touch-pan-y items-baseline gap-2 select-none"
+            title="Swipe horizontally to switch terminal presentation"
+            onPointerDown={beginHeaderSwipe}
+            onPointerUp={finishHeaderSwipe}
+            onPointerCancel={() => {
+              headerSwipe.current = null;
+            }}
           >
-            Disconnect
-          </button>
-        )}
-      </header>
+            <h1 className="shrink-0 text-sm leading-none font-semibold tracking-tight">
+              shitty
+            </h1>
+            <p className="truncate text-xs leading-none text-zinc-500">
+              {sessionHeaderLabel(connected ? connectedHost : null)}
+            </p>
+          </div>
+          {connected && (
+            <>
+              <TerminalModeToggle
+                mode={presentedViewMode}
+                disabled={alternateScreen}
+                onMode={setViewMode}
+              />
+              <button
+                type="button"
+                className="min-h-8 touch-manipulation rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 active:bg-zinc-800"
+                onClick={disconnect}
+              >
+                Disconnect
+              </button>
+            </>
+          )}
+        </header>
+      )}
 
-      {blocks.length > 0 && !snapshot?.altScreen && (
+      {blocks.length > 0 && (
         <div
           ref={blocksScroll}
+          hidden={!showCompletedBlocks}
           className="max-h-[45%] shrink-0 overflow-y-auto bg-zinc-950"
         >
           <CommandBlocks blocks={blocks} />
@@ -373,7 +523,7 @@ function App() {
 
       <TerminalView
         snapshot={snapshot}
-        hasCompletedBlocks={blocks.length > 0}
+        hasCompletedBlocks={showCompletedBlocks}
         onGridSize={onGridSize}
         onFocusInput={() => terminalInput.current?.focus()}
         onMouse={sendMouse}
@@ -392,14 +542,32 @@ function App() {
             terminalInput.current?.reset();
             sendKey(input);
           }}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       ) : (
         <ConnectionForm disabled={false} onConnect={connect} />
       )}
 
+      {connected && settingsOpen && (
+        <TerminalSettings
+          host={connectedHost ?? "unknown host"}
+          mode={presentedViewMode}
+          modeDisabled={alternateScreen}
+          headerVisible={selectedHeaderVisible}
+          orientation={layoutOrientation}
+          onMode={setViewMode}
+          onHeaderVisible={setCurrentHeaderVisibility}
+          onDisconnect={() => {
+            setSettingsOpen(false);
+            disconnect();
+          }}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
       <TerminalInput
         ref={terminalInput}
-        disabled={!connected}
+        disabled={!connected || settingsOpen}
         onKey={sendKey}
         onText={sendText}
         onPaste={sendPaste}

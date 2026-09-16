@@ -68,13 +68,23 @@ it; drag vertically to navigate classic terminal scrollback without opening
 the keyboard. The current guarded Bash-first policy launches an instrumented
 Bash whenever the remote account has Bash available, regardless of its default
 login shell. Completed primary-screen commands become reflowable blocks while
-the live command and alternate-screen TUIs remain on the rigid Canvas. If Bash
-is unavailable, the account's normal shell retains classic Ghostty behavior. Sending terminal input returns the classic
-viewport to live output. Input uses the WebView's hidden textarea; a
-native Android `InputConnection`
-is reserved for reproducible Gboard composition or deletion failures that the
-WebView cannot represent correctly. The accepted IME sizing model and physical
-test are recorded in [docs/learnings/android-ime.md](docs/learnings/android-ime.md).
+the live command and alternate-screen TUIs remain on the rigid Canvas. Use the
+header selector, its title-area swipe, or the settings button after `^C` in the
+horizontally scrolling terminal key row to switch between block and classic terminal presentation.
+While connected, the compact top bar defaults to visible in portrait and
+hidden in landscape; settings stores a separate preference for each
+orientation. The disconnected connection screen keeps the bar visible. Alternate-screen
+applications temporarily force terminal presentation without changing that
+selection. If Bash is
+unavailable, the account's normal shell retains classic Ghostty behavior.
+Sending terminal input returns the classic viewport to live output.
+
+Android hides the status bar while leaving navigation and the IME alone. A
+system swipe can reveal the status bar transiently. Input uses the WebView's
+hidden textarea; a native Android `InputConnection` is reserved for
+reproducible Gboard composition or deletion failures that the WebView cannot
+represent correctly. The accepted IME sizing model and physical test are
+recorded in [docs/learnings/android-ime.md](docs/learnings/android-ime.md).
 
 ## Why "shitty"?
 

@@ -52,6 +52,20 @@ Every paint follows the same phases:
   input, and movement beyond the tap threshold must not summon Gboard.
 - Remote mouse tracking takes precedence over local grid scrolling. Completed
   command blocks own their bounded React scroll container independently.
+- The block/terminal selector changes presentation only. Rust continues to
+  collect bounded immutable blocks, while terminal mode exposes Ghostty's
+  complete viewport and classic scrollback. Alternate screen always presents
+  the rigid terminal regardless of the selected primary-screen mode.
+- The horizontal mode gesture is limited to the header. Do not claim content or
+  Android edge gestures needed by terminal scrolling, remote mouse input,
+  selection, system navigation or transient system bars.
+- While connected, the top bar defaults visible in portrait and hidden in
+  landscape; the disconnected form keeps it visible. Detect physical layout
+  orientation independently of the Gboard-sized visual viewport, keep separate
+  per-orientation overrides, and keep settings as the final item after `^C` in
+  the horizontally scrolling terminal keys.
+- Settings overlays the terminal instead of resizing it. Only changing top-bar
+  visibility resizes Ghostty and the remote PTY.
 - Sending key, text or paste input returns classic scrollback to live output.
 - Rust, not React, owns OSC 133 lifecycle state and immutable block storage.
   Observation is byte-transparent: every original host byte reaches Ghostty.
@@ -65,6 +79,9 @@ Every paint follows the same phases:
 - Android uses `windowSoftInputMode="adjustNothing"`; the React app shell tracks
   the visual viewport above Gboard so the grid, accessory bar and hidden input
   resize as one layout.
+- Android edge-to-edge mode hides only the status bar and permits transient
+  system-swipe reveal. Do not hide the navigation bars or IME: the bottom key
+  bar and Gboard must retain their system-owned interaction regions.
 - Grid changes resize Ghostty and the remote PTY immediately. Concurrent IME
   animation updates are serialized and retain only the latest pending size.
 - Keep the hidden textarea at the bottom of the visible app shell. Do not chase

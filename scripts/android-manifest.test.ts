@@ -12,6 +12,7 @@ import test from "node:test";
 
 import {
   ANDROID_BACKUP_RULES,
+  ANDROID_MAIN_ACTIVITY,
   configureGeneratedAndroidProject,
   hardenAndroidManifest,
 } from "./android-manifest.ts";
@@ -56,6 +57,12 @@ await test("hardening is idempotent when attributes are missing", () => {
   assert.equal(hardenAndroidManifest(hardened), hardened);
 });
 
+await test("the WebView viewport extends into the hidden status-bar area", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+
+  assert.match(html, /viewport-fit=cover/);
+});
+
 await test("configureGeneratedAndroidProject reports ungenerated projects and configures generated ones", () => {
   const untouched = mkdtempSync(join(tmpdir(), "shitty-android-"));
   try {
@@ -80,6 +87,15 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
       "utf8",
     );
     assert.match(manifest, /android:allowBackup="false"/);
+
+    const mainActivity = readFileSync(
+      join(manifestDir, "java/com/frangonf/shitty/MainActivity.kt"),
+      "utf8",
+    );
+    assert.equal(mainActivity, ANDROID_MAIN_ACTIVITY);
+    assert.match(mainActivity, /WindowInsetsCompat\.Type\.statusBars\(\)/);
+    assert.match(mainActivity, /BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE/);
+    assert.doesNotMatch(mainActivity, /Type\.(systemBars|ime)\(\)/);
   } finally {
     rmSync(untouched, { recursive: true, force: true });
   }
