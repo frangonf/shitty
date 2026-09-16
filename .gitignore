@@ -12,6 +12,7 @@
 !/docs/learnings/*.md
 !/bootstrap/README.md
 !/bootstrap/*.sh
+!/bootstrap/*.zsh
 
 # Toolchain and workspace configuration currently tracked by the project.
 !/.editorconfig

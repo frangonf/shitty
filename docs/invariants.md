@@ -34,8 +34,8 @@ Every paint follows the same phases:
 
 ## Font metrics
 
-- The rigid grid and completed blocks use the bundled CaskaydiaMono Nerd Font
-  Mono family. Preserve the complete private-use glyph set and regular, bold,
+- The rigid grid and completed ShittyUI commands use the bundled CaskaydiaMono
+  Nerd Font Mono family. Preserve the complete private-use glyph set and regular, bold,
   italic and bold-italic faces.
 - Settle font loading before the first Canvas measurement so the remote PTY and
   renderer agree on cell dimensions. A stalled or failed WebView font load must
@@ -51,9 +51,9 @@ Every paint follows the same phases:
 - A vertical grid drag sends row deltas to Ghostty. A tap activates terminal
   input, and movement beyond the tap threshold must not summon Gboard.
 - Remote mouse tracking takes precedence over local grid scrolling. Completed
-  command blocks own their bounded React scroll container independently.
-- The block/terminal selector changes presentation only. Rust continues to
-  collect bounded immutable blocks, while terminal mode exposes Ghostty's
+  ShittyUI commands own their bounded React scroll container independently.
+- The ShittyUI/Terminal selector changes presentation only. Rust continues to
+  collect bounded immutable command objects, while Terminal exposes Ghostty's
   complete viewport and classic scrollback. Alternate screen always presents
   the rigid terminal regardless of the selected primary-screen mode.
 - The horizontal mode gesture is limited to the header. Do not claim content or
@@ -69,10 +69,10 @@ Every paint follows the same phases:
 - Sending key, text or paste input returns classic scrollback to live output.
 - Rust, not React, owns OSC 133 lifecycle state and immutable block storage.
   Observation is byte-transparent: every original host byte reaches Ghostty.
-- Completed blocks contain Ghostty-derived logical primary-screen output.
-  Alternate-screen cells never enter a block; when Bash integration is disabled
-  or unavailable, the untouched login shell retains the complete classic
-  viewport and scrollback.
+- Completed ShittyUI commands contain Ghostty-derived logical primary-screen
+  output. Alternate-screen cells never enter a command object; when zsh
+  integration is disabled or unavailable, the untouched login shell retains
+  the complete classic viewport and scrollback.
 
 ## Android IME sizing
 

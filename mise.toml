@@ -35,7 +35,7 @@ run = """
 set -eu
 [ "$(uname -s)" = "Linux" ] || { echo "setup:linux only applies to Linux; macOS uses system frameworks."; exit 0; }
 command -v apt-get >/dev/null 2>&1 || { echo "setup:linux expects apt-get (Debian/Ubuntu)."; exit 1; }
-packages="pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libxkbfile1 patchelf"
+packages="pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libxkbfile1 patchelf zsh"
 missing=""
 for package in $packages; do
   if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'; then
@@ -247,8 +247,7 @@ run = "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D war
 
 [tasks."lint:bootstrap"]
 description = "Lint the remote shell-integration scripts"
-# find: a no-op until M1 lands the first bootstrap/*.sh scripts.
-run = "find bootstrap -name '*.sh' -exec shellcheck {} +"
+run = "find bootstrap -name '*.sh' -exec shellcheck {} + && find bootstrap -name '*.zsh' -exec zsh -n {} +"
 
 [tasks."actions:lint"]
 description = "Lint GitHub Actions workflows"

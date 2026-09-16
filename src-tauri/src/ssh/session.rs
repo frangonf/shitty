@@ -17,10 +17,11 @@ const MAX_PASSWORD_BYTES: usize = 64 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 1024 * 1024;
 const MAX_CELL_PIXELS: u32 = 16 * 1024;
 
-// Bash-first product policy for the initial block MVP. Set this to false to
-// restore untouched login-shell startup while native shell integrations evolve.
-const LAUNCH_BASH_FOR_BLOCKS: bool = true;
-const BASH_PROBE_COMMAND: &str = "bash --version";
+// Zsh is the single ShittyUI shell integration for the MVP. Set this to false
+// to restore untouched login-shell startup. The Bash integration remains
+// available in bootstrap/ for a future user-selectable shell policy.
+const LAUNCH_ZSH_FOR_SHITTY_UI: bool = true;
+const ZSH_PROBE_COMMAND: &str = "zsh --version";
 
 #[derive(Zeroize, ZeroizeOnDrop, serde::Deserialize)]
 #[serde(
@@ -288,15 +289,15 @@ async fn run_connected(
         return Err(SessionError::new("SSH authentication failed"));
     }
 
-    let bash_available = if LAUNCH_BASH_FOR_BLOCKS {
+    let zsh_available = if LAUNCH_ZSH_FOR_SHITTY_UI {
         tokio::select! {
-            available = remote_has_bash(&client) => available,
+            available = remote_has_zsh(&client) => available,
             _ = cancellation(cancel) => return Err(SessionError::new("SSH setup cancelled")),
         }
     } else {
         false
     };
-    let launch_bash = should_launch_bash_for_blocks(LAUNCH_BASH_FOR_BLOCKS, bash_available);
+    let launch_zsh = should_launch_zsh_for_shitty_ui(LAUNCH_ZSH_FOR_SHITTY_UI, zsh_available);
     let mut channel = tokio::select! {
         result = client.channel_open_session() => result.map_err(display_error)?,
         _ = cancellation(cancel) => return Err(SessionError::new("SSH setup cancelled")),
@@ -329,9 +330,9 @@ async fn run_connected(
         .set_env(false, "COLORTERM", "truecolor")
         .await
         .map_err(display_error)?;
-    if launch_bash {
+    if launch_zsh {
         channel
-            .exec(shell_start_wants_reply(), bash_launch_command())
+            .exec(shell_start_wants_reply(), zsh_launch_command())
             .await
             .map_err(display_error)?;
     } else {
@@ -436,15 +437,15 @@ fn shell_start_wants_reply() -> bool {
     false
 }
 
-fn should_launch_bash_for_blocks(policy_enabled: bool, bash_available: bool) -> bool {
-    policy_enabled && bash_available
+fn should_launch_zsh_for_shitty_ui(policy_enabled: bool, zsh_available: bool) -> bool {
+    policy_enabled && zsh_available
 }
 
-async fn remote_has_bash(client: &client::Handle<ClientHandler>) -> bool {
+async fn remote_has_zsh(client: &client::Handle<ClientHandler>) -> bool {
     let Ok(mut channel) = client.channel_open_session().await else {
         return false;
     };
-    if channel.exec(false, BASH_PROBE_COMMAND).await.is_err() {
+    if channel.exec(false, ZSH_PROBE_COMMAND).await.is_err() {
         return false;
     }
     let available = tokio::time::timeout(Duration::from_secs(5), async {
@@ -462,23 +463,22 @@ async fn remote_has_bash(client: &client::Handle<ClientHandler>) -> bool {
     available
 }
 
-fn bash_launch_command() -> String {
-    const BOOTSTRAP: &str = include_str!("../../../bootstrap/bash.sh");
-    let cleanup = "rm -f -- \"${BASH_SOURCE[0]}\" 2>/dev/null || true\n";
-    let encoded =
-        cleanup
-            .bytes()
-            .chain(BOOTSTRAP.bytes())
-            .fold(String::new(), |mut encoded, byte| {
-                use std::fmt::Write as _;
-                let _ = write!(encoded, "\\x{byte:02X}");
-                encoded
-            });
+fn zsh_launch_command() -> String {
+    const BOOTSTRAP: &str = include_str!("../../../bootstrap/zsh.zsh");
+    let encoded = BOOTSTRAP.bytes().fold(String::new(), |mut encoded, byte| {
+        use std::fmt::Write as _;
+        let _ = write!(encoded, "\\x{byte:02X}");
+        encoded
+    });
     format!(
-        "bash -c 'SHELL=$(command -v bash); export SHELL; \
-         f=$(mktemp \"${{TMPDIR:-/tmp}}/shitty.XXXXXXXX\") || exec bash -i; \
-         printf %b \"$1\" >\"$f\" || exec bash -i; \
-         exec bash --noprofile --rcfile \"$f\" -i' shitty '{encoded}'"
+        "zsh -c 'u=${{ZDOTDIR:-$HOME}}; \
+         d=$(mktemp -d \"${{TMPDIR:-/tmp}}/shitty.XXXXXXXX\") || exec zsh -i; \
+         chmod 700 \"$d\"; umask 077; \
+         printf %b \"$1\" >\"$d/.zshrc\" || {{ rm -rf -- \"$d\"; exec zsh -i; }}; \
+         SHELL=$(command -v zsh); export SHELL; \
+         SHITTY_USER_ZDOTDIR=$u; SHITTY_TEMP_ZDOTDIR=$d; \
+         export SHITTY_USER_ZDOTDIR SHITTY_TEMP_ZDOTDIR; \
+         ZDOTDIR=$d; export ZDOTDIR; exec zsh -d -i' shitty '{encoded}'"
     )
 }
 
@@ -487,31 +487,34 @@ mod tests {
     use std::process::Command;
 
     use super::{
-        BASH_PROBE_COMMAND, bash_launch_command, shell_start_wants_reply,
-        should_launch_bash_for_blocks,
+        ZSH_PROBE_COMMAND, shell_start_wants_reply, should_launch_zsh_for_shitty_ui,
+        zsh_launch_command,
     };
 
     #[test]
-    fn bash_first_policy_is_guarded_and_independent_of_the_login_shell() {
-        assert_eq!(BASH_PROBE_COMMAND, "bash --version");
+    fn zsh_first_policy_is_guarded_and_independent_of_the_login_shell() {
+        assert_eq!(ZSH_PROBE_COMMAND, "zsh --version");
         assert!(!shell_start_wants_reply());
-        assert!(should_launch_bash_for_blocks(true, true));
-        assert!(!should_launch_bash_for_blocks(false, true));
-        assert!(!should_launch_bash_for_blocks(true, false));
+        assert!(should_launch_zsh_for_shitty_ui(true, true));
+        assert!(!should_launch_zsh_for_shitty_ui(false, true));
+        assert!(!should_launch_zsh_for_shitty_ui(true, false));
     }
 
     #[test]
-    fn bash_launch_installs_integration_before_the_first_prompt_and_falls_back() {
-        let command = bash_launch_command();
+    fn zsh_launch_installs_integration_before_the_first_prompt_and_falls_back() {
+        let command = zsh_launch_command();
 
-        assert!(command.starts_with("bash -c '"));
-        assert!(command.contains("mktemp"));
-        assert!(command.contains("SHELL=$(command -v bash)"));
-        assert!(command.contains("exec bash --noprofile --rcfile \"$f\" -i"));
+        assert!(command.starts_with("zsh -c '"));
+        assert!(command.contains("mktemp -d"));
+        assert!(command.contains("SHELL=$(command -v zsh)"));
+        assert!(command.contains("SHITTY_USER_ZDOTDIR"));
+        assert!(command.contains("SHITTY_TEMP_ZDOTDIR"));
+        assert!(command.contains("ZDOTDIR=$d"));
+        assert!(command.contains("exec zsh -d -i"));
         assert!(command.contains("\\x5F\\x5F\\x73\\x68\\x69\\x74\\x74\\x79"));
         assert!(!command.contains("<<"));
-        let syntax = Command::new("bash")
-            .args(["--noprofile", "--norc", "-n", "-c", &command])
+        let syntax = Command::new("sh")
+            .args(["-n", "-c", &command])
             .output()
             .unwrap();
         assert!(

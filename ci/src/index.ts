@@ -98,6 +98,7 @@ export class Ci {
         "--no-install-recommends",
         "ca-certificates",
         "curl",
+        "zsh",
       ])
       .withEnvVariable("MISE_VERSION", "2026.9.5")
       .withEnvVariable("MISE_INSTALL_FROM_GITHUB", "1")
