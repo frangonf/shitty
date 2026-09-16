@@ -1,5 +1,7 @@
 const TAP_SLOP_PX = 8;
-const TOUCH_SCROLL_GAIN = 1.5;
+const MIN_SCROLL_GAIN = 1.25;
+const MAX_SCROLL_GAIN = 2.5;
+const VELOCITY_GAIN = 0.5;
 
 export interface TerminalGesture {
   pointerId: number;
@@ -7,6 +9,7 @@ export interface TerminalGesture {
   startY: number;
   lastY: number;
   remainderY: number;
+  lastTime: number;
   dragged: boolean;
 }
 
@@ -19,6 +22,7 @@ export function beginTerminalGesture(
   pointerId: number,
   x: number,
   y: number,
+  timestamp: number,
 ): TerminalGesture {
   return {
     pointerId,
@@ -26,6 +30,7 @@ export function beginTerminalGesture(
     startY: y,
     lastY: y,
     remainderY: 0,
+    lastTime: timestamp,
     dragged: false,
   };
 }
@@ -35,6 +40,7 @@ export function updateTerminalGesture(
   x: number,
   y: number,
   cellHeight: number,
+  timestamp: number,
 ): TerminalGestureUpdate {
   const dragged =
     gesture.dragged ||
@@ -44,7 +50,14 @@ export function updateTerminalGesture(
   }
 
   const originY = gesture.dragged ? gesture.lastY : gesture.startY;
-  const pixels = (y - originY) * TOUCH_SCROLL_GAIN + gesture.remainderY;
+  const elapsed = Math.max(1, timestamp - gesture.lastTime);
+  const movement = y - originY;
+  const velocity = Math.abs(movement) / elapsed;
+  const gain = Math.min(
+    MAX_SCROLL_GAIN,
+    MIN_SCROLL_GAIN + velocity * VELOCITY_GAIN,
+  );
+  const pixels = movement * gain + gesture.remainderY;
   const wholeRows = Math.trunc(pixels / cellHeight);
   const deltaRows = wholeRows === 0 ? 0 : -wholeRows;
   return {
@@ -53,6 +66,7 @@ export function updateTerminalGesture(
       dragged,
       lastY: y,
       remainderY: pixels + deltaRows * cellHeight,
+      lastTime: timestamp,
     },
     deltaRows,
   };

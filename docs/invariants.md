@@ -43,6 +43,17 @@ Every paint follows the same phases:
   completed-command blocks own their React scroll container independently.
 - Sending key, text or paste input returns classic scrollback to live output.
 
+## Android IME sizing
+
+- Android uses `windowSoftInputMode="adjustNothing"`; the React app shell tracks
+  the visual viewport above Gboard so the grid, accessory bar and hidden input
+  resize as one layout.
+- Grid changes resize Ghostty and the remote PTY immediately. Concurrent IME
+  animation updates are serialized and retain only the latest pending size.
+- Keep the hidden textarea at the bottom of the visible app shell. Do not chase
+  the terminal cursor with DOM positioning or scroll the Canvas to compensate
+  for a stale PTY size (see `docs/learnings/android-ime.md`).
+
 ## Practical guidance
 
 - The snapshot format is versioned; bump `version` on any breaking change and

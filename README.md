@@ -51,7 +51,8 @@ it; drag vertically to navigate classic terminal scrollback without opening
 the keyboard. Sending terminal input returns the viewport to live output.
 Input uses the WebView's hidden textarea; a native Android `InputConnection`
 is reserved for reproducible Gboard composition or deletion failures that the
-WebView cannot represent correctly.
+WebView cannot represent correctly. The accepted IME sizing model and physical
+test are recorded in [docs/learnings/android-ime.md](docs/learnings/android-ime.md).
 
 ## Why "shitty"?
 

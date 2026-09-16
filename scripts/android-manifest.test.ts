@@ -31,6 +31,19 @@ await test("disables Android app backups without changing other application attr
   assert.equal(hardenAndroidManifest(hardened), hardened);
 });
 
+await test("leaves IME sizing to the terminal layout", () => {
+  const manifest = `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:label="shitty">
+    <activity android:name=".MainActivity" android:exported="true"></activity>
+  </application>
+</manifest>`;
+
+  const hardened = hardenAndroidManifest(manifest);
+
+  assert.match(hardened, /android:windowSoftInputMode="adjustNothing"/);
+  assert.equal(hardenAndroidManifest(hardened), hardened);
+});
+
 await test("hardening is idempotent when attributes are missing", () => {
   const manifest = `<manifest>
   <application android:label="shitty">
