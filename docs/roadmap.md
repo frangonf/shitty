@@ -31,7 +31,8 @@ The initial vertical slice now includes:
 
 The next MVP work is selection/copy and navigation for command output,
 rendering-performance measurement, and physical Motorola/Gboard acceptance of
-the combined block workflow.
+the combined block workflow, including icon-heavy Neovim screens rendered with
+the bundled CaskaydiaMono Nerd Font Mono family.
 
 ## Deferred
 
