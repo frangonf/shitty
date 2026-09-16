@@ -1,6 +1,6 @@
 use shitty_lib::engine::ghostty::{
     EngineEffect, GhosttyEngine, KeyAction, KeyCode, KeyInput, KeyModifiers, MouseAction,
-    MouseButton, MouseInput,
+    MouseButton, MouseInput, ViewportScroll,
 };
 use shitty_lib::engine::snapshot::{FLAG_SPACER_TAIL, FLAG_WIDE};
 
@@ -82,6 +82,21 @@ fn paste_uses_bracketed_mode_when_the_application_enables_it() {
     let bytes = engine.encode_paste("first\nsecond").unwrap();
 
     assert_eq!(bytes, b"\x1b[200~first\nsecond\x1b[201~");
+}
+
+#[test]
+fn scrolls_the_primary_viewport_through_retained_history() {
+    let mut engine = GhosttyEngine::new(8, 2, 100).unwrap();
+    engine.feed(b"one\r\ntwo\r\nthree\r\nfour");
+    let live = engine.snapshot().unwrap();
+
+    assert!(engine.scroll_viewport(ViewportScroll::Delta(-1)).unwrap());
+    let history = engine.snapshot().unwrap();
+    assert_eq!(history.scroll_y + 1, live.scroll_y);
+    assert_ne!(history.cells, live.cells);
+
+    assert!(engine.scroll_viewport(ViewportScroll::Bottom).unwrap());
+    assert_eq!(engine.snapshot().unwrap().scroll_y, live.scroll_y);
 }
 
 #[test]

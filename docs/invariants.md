@@ -32,10 +32,21 @@ Every paint follows the same phases:
 - Keep flag reads (`rendererFlags`) out of the per-frame path; resolve
   them at mount.
 
+## Viewport ownership
+
+- Ghostty owns bounded classic scrollback. Snapshot v1 contains only its
+  current visible viewport; React must never reconstruct history from old
+  frames.
+- A vertical grid drag sends row deltas to Ghostty. A tap activates terminal
+  input, and movement beyond the tap threshold must not summon Gboard.
+- Remote mouse tracking takes precedence over local grid scrolling. Future
+  completed-command blocks own their React scroll container independently.
+- Sending key, text or paste input returns classic scrollback to live output.
+
 ## Practical guidance
 
-- The snapshot format is versioned; bump `version` on any breaking
-  change and keep the Rust and TypeScript codecs in the same commit.
+- The snapshot format is versioned; bump `version` on any breaking change and
+  keep the Rust and TypeScript codecs in the same commit.
 - Alt screen means rigid grid, always. Resizes preserve existing cell
   coordinates, blank newly exposed cells and never reflow; the remote PTY is
   notified so the TUI can repaint (see `docs/learnings/renderer-perf.md`).

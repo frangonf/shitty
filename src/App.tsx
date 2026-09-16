@@ -172,6 +172,15 @@ function App() {
     );
   }, []);
 
+  const scrollTerminal = useCallback((deltaRows: number): void => {
+    const activeSession = sessionIdRef.current;
+    if (activeSession === null || deltaRows === 0) return;
+    void invoke("session_scroll", {
+      sessionId: activeSession,
+      deltaRows,
+    }).catch((error) => setConnectError(String(error)));
+  }, []);
+
   const onGridSize = useCallback((dimensions: GridDimensions): void => {
     grid.current = dimensions;
     const activeSession = sessionIdRef.current;
@@ -264,6 +273,7 @@ function App() {
         onGridSize={onGridSize}
         onFocusInput={() => terminalInput.current?.focus()}
         onMouse={sendMouse}
+        onScroll={scrollTerminal}
       />
 
       {connectError && (

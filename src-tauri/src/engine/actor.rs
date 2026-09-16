@@ -5,7 +5,7 @@ use std::thread::JoinHandle;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
-use super::ghostty::{EngineEffect, GhosttyEngine, KeyInput, MouseInput};
+use super::ghostty::{EngineEffect, GhosttyEngine, KeyInput, MouseInput, ViewportScroll};
 
 const COMMAND_CAPACITY: usize = 64;
 const EVENT_CAPACITY: usize = 64;
@@ -52,6 +52,7 @@ enum TerminalCommand {
     Paste(String, Reply<()>),
     Focus(bool, Reply<()>),
     Mouse(MouseInput, Reply<()>),
+    Scroll(ViewportScroll, Reply<()>),
     Resize {
         rows: u16,
         cols: u16,
@@ -152,6 +153,10 @@ impl TerminalActor {
         self.handle.mouse(input).await
     }
 
+    pub async fn scroll(&self, scroll: ViewportScroll) -> Result<(), ActorError> {
+        self.handle.scroll(scroll).await
+    }
+
     pub async fn resize(
         &self,
         rows: u16,
@@ -234,6 +239,12 @@ impl TerminalHandle {
         receive_reply(receive).await
     }
 
+    pub async fn scroll(&self, scroll: ViewportScroll) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Scroll(scroll, reply)).await?;
+        receive_reply(receive).await
+    }
+
     pub async fn resize(
         &self,
         rows: u16,
@@ -312,21 +323,28 @@ fn run(
                 }
             }
             TerminalCommand::Key(input, reply) => {
-                let result = engine
-                    .encode_key(&input)
-                    .map_err(|error| ActorError::new(error.to_string()))
-                    .and_then(|bytes| emit_write(&events, bytes));
+                let result =
+                    snap_to_live(&mut engine, &events, &mut frame_notified).and_then(|()| {
+                        engine
+                            .encode_key(&input)
+                            .map_err(|error| ActorError::new(error.to_string()))
+                            .and_then(|bytes| emit_write(&events, bytes))
+                    });
                 let _ = reply.send(result);
             }
             TerminalCommand::Text(text, reply) => {
-                let result = emit_write(&events, engine.encode_text(&text));
+                let result = snap_to_live(&mut engine, &events, &mut frame_notified)
+                    .and_then(|()| emit_write(&events, engine.encode_text(&text)));
                 let _ = reply.send(result);
             }
             TerminalCommand::Paste(text, reply) => {
-                let result = engine
-                    .encode_paste(&text)
-                    .map_err(|error| ActorError::new(error.to_string()))
-                    .and_then(|bytes| emit_write(&events, bytes));
+                let result =
+                    snap_to_live(&mut engine, &events, &mut frame_notified).and_then(|()| {
+                        engine
+                            .encode_paste(&text)
+                            .map_err(|error| ActorError::new(error.to_string()))
+                            .and_then(|bytes| emit_write(&events, bytes))
+                    });
                 let _ = reply.send(result);
             }
             TerminalCommand::Focus(focused, reply) => {
@@ -341,6 +359,13 @@ fn run(
                     .encode_mouse(&input)
                     .map_err(|error| ActorError::new(error.to_string()))
                     .and_then(|bytes| emit_write(&events, bytes));
+                let _ = reply.send(result);
+            }
+            TerminalCommand::Scroll(scroll, reply) => {
+                let result = engine
+                    .scroll_viewport(scroll)
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|changed| notify_frame(changed, &events, &mut frame_notified));
                 let _ = reply.send(result);
             }
             TerminalCommand::Resize {
@@ -387,6 +412,31 @@ fn run(
             }
         }
     }
+}
+
+fn snap_to_live(
+    engine: &mut GhosttyEngine,
+    events: &mpsc::Sender<TerminalEvent>,
+    frame_notified: &mut bool,
+) -> Result<(), ActorError> {
+    engine
+        .scroll_viewport(ViewportScroll::Bottom)
+        .map_err(|error| ActorError::new(error.to_string()))
+        .and_then(|changed| notify_frame(changed, events, frame_notified))
+}
+
+fn notify_frame(
+    changed: bool,
+    events: &mpsc::Sender<TerminalEvent>,
+    frame_notified: &mut bool,
+) -> Result<(), ActorError> {
+    if changed && !*frame_notified {
+        events
+            .blocking_send(TerminalEvent::FrameReady)
+            .map_err(|_| ActorError::new("terminal event receiver closed"))?;
+        *frame_notified = true;
+    }
+    Ok(())
 }
 
 fn emit_write(events: &mpsc::Sender<TerminalEvent>, bytes: Vec<u8>) -> Result<(), ActorError> {
