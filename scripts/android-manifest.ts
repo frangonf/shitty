@@ -1,6 +1,36 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
+export const ANDROID_MAIN_ACTIVITY = `package com.frangonf.shitty
+
+import android.os.Bundle
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+
+class MainActivity : TauriActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    enableEdgeToEdge()
+    super.onCreate(savedInstanceState)
+    hideStatusBar()
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) hideStatusBar()
+  }
+
+  private fun hideStatusBar() {
+    WindowCompat.getInsetsController(window, window.decorView).apply {
+      systemBarsBehavior =
+        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      hide(WindowInsetsCompat.Type.statusBars())
+    }
+  }
+}
+`;
+
 export const ANDROID_BACKUP_RULES = `<?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
@@ -75,8 +105,9 @@ export function hardenAndroidManifest(manifest: string): string {
 /**
  * Post-process the Tauri-generated Android project after `tauri android
  * init`: nothing sensitive (SSH keys, known hosts, scrollback) may leak
- * into cloud backups or device transfer. The activity leaves IME sizing to
- * the app layout so the terminal, accessory bar and PTY share one viewport.
+ * into cloud backups or device transfer. The activity hides the status bar
+ * with transient reveal while leaving IME sizing to the app layout so the
+ * terminal, accessory bar and PTY share one viewport.
  */
 export function configureGeneratedAndroidProject(
   projectRoot = process.cwd(),
@@ -90,6 +121,18 @@ export function configureGeneratedAndroidProject(
   const original = readFileSync(manifestPath, "utf8");
   const hardened = hardenAndroidManifest(original);
   if (hardened !== original) writeFileSync(manifestPath, hardened);
+
+  const mainActivityPath = resolve(
+    projectRoot,
+    "src-tauri/gen/android/app/src/main/java/com/frangonf/shitty/MainActivity.kt",
+  );
+  mkdirSync(dirname(mainActivityPath), { recursive: true });
+  if (
+    !existsSync(mainActivityPath) ||
+    readFileSync(mainActivityPath, "utf8") !== ANDROID_MAIN_ACTIVITY
+  ) {
+    writeFileSync(mainActivityPath, ANDROID_MAIN_ACTIVITY);
+  }
 
   const rulesPath = resolve(
     projectRoot,
