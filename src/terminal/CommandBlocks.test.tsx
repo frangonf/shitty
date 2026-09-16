@@ -22,5 +22,7 @@ describe("completed command blocks", () => {
     expect(markup).toContain("héllo 界");
     expect(markup).toContain("second logical line");
     expect(markup).toContain("whitespace-pre-wrap");
+    expect(markup).toContain("terminal-font");
+    expect(markup).not.toContain("font-mono");
   });
 });

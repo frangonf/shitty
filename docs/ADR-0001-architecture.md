@@ -62,7 +62,9 @@ pinned x86_64 Android emulator and the physical ARM64 target.
 8. **Keep Canvas2D for the rigid terminal grid.** Rendering handles DPR,
    grapheme clusters, wide-cell spacers, styles, cursor forms and dirty rows.
    Resizing updates both Ghostty and the remote PTY. Alternate-screen content
-   never reflows.
+   never reflows. The app bundles all four CaskaydiaMono Nerd Font Mono faces
+   so private-use icons remain single-cell on Android and desktop. Font loading
+   settles before the first grid measurement, with a bounded fallback wait.
 9. **Send semantic input to Rust.** The web layer reports keys, committed
    text, paste and dimensions. Ghostty performs mode-aware byte encoding. A
    hidden textarea provides the Android IME implementation, with Gboard as the

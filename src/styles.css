@@ -1,5 +1,41 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "CaskaydiaMono Nerd Font Mono";
+  src: url("./assets/fonts/caskaydia-mono-nerd-font-mono-regular.woff2")
+    format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CaskaydiaMono Nerd Font Mono";
+  src: url("./assets/fonts/caskaydia-mono-nerd-font-mono-bold.woff2")
+    format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CaskaydiaMono Nerd Font Mono";
+  src: url("./assets/fonts/caskaydia-mono-nerd-font-mono-italic.woff2")
+    format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "CaskaydiaMono Nerd Font Mono";
+  src: url("./assets/fonts/caskaydia-mono-nerd-font-mono-bold-italic.woff2")
+    format("woff2");
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
   font-family:
     Inter,
@@ -24,6 +60,16 @@ body {
 button,
 a {
   -webkit-tap-highlight-color: transparent;
+}
+
+.terminal-font {
+  font-family:
+    "CaskaydiaMono Nerd Font Mono", "Noto Sans Mono", ui-monospace,
+    SFMono-Regular, Menlo, monospace;
+  font-variant-ligatures: none;
+  font-feature-settings:
+    "liga" 0,
+    "calt" 0;
 }
 
 /*

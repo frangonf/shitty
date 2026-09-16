@@ -2,6 +2,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
@@ -15,6 +16,11 @@ import {
   type GridSize,
 } from "./gridRenderer";
 import type { Snapshot } from "./snapshot";
+import {
+  TERMINAL_FONT_FAMILY,
+  TERMINAL_FONT_SIZE,
+  waitForTerminalFont,
+} from "./terminalFont";
 import {
   beginTerminalGesture,
   finishTerminalGesture,
@@ -38,10 +44,6 @@ interface TerminalViewProps {
   onScroll?: (deltaRows: number) => void;
 }
 
-const FONT_FAMILY =
-  '"JetBrains Mono", "Noto Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
-const FONT_SIZE = 16;
-
 export function TerminalView({
   snapshot,
   hasCompletedBlocks = false,
@@ -54,23 +56,49 @@ export function TerminalView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastGrid = useRef("");
   const lastHiddenRows = useRef(0);
+  const paintedFontRevision = useRef(0);
   const pendingMotion = useRef<MouseInput | null>(null);
   const motionFrame = useRef(0);
   const pendingScrollRows = useRef(0);
   const scrollFrame = useRef(0);
-  const cellHeight = useRef(FONT_SIZE * 1.2);
+  const cellHeight = useRef(TERMINAL_FONT_SIZE * 1.2);
   const touchGesture = useRef<TerminalGesture | null>(null);
   const touchTracksMouse = useRef(false);
   const wheelRemainder = useRef(0);
   const debugPaint = useMemo(() => getRendererFlag("debugPaint"), []);
+  const [fontRevision, setFontRevision] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const fonts = document.fonts;
+    void waitForTerminalFont(fonts).then((settledBeforeTimeout) => {
+      if (!active) return;
+      lastGrid.current = "";
+      setFontRevision((revision) => revision + 1);
+      if (!settledBeforeTimeout && fonts) {
+        void fonts.ready.then(() => {
+          if (!active) return;
+          lastGrid.current = "";
+          setFontRevision((revision) => revision + 1);
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
-    if (!container || !canvas || !onGridSize) return;
+    if (fontRevision === 0 || !container || !canvas || !onGridSize) return;
     const context = canvas.getContext("2d");
     if (!context) return;
-    const metrics = measureGridMetrics(context, FONT_SIZE, FONT_FAMILY);
+    const metrics = measureGridMetrics(
+      context,
+      TERMINAL_FONT_SIZE,
+      TERMINAL_FONT_FAMILY,
+    );
     cellHeight.current = metrics.cellHeight;
     const style = getComputedStyle(container);
     const horizontalPadding =
@@ -105,7 +133,7 @@ export function TerminalView({
       observer.disconnect();
       cancelAnimationFrame(animationFrame);
     };
-  }, [onGridSize]);
+  }, [fontRevision, onGridSize]);
 
   useEffect(
     () => () => {
@@ -117,11 +145,15 @@ export function TerminalView({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !snapshot) return;
+    if (fontRevision === 0 || !canvas || !snapshot) return;
     const context = canvas.getContext("2d");
     if (!context) return;
     const dpr = window.devicePixelRatio || 1;
-    const metrics = measureGridMetrics(context, FONT_SIZE, FONT_FAMILY);
+    const metrics = measureGridMetrics(
+      context,
+      TERMINAL_FONT_SIZE,
+      TERMINAL_FONT_FAMILY,
+    );
     cellHeight.current = metrics.cellHeight;
     const width = snapshot.cols * metrics.cellWidth;
     const height = snapshot.rows * metrics.cellHeight;
@@ -131,7 +163,9 @@ export function TerminalView({
       canvas.width !== backingWidth || canvas.height !== backingHeight;
     const hiddenRows = completedRowsToHide(snapshot, hasCompletedBlocks);
     const cropChanged = lastHiddenRows.current !== hiddenRows;
+    const fontChanged = paintedFontRevision.current !== fontRevision;
     lastHiddenRows.current = hiddenRows;
+    paintedFontRevision.current = fontRevision;
     if (resized) {
       canvas.width = backingWidth;
       canvas.height = backingHeight;
@@ -140,7 +174,13 @@ export function TerminalView({
     }
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     const started = performance.now();
-    paintGrid(context, snapshot, metrics, resized || cropChanged, hiddenRows);
+    paintGrid(
+      context,
+      snapshot,
+      metrics,
+      resized || cropChanged || fontChanged,
+      hiddenRows,
+    );
     if (debugPaint) {
       console.debug(
         `[shitty] painted ${snapshot.cols}x${snapshot.rows} in ${(
@@ -148,7 +188,7 @@ export function TerminalView({
         ).toFixed(1)}ms`,
       );
     }
-  }, [snapshot, hasCompletedBlocks, debugPaint]);
+  }, [snapshot, hasCompletedBlocks, debugPaint, fontRevision]);
 
   const mouseInput = (
     event: ReactPointerEvent<HTMLCanvasElement>,

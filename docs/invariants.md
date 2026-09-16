@@ -32,6 +32,17 @@ Every paint follows the same phases:
 - Keep flag reads (`rendererFlags`) out of the per-frame path; resolve
   them at mount.
 
+## Font metrics
+
+- The rigid grid and completed blocks use the bundled CaskaydiaMono Nerd Font
+  Mono family. Preserve the complete private-use glyph set and regular, bold,
+  italic and bold-italic faces.
+- Settle font loading before the first Canvas measurement so the remote PTY and
+  renderer agree on cell dimensions. A stalled or failed WebView font load must
+  fall back after a bounded wait rather than block terminal access.
+- Use the Nerd Font Mono variant: icon glyphs must remain one terminal cell.
+  Keep ligatures disabled and retain a system monospace fallback stack.
+
 ## Viewport ownership
 
 - Ghostty owns bounded classic scrollback. Snapshot v1 contains only its

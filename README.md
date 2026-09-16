@@ -17,6 +17,7 @@ measurement and physical acceptance of the combined block workflow remain. See
 - versioned binary snapshots mirrored by Rust and TypeScript codecs
 - React 19 + Vite + Tailwind, with Canvas2D for the live grid and DOM blocks
   for immutable completed Bash commands
+- bundled CaskaydiaMono Nerd Font Mono faces for single-cell Neovim and shell icons
 - semantic keyboard, paste and hidden-textarea IME input encoded by Ghostty
 - mise + pnpm + hk + Dagger CI + Maestro on a pinned Pixel 9 AVD
 
@@ -85,3 +86,6 @@ terminal experiment; that code lives on, archived, at
 
 AGPL-3.0-only. This keeps Warp (same license) available as a behavioral
 reference for block lifecycle edge cases without importing its terminal model.
+The bundled CaskaydiaMono Nerd Font Mono faces remain under the SIL Open Font
+License 1.1; provenance and checksums are recorded in
+[`src/assets/fonts/README.md`](src/assets/fonts/README.md).
