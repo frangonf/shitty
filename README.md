@@ -3,9 +3,10 @@
 A mobile-first SSH terminal with a Rust core and web UI.
 
 **Status:** M1 established the Ghostty terminal and secure SSH foundation. The
-M2 vertical slice now adds accepted mobile interaction, Bash-first shell
-semantics and reflowable completed-command blocks. Selection/copy, performance
-measurement and physical acceptance of the combined block workflow remain. See
+M2 vertical slice now adds physically accepted mobile interaction, zsh-first
+shell semantics and reflowable completed commands through **ShittyUI**. The
+current focus is making those command objects selectable, copyable and
+navigable. See [docs/shitty-ui.md](docs/shitty-ui.md),
 [docs/roadmap.md](docs/roadmap.md) and
 [docs/ADR-0001-architecture.md](docs/ADR-0001-architecture.md).
 
@@ -15,8 +16,8 @@ measurement and physical acceptance of the combined block workflow remain. See
 - pinned `libghostty-vt` on a dedicated thread per terminal session
 - pinned `russh` transport with TOFU known-host verification
 - versioned binary snapshots mirrored by Rust and TypeScript codecs
-- React 19 + Vite + Tailwind, with Canvas2D for the live grid and DOM blocks
-  for immutable completed Bash commands
+- React 19 + Vite + Tailwind, with Canvas2D for the live grid and ShittyUI DOM
+  for immutable completed zsh commands
 - bundled CaskaydiaMono Nerd Font Mono faces for single-cell Neovim and shell icons
 - semantic keyboard, paste and hidden-textarea IME input encoded by Ghostty
 - mise + pnpm + hk + Dagger CI + Maestro on a pinned Pixel 9 AVD
@@ -70,19 +71,19 @@ install and launch subprocesses. The serial is redacted from command output.
 
 Gboard is the MVP mobile-keyboard target. Tap the connected terminal to show
 it; drag vertically to navigate classic terminal scrollback without opening
-the keyboard. The current guarded Bash-first policy launches an instrumented
-Bash whenever the remote account has Bash available, regardless of its default
-login shell. Completed primary-screen commands become reflowable blocks while
-the live command and alternate-screen TUIs remain on the rigid Canvas. Use the
-header selector, its title-area swipe, or the settings button after `^C` in the
-horizontally scrolling terminal key row to switch between block and classic terminal presentation.
-While connected, the compact top bar defaults to visible in portrait and
-hidden in landscape; settings stores a separate preference for each
-orientation. The disconnected connection screen keeps the bar visible. Alternate-screen
-applications temporarily force terminal presentation without changing that
-selection. If Bash is
-unavailable, the account's normal shell retains classic Ghostty behavior.
-Sending terminal input returns the classic viewport to live output.
+the keyboard. The current guarded zsh-first policy launches an instrumented
+zsh whenever the remote account has zsh available, regardless of its default
+login shell. Completed primary-screen commands become reflowable ShittyUI
+objects while the live command and alternate-screen TUIs remain on the rigid
+Canvas. Use the header selector, its title-area swipe, or the settings button
+after `^C` in the horizontally scrolling terminal key row to switch between
+ShittyUI and classic Terminal presentation. While connected, the compact top
+bar defaults to visible in portrait and hidden in landscape; settings stores a
+separate preference for each orientation. The disconnected connection screen
+keeps the bar visible. Alternate-screen applications temporarily force
+Terminal presentation without changing that selection. If zsh is unavailable,
+the account's untouched login shell retains classic Ghostty behavior. Sending
+terminal input returns the classic viewport to live output.
 
 Android hides the status bar while leaving navigation and the IME alone. A
 system swipe can reveal the status bar transiently. Input uses the WebView's

@@ -74,20 +74,22 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    physical Gboard testing exposes WebView composition or deletion failures,
    because it would provide direct access to Android's committed, composing and
    surrounding-text edit operations.
-10. **Derive immutable completed blocks from Ghostty.** A named, reversible
-    Bash-first policy launches instrumented Bash whenever it is available,
-    independent of the account's configured login shell, and emits OSC 133 and
-    OSC 7 from the first prompt. Rust tracks command/input/output boundaries
-    with Ghostty grid references, freezes unwrapped logical output on
-    completion, and serves bounded block history. React renders only those
-    completed blocks as reflowable DOM; the live command and alternate screen
-    stay on Canvas2D. Missing Bash falls back to the untouched login shell and
-    classic terminal path. Shell start requests remain reply-free for
-    compatibility with servers that close channels on reply-requested starts.
-11. **Keep block and terminal presentation reversible.** The React header,
+10. **Derive immutable completed commands from Ghostty for ShittyUI.** A named,
+    reversible zsh-first MVP policy launches instrumented zsh whenever it is
+    available, independent of the account's configured login shell, and emits
+    OSC 133 and OSC 7 from the first prompt. Rust tracks command/input/output
+    boundaries with Ghostty grid references, freezes unwrapped logical output
+    on completion, and serves bounded internal command-block history. React
+    presents completed commands as reflowable ShittyUI DOM; the live command
+    and alternate screen stay on Canvas2D. Missing zsh falls back to the
+    untouched login shell and classic Terminal path. The existing Bash
+    integration remains inactive for future shell selection. Shell start
+    requests remain reply-free for compatibility with servers that close
+    channels on reply-requested starts.
+11. **Keep ShittyUI and Terminal presentation reversible.** The React header,
     its title-area swipe and the scrollable key-row settings control switch only
-    primary-screen view. Rust keeps collecting bounded blocks in either mode,
-    terminal mode exposes Ghostty's complete classic viewport, and
+    primary-screen view. Rust keeps collecting bounded command objects in
+    either mode, Terminal exposes Ghostty's complete classic viewport, and
     alternate-screen applications temporarily force the rigid terminal without
     changing the selected mode. While connected, the top bar defaults visible
     in portrait and hidden in landscape, with bounded per-orientation
@@ -124,12 +126,12 @@ pinned x86_64 Android emulator and the physical ARM64 target.
   Gboard is the MVP acceptance target; Samsung Keyboard and SwiftKey coverage
   is deferred until after the MVP.
 - The M1 SSH implementation is sufficient for product development. Until the
-  mobile block experience is proven, transport and authentication work is
+  ShittyUI mobile experience is proven, transport and authentication work is
   limited to correctness or security fixes; broader SSH work resumes alongside
   mosh.
-- The block layer cannot distort the terminal model. Primary-screen blocks
-  must coexist with a classic Ghostty scrollback fallback, while alternate
-  screens remain a rigid grid.
+- ShittyUI's internal block layer cannot distort the terminal model.
+  Primary-screen command objects must coexist with a classic Ghostty scrollback
+  fallback, while alternate screens remain a rigid grid.
 
 ## Milestones
 
@@ -139,6 +141,6 @@ pinned x86_64 Android emulator and the physical ARM64 target.
   keyboard/IME path, secure russh lifecycle and Android deployment.
 - **M2 (current MVP):** touch interaction, Gboard activation, classic Ghostty
   scrollback, shell bootstrap, OSC 133 semantics, flat logical lines and a
-  reflowable block renderer for primary-screen command output.
+  reflowable ShittyUI renderer for primary-screen command output.
 - **Post-MVP:** widgets, agent integration, Kitty images, mosh, further SSH
   connection work and multi-session UX.

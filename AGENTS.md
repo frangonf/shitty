@@ -47,9 +47,10 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 
 ## Product direction
 
-- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until the mobile block experience is proven; broader SSH work resumes alongside mosh.
-- The differentiating MVP is mobile terminal interaction and primary-screen command blocks: touch scrollback, reliable Gboard activation, shell semantics and readable reflowable output.
-- Keep classic Ghostty scrollback as the fallback for unsupported or unintegrated shells after blocks land.
+- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until ShittyUI is proven; broader SSH work resumes alongside mosh.
+- ShittyUI is the user-facing name and core differentiator: a mobile command workspace with reliable touch/Gboard interaction and addressable, reflowable primary-screen command results. “Block” remains an internal implementation term.
+- Zsh is the only active ShittyUI integration for the MVP. Keep the existing Bash integration inactive for future shell selection, and fall back to the untouched login shell when zsh is unavailable.
+- Keep classic Ghostty scrollback as the compatibility path for unsupported or unintegrated shells.
 
 ## Boundaries
 
