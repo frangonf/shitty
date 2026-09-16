@@ -32,6 +32,7 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 - `mise run test:android:avd` — run that smoke on the pinned Pixel 9 AVD (the supported way).
 - `mise run test:android:rerun` — rerun the smoke against the installed app.
 - `mise run clean:android` — remove generated Android build artifacts.
+- `mise run clean` — remove every build artifact, dependency and cache (Gradle/Android, full Rust target, `node_modules`, `dist`, mbx store eviction via `MBX_MAX_SIZE`, default `50MiB`).
 - `mise run format` — format frontend, documentation and Rust files.
 - `mise run lint` — run Oxlint, Clippy, shellcheck, actionlint and zizmor.
 - `mise run typecheck` — type-check the frontend and repository scripts.
