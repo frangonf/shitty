@@ -9,11 +9,16 @@ import {
 } from "react";
 
 import {
+  resolveTestConnectionDefaults,
+  type TestConnectionDefaults,
+} from "./testConnectionDefaults";
+import {
   initialSessionState,
   reduceSessionEvent,
   type HostKeyPrompt,
   type SessionEvent,
 } from "./sessionState";
+import { CommandBlocks, type CommandBlock } from "./terminal/CommandBlocks";
 import { KeyBar } from "./terminal/KeyBar";
 import {
   TerminalInput,
@@ -53,8 +58,11 @@ const DEFAULT_GRID: GridDimensions = {
   cellHeight: 20,
 };
 
+const TEST_CONNECTION_DEFAULTS = resolveTestConnectionDefaults(import.meta.env);
+
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [blocks, setBlocks] = useState<CommandBlock[]>([]);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const sessionIdRef = useRef<number | null>(null);
   const [session, dispatch] = useReducer(
@@ -69,6 +77,7 @@ function App() {
   const pendingResize = useRef<GridDimensions | null>(null);
   const resizeInFlight = useRef(false);
   const terminalInput = useRef<TerminalInputHandle | null>(null);
+  const blocksScroll = useRef<HTMLDivElement | null>(null);
   const wantedFrame = useRef(0);
   const pulledFrame = useRef(0);
   const framePulling = useRef(false);
@@ -148,6 +157,32 @@ function App() {
       });
     });
   }, [session.frameRevision, sessionId]);
+
+  useEffect(() => {
+    if (sessionId === null) return;
+    let active = true;
+    void invoke<CommandBlock[]>("session_blocks", { sessionId })
+      .then((completed) => {
+        if (active && sessionIdRef.current === sessionId) setBlocks(completed);
+      })
+      .catch((error) => {
+        if (active && sessionIdRef.current === sessionId) {
+          setConnectError(String(error));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [session.blockRevision, sessionId]);
+
+  useEffect(() => {
+    if (blocks.length === 0) return;
+    const animationFrame = requestAnimationFrame(() => {
+      const container = blocksScroll.current;
+      if (container) container.scrollTop = container.scrollHeight;
+    });
+    return () => cancelAnimationFrame(animationFrame);
+  }, [blocks]);
 
   useEffect(() => {
     document.title =
@@ -249,6 +284,7 @@ function App() {
 
   const connect = async (options: ConnectOptions): Promise<void> => {
     setConnectError(null);
+    setBlocks([]);
     dispatch({ type: "reset" });
     let endedBeforeCommandReturned = false;
     const events = new Channel<SessionEvent>();
@@ -263,6 +299,7 @@ function App() {
         endedBeforeCommandReturned = true;
         sessionIdRef.current = null;
         setSessionId(null);
+        setBlocks([]);
       }
     };
     try {
@@ -282,6 +319,7 @@ function App() {
 
   const disconnect = (): void => {
     if (sessionId === null) return;
+    setBlocks([]);
     void invoke("session_disconnect", { sessionId }).catch((error) =>
       setConnectError(String(error)),
     );
@@ -324,8 +362,18 @@ function App() {
         )}
       </header>
 
+      {blocks.length > 0 && !snapshot?.altScreen && (
+        <div
+          ref={blocksScroll}
+          className="max-h-[45%] shrink-0 overflow-y-auto bg-zinc-950"
+        >
+          <CommandBlocks blocks={blocks} />
+        </div>
+      )}
+
       <TerminalView
         snapshot={snapshot}
+        hasCompletedBlocks={blocks.length > 0}
         onGridSize={onGridSize}
         onFocusInput={() => terminalInput.current?.focus()}
         onMouse={sendMouse}
@@ -367,16 +415,18 @@ function App() {
   );
 }
 
-function ConnectionForm({
+export function ConnectionForm({
   disabled,
   onConnect,
+  defaults = TEST_CONNECTION_DEFAULTS,
 }: {
   disabled: boolean;
   onConnect: (options: ConnectOptions) => Promise<void>;
+  defaults?: TestConnectionDefaults;
 }) {
-  const [host, setHost] = useState("");
-  const [port, setPort] = useState("22");
-  const [username, setUsername] = useState("");
+  const [host, setHost] = useState(defaults.host);
+  const [port, setPort] = useState(defaults.port);
+  const [username, setUsername] = useState(defaults.username);
   const [password, setPassword] = useState("");
   const [privateKey, setPrivateKey] = useState("");
   const [passphrase, setPassphrase] = useState("");
@@ -477,6 +527,7 @@ function ConnectionForm({
             type="password"
             required
             autoComplete="current-password"
+            autoFocus={defaults.configured}
           />
         </label>
       ) : (

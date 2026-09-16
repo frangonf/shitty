@@ -12,6 +12,7 @@ export interface HostKeyPrompt {
 export type SessionEvent =
   | { type: "status"; status: SessionStatus }
   | { type: "frameReady" }
+  | { type: "blocksChanged" }
   | ({ type: "hostKeyPrompt" } & HostKeyPrompt)
   | { type: "bell" }
   | { type: "title"; title: string }
@@ -23,6 +24,7 @@ export type SessionEvent =
 export interface SessionUiState {
   status: SessionStatus;
   frameRevision: number;
+  blockRevision: number;
   title: string;
   workingDirectory: string;
   hostKeyPrompt: HostKeyPrompt | null;
@@ -34,6 +36,7 @@ export interface SessionUiState {
 export const initialSessionState: SessionUiState = {
   status: "disconnected",
   frameRevision: 0,
+  blockRevision: 0,
   title: "",
   workingDirectory: "",
   hostKeyPrompt: null,
@@ -60,6 +63,8 @@ export function reduceSessionEvent(
       };
     case "frameReady":
       return { ...state, frameRevision: state.frameRevision + 1 };
+    case "blocksChanged":
+      return { ...state, blockRevision: state.blockRevision + 1 };
     case "hostKeyPrompt":
       return { ...state, hostKeyPrompt: event };
     case "bell":

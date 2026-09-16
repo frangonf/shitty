@@ -161,6 +161,24 @@ run = "node scripts/run-android.ts node scripts/android-install.ts"
 description = "Build, install, cold-launch and verify the app on the Moto G85 5G"
 run = "node scripts/run-android.ts node scripts/android-deploy.ts"
 
+[tasks."deploy:android:test"]
+description = "Deploy to the Moto with local test connection defaults"
+env = { _.file = ".env.android-test" }
+run = """
+set -eu
+: "${VITE_SHITTY_TEST_HOST:?Set VITE_SHITTY_TEST_HOST in .env.android-test}"
+: "${VITE_SHITTY_TEST_USERNAME:?Set VITE_SHITTY_TEST_USERNAME in .env.android-test}"
+export VITE_SHITTY_TEST_PORT="${VITE_SHITTY_TEST_PORT:-22}"
+case "$VITE_SHITTY_TEST_PORT" in
+  *[!0-9]*) echo "VITE_SHITTY_TEST_PORT must be an integer from 1 to 65535." >&2; exit 1 ;;
+esac
+if [ "$VITE_SHITTY_TEST_PORT" -lt 1 ] || [ "$VITE_SHITTY_TEST_PORT" -gt 65535 ]; then
+  echo "VITE_SHITTY_TEST_PORT must be an integer from 1 to 65535." >&2
+  exit 1
+fi
+node scripts/run-android.ts node scripts/android-deploy.ts
+"""
+
 [tasks."clean:android"]
 description = "Remove generated ARM64, x86_64 and Gradle build artifacts"
 run = """

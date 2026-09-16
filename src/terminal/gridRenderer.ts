@@ -177,6 +177,7 @@ export function paintGrid(
   snapshot: Snapshot,
   metrics: GridMetrics,
   forceFullDamage = false,
+  hiddenRows = 0,
 ): void {
   context.textBaseline = "alphabetic";
   if ("fontKerning" in context) context.fontKerning = "none";
@@ -188,7 +189,7 @@ export function paintGrid(
     context.fillRect(0, 0, width, snapshot.rows * metrics.cellHeight);
   }
 
-  for (let row = 0; row < snapshot.rows; row += 1) {
+  for (let row = hiddenRows; row < snapshot.rows; row += 1) {
     if (
       !snapshot.fullDamage &&
       !forceFullDamage &&
@@ -255,7 +256,7 @@ export function paintGrid(
     }
   }
 
-  if (!snapshot.cursorVisible) return;
+  if (!snapshot.cursorVisible || snapshot.cursorY < hiddenRows) return;
   const cursorX = snapshot.cursorX * metrics.cellWidth;
   const cursorY = snapshot.cursorY * metrics.cellHeight;
   context.fillStyle = cssColor(DEFAULT_COLOR, snapshot.defaultFg);

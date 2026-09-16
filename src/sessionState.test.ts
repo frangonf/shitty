@@ -12,6 +12,14 @@ describe("session event state", () => {
     expect(state).toEqual(initialSessionState);
   });
 
+  it("increments completed-block demand without storing block payloads in events", () => {
+    const state = reduceSessionEvent(initialSessionState, {
+      type: "blocksChanged",
+    });
+
+    expect(state.blockRevision).toBe(1);
+  });
+
   it("surfaces host-key changes for explicit approval", () => {
     const state = reduceSessionEvent(initialSessionState, {
       type: "hostKeyPrompt",

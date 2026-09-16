@@ -6,6 +6,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 
+import { completedRowsToHide } from "./blockViewport";
 import { getRendererFlag } from "./rendererFlags";
 import {
   fitGrid,
@@ -28,6 +29,7 @@ import {
 
 interface TerminalViewProps {
   snapshot: Snapshot | null;
+  hasCompletedBlocks?: boolean;
   onGridSize?: (
     size: GridSize & { cellWidth: number; cellHeight: number },
   ) => void;
@@ -42,6 +44,7 @@ const FONT_SIZE = 16;
 
 export function TerminalView({
   snapshot,
+  hasCompletedBlocks = false,
   onGridSize,
   onFocusInput,
   onMouse,
@@ -50,6 +53,7 @@ export function TerminalView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastGrid = useRef("");
+  const lastHiddenRows = useRef(0);
   const pendingMotion = useRef<MouseInput | null>(null);
   const motionFrame = useRef(0);
   const pendingScrollRows = useRef(0);
@@ -125,6 +129,9 @@ export function TerminalView({
     const backingHeight = Math.round(height * dpr);
     const resized =
       canvas.width !== backingWidth || canvas.height !== backingHeight;
+    const hiddenRows = completedRowsToHide(snapshot, hasCompletedBlocks);
+    const cropChanged = lastHiddenRows.current !== hiddenRows;
+    lastHiddenRows.current = hiddenRows;
     if (resized) {
       canvas.width = backingWidth;
       canvas.height = backingHeight;
@@ -133,7 +140,7 @@ export function TerminalView({
     }
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     const started = performance.now();
-    paintGrid(context, snapshot, metrics, resized);
+    paintGrid(context, snapshot, metrics, resized || cropChanged, hiddenRows);
     if (debugPaint) {
       console.debug(
         `[shitty] painted ${snapshot.cols}x${snapshot.rows} in ${(
@@ -141,7 +148,7 @@ export function TerminalView({
         ).toFixed(1)}ms`,
       );
     }
-  }, [snapshot, debugPaint]);
+  }, [snapshot, hasCompletedBlocks, debugPaint]);
 
   const mouseInput = (
     event: ReactPointerEvent<HTMLCanvasElement>,
