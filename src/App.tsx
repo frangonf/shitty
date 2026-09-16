@@ -27,7 +27,7 @@ import { TerminalSettings } from "./terminal/TerminalSettings";
 import {
   TerminalInput,
   type TerminalInputHandle,
-} from "./terminal/TerminalInput";
+} from "./terminal/TerminalInputView";
 import { TerminalView } from "./terminal/TerminalView";
 import {
   detectLayoutOrientation,
@@ -51,6 +51,7 @@ import {
   demoSnapshot,
   type Snapshot,
 } from "./terminal/snapshot";
+import shittyLogo from "../src-tauri/icons/128x128@2x.png";
 
 interface GridDimensions {
   rows: number;
@@ -169,6 +170,10 @@ function App() {
       // A denied WebView store must not block the terminal.
     }
   }, [headerVisibility]);
+
+  useEffect(() => {
+    document.getElementById("splash")?.remove();
+  }, []);
 
   useEffect(() => {
     let animationFrame = 0;
@@ -629,6 +634,17 @@ export function ConnectionForm({
       className="grid gap-2 border-t border-zinc-800 bg-zinc-950 p-3 sm:grid-cols-[minmax(0,2fr)_6rem_minmax(0,1.3fr)]"
       onSubmit={submit}
     >
+      <div className="flex items-center gap-3 pb-1 sm:col-span-3">
+        <img
+          src={shittyLogo}
+          alt="shitty logo"
+          className="h-20 w-20 shrink-0 object-contain"
+        />
+        <div>
+          <h2 className="font-semibold text-zinc-100">Connect to a host</h2>
+          <p className="text-sm text-zinc-400">SSH into your machine</p>
+        </div>
+      </div>
       <label className="grid gap-1 text-xs text-zinc-400">
         Host
         <input
