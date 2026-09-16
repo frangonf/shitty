@@ -20,6 +20,9 @@ describe("terminal mode toggle", () => {
     });
     const buttons = host.querySelectorAll("button");
     expect(buttons).toHaveLength(2);
+    expect(buttons[0]?.textContent).toBe("ShittyUI");
+    expect(buttons[1]?.textContent).toBe("Terminal");
+    expect(host.textContent).not.toContain("Blocks");
     expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
     expect(buttons[1]?.getAttribute("aria-pressed")).toBe("false");
 

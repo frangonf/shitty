@@ -7,7 +7,7 @@ interface TerminalModeToggleProps {
 }
 
 const MODES: ReadonlyArray<{ mode: TerminalViewMode; label: string }> = [
-  { mode: "blocks", label: "Blocks" },
+  { mode: "blocks", label: "ShittyUI" },
   { mode: "terminal", label: "Terminal" },
 ];
 
