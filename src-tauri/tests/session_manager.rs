@@ -6,6 +6,7 @@ async fn rejects_commands_for_unknown_sessions() {
     let manager = SessionManager::new(KnownHosts::default(), None);
 
     assert!(manager.frame(99).await.is_err());
+    assert!(manager.blocks(99).await.is_err());
     assert!(manager.scroll(99, -3).await.is_err());
     assert!(manager.disconnect(99).await.is_err());
 }

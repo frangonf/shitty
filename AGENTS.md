@@ -27,6 +27,7 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 - `mise run build:android` — build a debug APK for the connected device's ABI.
 - `mise run install:android` — install the latest debug APK on one ready device.
 - `mise run deploy:android` — build ARM64, install, cold-launch and verify on the Moto G85 5G.
+- `mise run deploy:android:test` — run that deployment with ignored `.env.android-test` host/user/port defaults baked into the debug connection form; credentials remain runtime-only.
 - `mise run test:android` — build, install and run the Maestro launch smoke on a device.
 - `mise run test:android:avd` — run that smoke on the pinned Pixel 9 AVD (the supported way).
 - `mise run test:android:rerun` — rerun the smoke against the installed app.

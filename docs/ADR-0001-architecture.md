@@ -14,9 +14,9 @@ The useful reference implementations are:
   input encoders used by the MVP.
 - **Chuchu** (MIT): a behavioral reference for single-threaded Ghostty
   ownership, grapheme-aware snapshots, Android input and frame coalescing.
-- **Warp** (AGPL-3.0-only): a future reference for semantic blocks. Warp's
-  production block model is substantially more than OSC 133 plus HTML and is
-  intentionally not part of the MVP.
+- **Warp** (AGPL-3.0-only): a behavioral reference for semantic lifecycle
+  edge cases. Warp's production block/grid model is substantially larger than
+  this MVP and is intentionally not transplanted.
 - **huevish** and **shitty-experiment** (ours): renderer invariants,
   dirty-row rendering and high-frequency UI lessons.
 
@@ -44,9 +44,10 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    Unknown and changed host keys block until the user explicitly accepts or
    rejects them; accepted fingerprints are persisted with restrictive file
    permissions. Changed keys are never accepted silently.
-5. **Feed host output directly to Ghostty.** The existing chunk-safe OSC
-   filter remains tested research code but is not in the M1 data path. Running
-   two parsers over one stream risks disagreement. Ghostty callbacks surface
+5. **Feed every host byte unchanged to Ghostty.** A bounded, chunk-safe OSC
+   133 observer reports marker terminator offsets so the actor can apply shell
+   lifecycle events between exact Ghostty writes; it never removes or rewrites
+   bytes. Ghostty remains the sole VT authority and its callbacks surface
    terminal effects. OSC 52 clipboard writes are denied by default and size
    bounded.
 6. **Use snapshot format v1 as the Rust/TypeScript contract.** It represents
@@ -71,10 +72,19 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    physical Gboard testing exposes WebView composition or deletion failures,
    because it would provide direct access to Android's committed, composing and
    surrounding-text edit operations.
-10. **Keep one frontend and one Rust crate.** Split only after measured need.
-    Shell bootstrap and blocks are the differentiating M2 MVP work. Agent
-    features, Kitty images, mosh, further SSH product work and multi-session
-    UI remain post-MVP.
+10. **Derive immutable completed blocks from Ghostty.** A named, reversible
+    Bash-first policy launches instrumented Bash whenever it is available,
+    independent of the account's configured login shell, and emits OSC 133 and
+    OSC 7 from the first prompt. Rust tracks command/input/output boundaries
+    with Ghostty grid references, freezes unwrapped logical output on
+    completion, and serves bounded block history. React renders only those
+    completed blocks as reflowable DOM; the live command and alternate screen
+    stay on Canvas2D. Missing Bash falls back to the untouched login shell and
+    classic terminal path. Shell start requests remain reply-free for
+    compatibility with servers that close channels on reply-requested starts.
+11. **Keep one frontend and one Rust crate.** Split only after measured need.
+    Agent features, Kitty images, mosh, further SSH product work and
+    multi-session UI remain post-MVP.
 
 ## Security boundaries
 

@@ -1,10 +1,9 @@
-//! Experimental OSC interception retained for the future semantic block layer.
+//! Observation of terminal operating-system-control sequences.
 //!
-//! M1 feeds SSH output directly to Ghostty so two parsers cannot disagree on
-//! stream boundaries or escape semantics. This chunk-safe filter remains
-//! independently tested research code for a later shell protocol; it is not
-//! part of the live terminal data path.
+//! The live semantic path is byte-transparent: every host byte still reaches
+//! Ghostty. The observer reports only OSC 133 boundaries that require product
+//! lifecycle metadata Ghostty does not expose as callbacks.
 
-pub mod filter;
+pub mod observer;
 
-pub use filter::{OscEvent, OscFilter};
+pub use observer::{ObservedEvent, OscObserver, SemanticEvent};

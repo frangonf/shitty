@@ -5,6 +5,8 @@ use std::thread::JoinHandle;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::blocks::CommandBlock;
+
 use super::ghostty::{EngineEffect, GhosttyEngine, KeyInput, MouseInput, ViewportScroll};
 
 const COMMAND_CAPACITY: usize = 64;
@@ -13,6 +15,7 @@ const EVENT_CAPACITY: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalEvent {
     FrameReady,
+    BlocksChanged,
     TransportWrite(Vec<u8>),
     WindowChange {
         rows: u16,
@@ -61,6 +64,7 @@ enum TerminalCommand {
         reply: Reply<()>,
     },
     Frame(Reply<Vec<u8>>),
+    Blocks(Reply<Vec<CommandBlock>>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -173,6 +177,10 @@ impl TerminalActor {
         self.handle.frame().await
     }
 
+    pub async fn blocks(&self) -> Result<Vec<CommandBlock>, ActorError> {
+        self.handle.blocks().await
+    }
+
     pub async fn next_event(&mut self) -> Option<TerminalEvent> {
         self.events.recv().await
     }
@@ -270,6 +278,12 @@ impl TerminalHandle {
         receive_reply(receive).await
     }
 
+    pub async fn blocks(&self) -> Result<Vec<CommandBlock>, ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Blocks(reply)).await?;
+        receive_reply(receive).await
+    }
+
     async fn shutdown(&self) -> Result<(), ActorError> {
         let (reply, receive) = oneshot::channel();
         self.send(TerminalCommand::Shutdown(reply)).await?;
@@ -310,11 +324,19 @@ fn run(
     events: mpsc::Sender<TerminalEvent>,
 ) {
     let mut frame_notified = false;
+    let mut blocks_revision = engine.blocks_revision();
     while let Some(command) = commands.blocking_recv() {
         match command {
             TerminalCommand::Feed(bytes) => {
                 engine.feed(&bytes);
                 emit_effects(&engine, &events);
+                let next_blocks_revision = engine.blocks_revision();
+                if next_blocks_revision != blocks_revision {
+                    if events.blocking_send(TerminalEvent::BlocksChanged).is_err() {
+                        break;
+                    }
+                    blocks_revision = next_blocks_revision;
+                }
                 if !frame_notified {
                     if events.blocking_send(TerminalEvent::FrameReady).is_err() {
                         break;
@@ -405,6 +427,9 @@ fn run(
                     frame_notified = false;
                 }
                 let _ = reply.send(result);
+            }
+            TerminalCommand::Blocks(reply) => {
+                let _ = reply.send(Ok(engine.completed_blocks().to_vec()));
             }
             TerminalCommand::Shutdown(reply) => {
                 let _ = reply.send(());

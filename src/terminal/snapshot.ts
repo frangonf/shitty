@@ -27,6 +27,8 @@ export const FLAG_SPACER_HEAD = 1 << 15;
 export const ROW_DIRTY = 1 << 0;
 export const ROW_WRAPPED = 1 << 1;
 export const ROW_WRAP_CONTINUATION = 1 << 2;
+export const ROW_PROMPT = 1 << 3;
+export const ROW_PROMPT_CONTINUATION = 1 << 4;
 
 const FRAME_CURSOR_VISIBLE = 1 << 0;
 const FRAME_ALT_SCREEN = 1 << 1;

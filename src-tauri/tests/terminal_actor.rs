@@ -71,6 +71,29 @@ async fn shutdown_drains_pending_events_before_joining_the_actor_thread() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn publishes_and_serves_completed_command_blocks() {
+    let mut actor = TerminalActor::spawn(40, 8, 100).unwrap();
+
+    actor
+        .feed(Bytes::from_static(
+            b"\x1b]133;A\x07$ \x1b]133;B\x07echo hi\x1b]133;C\x07\r\nhi\r\n\x1b]133;D;0\x07",
+        ))
+        .await
+        .unwrap();
+
+    let first = next_event(&mut actor).await;
+    let second = next_event(&mut actor).await;
+    assert!(
+        matches!(first, TerminalEvent::BlocksChanged)
+            || matches!(second, TerminalEvent::BlocksChanged)
+    );
+    let blocks = actor.blocks().await.unwrap();
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].command, "echo hi");
+    actor.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn publishes_a_new_frame_after_scrolling_the_viewport() {
     let mut actor = TerminalActor::spawn(8, 2, 100).unwrap();
     actor

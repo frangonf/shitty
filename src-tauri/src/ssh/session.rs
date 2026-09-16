@@ -17,6 +17,11 @@ const MAX_PASSWORD_BYTES: usize = 64 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 1024 * 1024;
 const MAX_CELL_PIXELS: u32 = 16 * 1024;
 
+// Bash-first product policy for the initial block MVP. Set this to false to
+// restore untouched login-shell startup while native shell integrations evolve.
+const LAUNCH_BASH_FOR_BLOCKS: bool = true;
+const BASH_PROBE_COMMAND: &str = "bash --version";
+
 #[derive(Zeroize, ZeroizeOnDrop, serde::Deserialize)]
 #[serde(
     tag = "type",
@@ -118,6 +123,7 @@ pub enum SessionEvent {
         status: SessionStatus,
     },
     FrameReady,
+    BlocksChanged,
     HostKeyPrompt {
         host: String,
         port: u16,
@@ -282,6 +288,15 @@ async fn run_connected(
         return Err(SessionError::new("SSH authentication failed"));
     }
 
+    let bash_available = if LAUNCH_BASH_FOR_BLOCKS {
+        tokio::select! {
+            available = remote_has_bash(&client) => available,
+            _ = cancellation(cancel) => return Err(SessionError::new("SSH setup cancelled")),
+        }
+    } else {
+        false
+    };
+    let launch_bash = should_launch_bash_for_blocks(LAUNCH_BASH_FOR_BLOCKS, bash_available);
     let mut channel = tokio::select! {
         result = client.channel_open_session() => result.map_err(display_error)?,
         _ = cancellation(cancel) => return Err(SessionError::new("SSH setup cancelled")),
@@ -314,7 +329,17 @@ async fn run_connected(
         .set_env(false, "COLORTERM", "truecolor")
         .await
         .map_err(display_error)?;
-    channel.request_shell(false).await.map_err(display_error)?;
+    if launch_bash {
+        channel
+            .exec(shell_start_wants_reply(), bash_launch_command())
+            .await
+            .map_err(display_error)?;
+    } else {
+        channel
+            .request_shell(shell_start_wants_reply())
+            .await
+            .map_err(display_error)?;
+    }
     send_status(events, SessionStatus::Connected).await?;
 
     let mut exit_status = None;
@@ -342,6 +367,7 @@ async fn run_connected(
                 let Some(event) = event else { break };
                 match event {
                     TerminalEvent::FrameReady => send_event(events, SessionEvent::FrameReady).await?,
+                    TerminalEvent::BlocksChanged => send_event(events, SessionEvent::BlocksChanged).await?,
                     TerminalEvent::TransportWrite(bytes) => {
                         channel.data(bytes.as_slice()).await.map_err(display_error)?;
                     }
@@ -402,4 +428,96 @@ async fn cancellation(cancel: &mut watch::Receiver<bool>) {
 
 fn display_error(error: impl std::fmt::Display) -> SessionError {
     SessionError::new(error.to_string())
+}
+
+// Some mobile test servers close channels when shell/exec requests ask for a
+// reply. Match the proven ordinary-shell path and infer launch from output.
+fn shell_start_wants_reply() -> bool {
+    false
+}
+
+fn should_launch_bash_for_blocks(policy_enabled: bool, bash_available: bool) -> bool {
+    policy_enabled && bash_available
+}
+
+async fn remote_has_bash(client: &client::Handle<ClientHandler>) -> bool {
+    let Ok(mut channel) = client.channel_open_session().await else {
+        return false;
+    };
+    if channel.exec(false, BASH_PROBE_COMMAND).await.is_err() {
+        return false;
+    }
+    let available = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::ExitStatus { exit_status }) => break exit_status == 0,
+                Some(ChannelMsg::Close) | None => break false,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    let _ = channel.close().await;
+    available
+}
+
+fn bash_launch_command() -> String {
+    const BOOTSTRAP: &str = include_str!("../../../bootstrap/bash.sh");
+    let cleanup = "rm -f -- \"${BASH_SOURCE[0]}\" 2>/dev/null || true\n";
+    let encoded =
+        cleanup
+            .bytes()
+            .chain(BOOTSTRAP.bytes())
+            .fold(String::new(), |mut encoded, byte| {
+                use std::fmt::Write as _;
+                let _ = write!(encoded, "\\x{byte:02X}");
+                encoded
+            });
+    format!(
+        "bash -c 'SHELL=$(command -v bash); export SHELL; \
+         f=$(mktemp \"${{TMPDIR:-/tmp}}/shitty.XXXXXXXX\") || exec bash -i; \
+         printf %b \"$1\" >\"$f\" || exec bash -i; \
+         exec bash --noprofile --rcfile \"$f\" -i' shitty '{encoded}'"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::{
+        BASH_PROBE_COMMAND, bash_launch_command, shell_start_wants_reply,
+        should_launch_bash_for_blocks,
+    };
+
+    #[test]
+    fn bash_first_policy_is_guarded_and_independent_of_the_login_shell() {
+        assert_eq!(BASH_PROBE_COMMAND, "bash --version");
+        assert!(!shell_start_wants_reply());
+        assert!(should_launch_bash_for_blocks(true, true));
+        assert!(!should_launch_bash_for_blocks(false, true));
+        assert!(!should_launch_bash_for_blocks(true, false));
+    }
+
+    #[test]
+    fn bash_launch_installs_integration_before_the_first_prompt_and_falls_back() {
+        let command = bash_launch_command();
+
+        assert!(command.starts_with("bash -c '"));
+        assert!(command.contains("mktemp"));
+        assert!(command.contains("SHELL=$(command -v bash)"));
+        assert!(command.contains("exec bash --noprofile --rcfile \"$f\" -i"));
+        assert!(command.contains("\\x5F\\x5F\\x73\\x68\\x69\\x74\\x74\\x79"));
+        assert!(!command.contains("<<"));
+        let syntax = Command::new("bash")
+            .args(["--noprofile", "--norc", "-n", "-c", &command])
+            .output()
+            .unwrap();
+        assert!(
+            syntax.status.success(),
+            "{}",
+            String::from_utf8_lossy(&syntax.stderr)
+        );
+    }
 }

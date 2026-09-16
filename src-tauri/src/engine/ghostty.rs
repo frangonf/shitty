@@ -6,6 +6,7 @@
 use std::cell::{Cell as ValueCell, RefCell};
 use std::rc::Rc;
 
+use libghostty_vt::fmt::Format;
 use libghostty_vt::focus::Event as GhosttyFocusEvent;
 use libghostty_vt::key::{
     Action as GhosttyKeyAction, Encoder as KeyEncoder, Event as GhosttyKeyEvent, Key as GhosttyKey,
@@ -14,14 +15,21 @@ use libghostty_vt::key::{
 use libghostty_vt::mouse::{self, Encoder as MouseEncoder, Event as GhosttyMouseEvent};
 use libghostty_vt::paste;
 use libghostty_vt::render::{CellIterator, CursorVisualStyle, Dirty, RowIterator};
-use libghostty_vt::screen::{CellWide, RowSemanticPrompt, Screen};
+use libghostty_vt::screen::{
+    CellSemanticContent, CellWide, GridRef, RowSemanticPrompt, Screen, TrackedGridRef,
+};
+use libghostty_vt::selection::{FormatOptions, Selection};
 use libghostty_vt::style::{RgbColor, Underline};
 use libghostty_vt::terminal::{
     ClipboardWriteError, ColorScheme, ConformanceLevel, DeviceAttributeFeature, DeviceAttributes,
-    DeviceType, Mode, PrimaryDeviceAttributes, ScrollViewport as GhosttyScrollViewport,
-    SecondaryDeviceAttributes, SizeReportSize, TertiaryDeviceAttributes,
+    DeviceType, Mode, Point, PointCoordinate, PointSpace, PrimaryDeviceAttributes,
+    ScrollViewport as GhosttyScrollViewport, SecondaryDeviceAttributes, SizeReportSize,
+    TertiaryDeviceAttributes,
 };
 use libghostty_vt::{Error, RenderState, Terminal, TerminalOptions};
+
+use crate::blocks::{BlockStore, CommandBlock};
+use crate::osc::{OscObserver, SemanticEvent};
 
 use super::snapshot::{
     Cell, CursorStyle, DEFAULT_COLOR, FLAG_BLINK, FLAG_BOLD, FLAG_DIM, FLAG_HIDDEN, FLAG_ITALIC,
@@ -141,6 +149,18 @@ impl EffectQueue {
     }
 }
 
+enum SemanticCapture {
+    Idle,
+    Input {
+        start: TrackedGridRef,
+    },
+    Executing {
+        output_start: TrackedGridRef,
+        command: String,
+        working_directory: Option<String>,
+    },
+}
+
 pub struct GhosttyEngine {
     terminal: Terminal<'static, 'static>,
     render_state: RenderState<'static>,
@@ -150,6 +170,9 @@ pub struct GhosttyEngine {
     mouse_encoder: MouseEncoder<'static>,
     effects: Rc<EffectQueue>,
     size: Rc<ValueCell<SizeReportSize>>,
+    observer: OscObserver,
+    capture: SemanticCapture,
+    blocks: BlockStore,
     sequence: u64,
 }
 
@@ -197,8 +220,10 @@ impl GhosttyEngine {
             .on_pwd_changed({
                 let effects = Rc::clone(&effects);
                 move |terminal| {
-                    if let Ok(path) = terminal.pwd() {
-                        effects.push(EngineEffect::WorkingDirectory(bounded_metadata(path)));
+                    if let Ok(path) = terminal.pwd()
+                        && let Some(path) = decode_working_directory(path)
+                    {
+                        effects.push(EngineEffect::WorkingDirectory(path));
                     }
                 }
             })?
@@ -248,12 +273,243 @@ impl GhosttyEngine {
             mouse_encoder: MouseEncoder::new()?,
             effects,
             size,
+            observer: OscObserver::new(),
+            capture: SemanticCapture::Idle,
+            blocks: BlockStore::default(),
             sequence: 0,
         })
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
-        self.terminal.vt_write(bytes);
+        let observed = self.observer.observe(bytes);
+        let mut offset = 0;
+        for observed in observed {
+            self.terminal.vt_write(&bytes[offset..observed.end]);
+            self.handle_semantic_event(observed.event);
+            offset = observed.end;
+        }
+        self.terminal.vt_write(&bytes[offset..]);
+    }
+
+    #[must_use]
+    pub fn completed_blocks(&self) -> &[CommandBlock] {
+        self.blocks.completed()
+    }
+
+    #[must_use]
+    pub fn blocks_revision(&self) -> u64 {
+        self.blocks.revision()
+    }
+
+    fn handle_semantic_event(&mut self, event: SemanticEvent) {
+        match event {
+            SemanticEvent::PromptStart => {
+                if !matches!(self.capture, SemanticCapture::Executing { .. }) {
+                    self.capture = SemanticCapture::Idle;
+                }
+            }
+            SemanticEvent::PromptInput => {
+                if matches!(self.capture, SemanticCapture::Idle)
+                    && let Some(start) = self.track_cursor()
+                {
+                    self.capture = SemanticCapture::Input { start };
+                }
+            }
+            SemanticEvent::CommandStart => {
+                if matches!(self.capture, SemanticCapture::Executing { .. }) {
+                    self.finish_execution(None);
+                }
+                let previous = std::mem::replace(&mut self.capture, SemanticCapture::Idle);
+                let command = match previous {
+                    SemanticCapture::Input { start } => self
+                        .format_command_input(&start)
+                        .unwrap_or_default()
+                        .trim_end()
+                        .to_owned(),
+                    SemanticCapture::Idle | SemanticCapture::Executing { .. } => String::new(),
+                };
+                let Some(output_start) = self.track_cursor() else {
+                    return;
+                };
+                let working_directory = self.terminal.pwd().ok().and_then(decode_working_directory);
+                self.capture = SemanticCapture::Executing {
+                    output_start,
+                    command,
+                    working_directory,
+                };
+            }
+            SemanticEvent::CommandFinished { exit_status } => {
+                self.finish_execution(exit_status);
+            }
+        }
+    }
+
+    fn finish_execution(&mut self, exit_status: Option<i32>) {
+        let previous = std::mem::replace(&mut self.capture, SemanticCapture::Idle);
+        let SemanticCapture::Executing {
+            output_start,
+            command,
+            working_directory,
+        } = previous
+        else {
+            return;
+        };
+        if self.terminal.active_screen().ok() != Some(Screen::Primary) {
+            return;
+        }
+        let output = self
+            .format_command_output(&output_start)
+            .map_or_else(Vec::new, |text| logical_lines(&text));
+        self.blocks
+            .push(command, output, working_directory, exit_status);
+    }
+
+    fn track_cursor(&self) -> Option<TrackedGridRef> {
+        let point = self.cursor_point()?;
+        self.terminal.track_grid_ref(Point::Active(point)).ok()
+    }
+
+    fn cursor_point(&self) -> Option<PointCoordinate> {
+        Some(PointCoordinate {
+            x: self.terminal.cursor_x().ok()?,
+            y: u32::from(self.terminal.cursor_y().ok()?),
+        })
+    }
+
+    fn format_command_input(&self, start: &TrackedGridRef) -> Option<String> {
+        let start = start.point(PointSpace::Screen).ok()??;
+        let end_ref = self
+            .terminal
+            .grid_ref(Point::Active(self.cursor_point()?))
+            .ok()?;
+        let end = self
+            .terminal
+            .point_from_grid_ref(&end_ref, PointSpace::Screen)
+            .ok()??;
+        if (start.y, start.x) > (end.y, end.x) {
+            return None;
+        }
+        let cols = self.terminal.cols().ok()?;
+        let mut command = String::new();
+        let mut previous_input_row = false;
+        let mut previous_wrapped = false;
+        for y in start.y..=end.y {
+            let first_x = if y == start.y { start.x } else { 0 };
+            let last_x = if y == end.y {
+                end.x
+            } else {
+                cols.saturating_sub(1)
+            };
+            let mut row = String::new();
+            let mut previous_end = None;
+            for x in first_x..=last_x {
+                let grid_ref = self
+                    .terminal
+                    .grid_ref(Point::Screen(PointCoordinate { x, y }))
+                    .ok()?;
+                let cell = grid_ref.cell().ok()?;
+                if cell.semantic_content().ok() != Some(CellSemanticContent::Input)
+                    || cell.has_text().ok() != Some(true)
+                {
+                    continue;
+                }
+                if matches!(
+                    cell.wide().ok(),
+                    Some(CellWide::SpacerHead | CellWide::SpacerTail)
+                ) {
+                    continue;
+                }
+                if let Some(previous_end) = previous_end {
+                    row.extend(std::iter::repeat_n(
+                        ' ',
+                        usize::from(x.saturating_sub(previous_end)),
+                    ));
+                }
+                row.push_str(&grid_ref_text(&grid_ref)?);
+                previous_end = Some(x.saturating_add(
+                    if cell.wide().ok() == Some(CellWide::Wide) {
+                        2
+                    } else {
+                        1
+                    },
+                ));
+            }
+            if !row.is_empty() {
+                if previous_input_row && !previous_wrapped {
+                    command.push('\n');
+                }
+                command.push_str(&row);
+                previous_input_row = true;
+            }
+            let row_ref = self
+                .terminal
+                .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
+                .ok()?;
+            previous_wrapped = row_ref.row().ok()?.is_wrapped().ok()?;
+        }
+        Some(command)
+    }
+
+    fn format_command_output(&self, start: &TrackedGridRef) -> Option<String> {
+        let start_point = start.point(PointSpace::Screen).ok()??;
+        let end_ref = self
+            .terminal
+            .grid_ref(Point::Active(self.cursor_point()?))
+            .ok()?;
+        let end = self
+            .terminal
+            .point_from_grid_ref(&end_ref, PointSpace::Screen)
+            .ok()??;
+        if (start_point.y, start_point.x) > (end.y, end.x) {
+            return None;
+        }
+        let cols = self.terminal.cols().ok()?;
+        for y in start_point.y..=end.y {
+            let first_x = if y == start_point.y { start_point.x } else { 0 };
+            let last_x = if y == end.y {
+                end.x
+            } else {
+                cols.saturating_sub(1)
+            };
+            for x in first_x..=last_x {
+                let grid_ref = self
+                    .terminal
+                    .grid_ref(Point::Screen(PointCoordinate { x, y }))
+                    .ok()?;
+                let cell = grid_ref.cell().ok()?;
+                if cell.semantic_content().ok() == Some(CellSemanticContent::Output)
+                    && cell.has_text().ok() == Some(true)
+                {
+                    let selection = self.terminal.select_output(grid_ref).ok()??;
+                    let text = self.format_selection(&selection)?;
+                    let blank_rows =
+                        usize::try_from(y.saturating_sub(start_point.y.saturating_add(1))).ok()?;
+                    if blank_rows == 0 {
+                        return Some(text);
+                    }
+                    let mut output = String::with_capacity(blank_rows.saturating_add(text.len()));
+                    output.extend(std::iter::repeat_n('\n', blank_rows));
+                    output.push_str(&text);
+                    return Some(output);
+                }
+            }
+        }
+        Some(String::new())
+    }
+
+    fn format_selection(&self, selection: &Selection<'_>) -> Option<String> {
+        let bytes = self
+            .terminal
+            .format_selection_alloc(
+                None,
+                FormatOptions::new()
+                    .with_emit_format(Format::Plain)
+                    .with_unwrap(true)
+                    .with_trim(true)
+                    .with_selection(selection),
+            )
+            .ok()??;
+        Some(String::from_utf8_lossy(bytes.as_ref()).into_owned())
     }
 
     pub fn scroll_viewport(&mut self, scroll: ViewportScroll) -> Result<bool, Error> {
@@ -453,6 +709,64 @@ fn bounded_metadata(value: &str) -> String {
         end -= 1;
     }
     value[..end].to_owned()
+}
+
+fn decode_working_directory(value: &str) -> Option<String> {
+    if value.starts_with('/') {
+        return Some(bounded_metadata(value));
+    }
+    let host_and_path = value.strip_prefix("file://")?;
+    let encoded_path = &host_and_path[host_and_path.find('/')?..];
+    let bytes = encoded_path.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len().min(MAX_METADATA_BYTES));
+    let mut index = 0;
+    while index < bytes.len() && decoded.len() < MAX_METADATA_BYTES {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+        {
+            decoded.push(high * 16 + low);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn grid_ref_text(grid_ref: &GridRef<'_>) -> Option<String> {
+    let mut stack = ['\0'; 8];
+    match grid_ref.graphemes(&mut stack) {
+        Ok(length) => Some(stack[..length].iter().collect()),
+        Err(Error::OutOfSpace { required }) => {
+            let mut graphemes = vec!['\0'; required];
+            let length = grid_ref.graphemes(&mut graphemes).ok()?;
+            Some(graphemes[..length].iter().collect())
+        }
+        Err(Error::OutOfMemory | Error::InvalidValue) => None,
+    }
+}
+
+fn logical_lines(text: &str) -> Vec<String> {
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text.is_empty() {
+        Vec::new()
+    } else {
+        text.split('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
+            .collect()
+    }
 }
 
 fn pack_color(color: RgbColor) -> u32 {
