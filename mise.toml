@@ -189,6 +189,32 @@ if [ -x src-tauri/gen/android/gradlew ]; then
 fi
 """
 
+[tasks."clean:rust"]
+description = "Remove every Rust build artifact in src-tauri/target (desktop and Android)"
+run = "cargo clean --manifest-path src-tauri/Cargo.toml"
+
+[tasks."clean:web"]
+description = "Remove frontend dependencies and Vite build output"
+run = "rm -rf node_modules dist"
+
+[tasks."clean:mbx"]
+description = "Evict mbx cache objects until the machine-wide store fits MBX_MAX_SIZE (default 50MiB)"
+run = """
+set -eu
+budget="${MBX_MAX_SIZE:-50MiB}"
+mbx gc --max-size "$budget"
+"""
+
+[tasks.clean]
+description = "Remove all build artifacts, dependencies and caches (Android, Rust, web, mbx)"
+run = """
+set -eu
+mise run clean:android
+mise run clean:rust
+mise run clean:web
+mise run clean:mbx
+"""
+
 [tasks."test:android"]
 description = "Build, install and smoke-test the Android app (Maestro journey is Pixel AVD-scoped)"
 run = """
