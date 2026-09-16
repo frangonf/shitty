@@ -50,6 +50,29 @@ export interface MouseInput {
   anyButtonPressed: boolean;
 }
 
+export function pointerMouseButton(
+  pointerType: string,
+  button: number,
+  action: MouseAction,
+): MouseButton | null {
+  if (action === "motion") return null;
+  if (pointerType === "touch") return "left";
+  switch (button) {
+    case 0:
+      return "left";
+    case 1:
+      return "middle";
+    case 2:
+      return "right";
+    case 3:
+      return "four";
+    case 4:
+      return "five";
+    default:
+      return null;
+  }
+}
+
 export interface ImeTextEdit {
   backspaces: number;
   inserted: string;

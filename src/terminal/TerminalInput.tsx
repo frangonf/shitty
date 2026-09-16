@@ -6,6 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 
+import { activateTerminalInput } from "./terminalFocus";
 import {
   diffImeText,
   keyboardEventToInput,
@@ -42,7 +43,9 @@ export const TerminalInput = forwardRef<
   };
 
   useImperativeHandle(ref, () => ({
-    focus: () => textarea.current?.focus({ preventScroll: true }),
+    focus: () => {
+      if (textarea.current) activateTerminalInput(textarea.current);
+    },
     reset: resetMirror,
   }));
 
@@ -79,7 +82,7 @@ export const TerminalInput = forwardRef<
   return (
     <textarea
       ref={textarea}
-      className="pointer-events-none fixed bottom-0 left-0 h-px w-px resize-none opacity-0"
+      className="pointer-events-none absolute bottom-0 left-0 h-px w-px resize-none opacity-0"
       aria-label="Terminal input"
       disabled={disabled}
       autoCapitalize="none"

@@ -21,6 +21,7 @@ import {
 } from "./terminal/TerminalInput";
 import { TerminalView } from "./terminal/TerminalView";
 import type { KeyInput, MouseInput } from "./terminal/terminalInput";
+import { resolveTerminalViewport } from "./terminal/viewportLayout";
 import {
   decodeSnapshot,
   demoSnapshot,
@@ -61,12 +62,44 @@ function App() {
     initialSessionState,
   );
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [viewport, setViewport] = useState(() =>
+    resolveTerminalViewport(window.visualViewport, window.innerHeight),
+  );
   const grid = useRef<GridDimensions>(DEFAULT_GRID);
-  const resizeTimer = useRef<number | null>(null);
+  const pendingResize = useRef<GridDimensions | null>(null);
+  const resizeInFlight = useRef(false);
   const terminalInput = useRef<TerminalInputHandle | null>(null);
   const wantedFrame = useRef(0);
   const pulledFrame = useRef(0);
   const framePulling = useRef(false);
+
+  useEffect(() => {
+    let animationFrame = 0;
+    const update = (): void => {
+      cancelAnimationFrame(animationFrame);
+      animationFrame = requestAnimationFrame(() => {
+        const next = resolveTerminalViewport(
+          window.visualViewport,
+          window.innerHeight,
+        );
+        setViewport((current) =>
+          current.height === next.height && current.top === next.top
+            ? current
+            : next,
+        );
+      });
+    };
+    window.visualViewport?.addEventListener("resize", update);
+    window.visualViewport?.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    update();
+    return () => {
+      window.visualViewport?.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      cancelAnimationFrame(animationFrame);
+    };
+  }, []);
 
   useEffect(() => {
     if (sessionId !== null) return;
@@ -172,18 +205,47 @@ function App() {
     );
   }, []);
 
-  const onGridSize = useCallback((dimensions: GridDimensions): void => {
-    grid.current = dimensions;
+  const scrollTerminal = useCallback((deltaRows: number): void => {
     const activeSession = sessionIdRef.current;
-    if (activeSession === null) return;
-    if (resizeTimer.current !== null) clearTimeout(resizeTimer.current);
-    resizeTimer.current = window.setTimeout(() => {
-      void invoke("session_resize", {
-        sessionId: activeSession,
-        ...dimensions,
-      }).catch((error) => setConnectError(String(error)));
-    }, 100);
+    if (activeSession === null || deltaRows === 0) return;
+    void invoke("session_scroll", {
+      sessionId: activeSession,
+      deltaRows,
+    }).catch((error) => setConnectError(String(error)));
   }, []);
+
+  const drainResize = useCallback(async (): Promise<void> => {
+    if (resizeInFlight.current) return;
+    resizeInFlight.current = true;
+    try {
+      while (pendingResize.current !== null) {
+        const dimensions = pendingResize.current;
+        pendingResize.current = null;
+        const activeSession = sessionIdRef.current;
+        if (activeSession === null) continue;
+        try {
+          await invoke("session_resize", {
+            sessionId: activeSession,
+            ...dimensions,
+          });
+        } catch (error) {
+          setConnectError(String(error));
+        }
+      }
+    } finally {
+      resizeInFlight.current = false;
+    }
+  }, []);
+
+  const onGridSize = useCallback(
+    (dimensions: GridDimensions): void => {
+      grid.current = dimensions;
+      if (sessionIdRef.current === null) return;
+      pendingResize.current = dimensions;
+      void drainResize();
+    },
+    [drainResize],
+  );
 
   const connect = async (options: ConnectOptions): Promise<void> => {
     setConnectError(null);
@@ -237,7 +299,10 @@ function App() {
   const connected = sessionId !== null;
 
   return (
-    <main className="flex h-dvh min-h-0 flex-col bg-zinc-950 text-zinc-100">
+    <main
+      className="fixed inset-x-0 flex min-h-0 flex-col overflow-hidden bg-zinc-950 text-zinc-100"
+      style={{ height: `${viewport.height}px`, top: `${viewport.top}px` }}
+    >
       <header className="flex items-center gap-3 border-b border-zinc-800 px-3 py-2">
         <div className="min-w-0 flex-1">
           <h1 className="truncate font-semibold tracking-tight">
@@ -264,6 +329,7 @@ function App() {
         onGridSize={onGridSize}
         onFocusInput={() => terminalInput.current?.focus()}
         onMouse={sendMouse}
+        onScroll={scrollTerminal}
       />
 
       {connectError && (

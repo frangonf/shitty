@@ -51,14 +51,32 @@ export function hardenAndroidManifest(manifest: string): string {
         );
   }
 
-  return manifest.replace(application, hardened);
+  let configured = manifest.replace(application, hardened);
+  const activity = configured.match(
+    /<activity\b(?=[^>]*android:name="\.MainActivity")[^>]*>/,
+  )?.[0];
+  if (activity) {
+    const existing = /\sandroid:windowSoftInputMode="[^"]*"/;
+    const resized = existing.test(activity)
+      ? activity.replace(
+          existing,
+          ' android:windowSoftInputMode="adjustNothing"',
+        )
+      : activity.replace(
+          "<activity",
+          '<activity\n            android:windowSoftInputMode="adjustNothing"',
+        );
+    configured = configured.replace(activity, resized);
+  }
+
+  return configured;
 }
 
 /**
  * Post-process the Tauri-generated Android project after `tauri android
  * init`: nothing sensitive (SSH keys, known hosts, scrollback) may leak
- * into cloud backups or device transfer, so every data domain is excluded
- * and backup flags are forced off.
+ * into cloud backups or device transfer. The activity leaves IME sizing to
+ * the app layout so the terminal, accessory bar and PTY share one viewport.
  */
 export function configureGeneratedAndroidProject(
   projectRoot = process.cwd(),

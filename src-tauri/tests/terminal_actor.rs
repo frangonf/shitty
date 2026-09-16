@@ -4,6 +4,7 @@ use bytes::Bytes;
 use shitty_lib::engine::actor::{TerminalActor, TerminalEvent};
 use shitty_lib::engine::ghostty::{
     KeyAction, KeyCode, KeyInput, KeyModifiers, MouseAction, MouseButton, MouseInput,
+    ViewportScroll,
 };
 use shitty_lib::engine::snapshot::Snapshot;
 
@@ -67,6 +68,69 @@ async fn shutdown_drains_pending_events_before_joining_the_actor_thread() {
         .await
         .expect("terminal shutdown timed out")
         .unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn publishes_a_new_frame_after_scrolling_the_viewport() {
+    let mut actor = TerminalActor::spawn(8, 2, 100).unwrap();
+    actor
+        .feed(Bytes::from_static(b"one\r\ntwo\r\nthree\r\nfour"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    let live = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+
+    actor.scroll(ViewportScroll::Delta(-1)).await.unwrap();
+
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    let history = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    assert!(history.scroll_y < live.scroll_y);
+    actor.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn terminal_input_returns_a_scrolled_viewport_to_live_output() {
+    let mut actor = TerminalActor::spawn(8, 2, 100).unwrap();
+    actor
+        .feed(Bytes::from_static(b"one\r\ntwo\r\nthree\r\nfour"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    let live = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    actor.scroll(ViewportScroll::Delta(-1)).await.unwrap();
+    assert!(matches!(
+        next_event(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    let _ = actor.frame().await.unwrap();
+
+    actor.text("x".to_owned()).await.unwrap();
+
+    let first = next_event(&mut actor).await;
+    let second = next_event(&mut actor).await;
+    assert!(
+        matches!(first, TerminalEvent::TransportWrite(ref bytes) if bytes == b"x")
+            || matches!(second, TerminalEvent::TransportWrite(ref bytes) if bytes == b"x")
+    );
+    assert!(
+        matches!(first, TerminalEvent::FrameReady) || matches!(second, TerminalEvent::FrameReady)
+    );
+    assert_eq!(
+        Snapshot::decode(&actor.frame().await.unwrap())
+            .unwrap()
+            .scroll_y,
+        live.scroll_y
+    );
+    actor.close().await.unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]

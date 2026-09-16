@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::engine::actor::{ActorError, TerminalActor, TerminalHandle};
-use crate::engine::ghostty::{KeyInput, MouseInput};
+use crate::engine::ghostty::{KeyInput, MouseInput, ViewportScroll};
 use crate::engine::snapshot::MAX_DIM;
 use crate::ssh::known_hosts::{HostKeyBroker, HostKeyPrompt, KnownHosts};
 use crate::ssh::session::{ConnectOptions, SessionError, SessionEvent, run_session};
@@ -16,6 +16,7 @@ const HOST_PROMPT_CAPACITY: usize = 1;
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 const MAX_PASTE_BYTES: usize = 1024 * 1024;
 const MAX_CELL_PIXELS: u32 = 16 * 1024;
+const MAX_SCROLL_DELTA: u32 = 10_000;
 
 #[derive(Debug, Clone)]
 struct SessionEntry {
@@ -159,6 +160,18 @@ impl SessionManager {
             .await?
             .terminal
             .focus(focused)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn scroll(&self, session_id: u64, delta_rows: i32) -> Result<(), ManagerError> {
+        if delta_rows.unsigned_abs() > MAX_SCROLL_DELTA {
+            return Err(ManagerError::new("terminal scroll delta is too large"));
+        }
+        self.entry(session_id)
+            .await?
+            .terminal
+            .scroll(ViewportScroll::Delta(delta_rows))
             .await
             .map_err(Into::into)
     }

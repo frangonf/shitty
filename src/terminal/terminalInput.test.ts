@@ -4,6 +4,7 @@ import {
   diffImeText,
   keyboardEventToInput,
   makeKeyInput,
+  pointerMouseButton,
 } from "./terminalInput";
 
 describe("terminal input", () => {
@@ -47,5 +48,9 @@ describe("terminal input", () => {
 
   it("does not resend an unchanged IME mirror", () => {
     expect(diffImeText("é", "é")).toEqual({ backspaces: 0, inserted: "" });
+  });
+
+  it("releases touch mouse tracking as the primary button after cancellation", () => {
+    expect(pointerMouseButton("touch", -1, "release")).toBe("left");
   });
 });

@@ -18,8 +18,8 @@ use libghostty_vt::screen::{CellWide, RowSemanticPrompt, Screen};
 use libghostty_vt::style::{RgbColor, Underline};
 use libghostty_vt::terminal::{
     ClipboardWriteError, ColorScheme, ConformanceLevel, DeviceAttributeFeature, DeviceAttributes,
-    DeviceType, Mode, PrimaryDeviceAttributes, SecondaryDeviceAttributes, SizeReportSize,
-    TertiaryDeviceAttributes,
+    DeviceType, Mode, PrimaryDeviceAttributes, ScrollViewport as GhosttyScrollViewport,
+    SecondaryDeviceAttributes, SizeReportSize, TertiaryDeviceAttributes,
 };
 use libghostty_vt::{Error, RenderState, Terminal, TerminalOptions};
 
@@ -109,6 +109,12 @@ pub enum MouseButton {
     Middle,
     Four,
     Five,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewportScroll {
+    Bottom,
+    Delta(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
@@ -248,6 +254,15 @@ impl GhosttyEngine {
 
     pub fn feed(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
+    }
+
+    pub fn scroll_viewport(&mut self, scroll: ViewportScroll) -> Result<bool, Error> {
+        let before = self.terminal.scrollbar()?.offset;
+        self.terminal.scroll_viewport(match scroll {
+            ViewportScroll::Bottom => GhosttyScrollViewport::Bottom,
+            ViewportScroll::Delta(delta) => GhosttyScrollViewport::Delta(delta as isize),
+        });
+        Ok(self.terminal.scrollbar()?.offset != before)
     }
 
     pub fn resize(

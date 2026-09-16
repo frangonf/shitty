@@ -48,9 +48,9 @@ fn app_info_cmd() -> AppInfo {
     app_info()
 }
 
-/// Synthetic snapshot so the renderer pipeline is demonstrable before the
-/// M1 engine bridge lands. Returns the binary format documented in
-/// `engine::snapshot`; the frontend decodes it with a mirrored decoder.
+/// Synthetic snapshot for the disconnected screen and plain renderer demos.
+/// Returns the binary format documented in `engine::snapshot`; the frontend
+/// decodes it with a mirrored decoder.
 #[tauri::command]
 fn demo_snapshot() -> tauri::ipc::Response {
     tauri::ipc::Response::new(Snapshot::demo().encode())
@@ -137,6 +137,18 @@ async fn session_focus(
 }
 
 #[tauri::command]
+async fn session_scroll(
+    session_id: u64,
+    delta_rows: i32,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .scroll(session_id, delta_rows)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn session_mouse(
     session_id: u64,
     input: MouseInput,
@@ -204,6 +216,7 @@ pub fn run() {
             session_text,
             session_paste,
             session_focus,
+            session_scroll,
             session_mouse,
             session_resize,
             session_host_key_decision,
