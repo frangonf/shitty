@@ -271,7 +271,7 @@ function App() {
       <TerminalView
         snapshot={snapshot}
         onGridSize={onGridSize}
-        onFocusInput={() => terminalInput.current?.focus()}
+        onFocusInput={(anchor) => terminalInput.current?.focus(anchor)}
         onMouse={sendMouse}
         onScroll={scrollTerminal}
       />

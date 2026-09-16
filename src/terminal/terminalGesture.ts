@@ -1,4 +1,5 @@
 const TAP_SLOP_PX = 8;
+const TOUCH_SCROLL_GAIN = 1.5;
 
 export interface TerminalGesture {
   pointerId: number;
@@ -43,7 +44,7 @@ export function updateTerminalGesture(
   }
 
   const originY = gesture.dragged ? gesture.lastY : gesture.startY;
-  const pixels = y - originY + gesture.remainderY;
+  const pixels = (y - originY) * TOUCH_SCROLL_GAIN + gesture.remainderY;
   const wholeRows = Math.trunc(pixels / cellHeight);
   const deltaRows = wholeRows === 0 ? 0 : -wholeRows;
   return {

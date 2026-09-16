@@ -15,6 +15,11 @@ import {
 } from "./gridRenderer";
 import type { Snapshot } from "./snapshot";
 import {
+  cursorRevealScrollTop,
+  terminalCursorAnchor,
+  type TerminalInputAnchor,
+} from "./terminalFocus";
+import {
   beginTerminalGesture,
   finishTerminalGesture,
   updateTerminalGesture,
@@ -31,7 +36,7 @@ interface TerminalViewProps {
   onGridSize?: (
     size: GridSize & { cellWidth: number; cellHeight: number },
   ) => void;
-  onFocusInput?: () => void;
+  onFocusInput?: (anchor: TerminalInputAnchor) => void;
   onMouse?: (input: MouseInput) => void;
   onScroll?: (deltaRows: number) => void;
 }
@@ -49,14 +54,20 @@ export function TerminalView({
 }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const snapshotRef = useRef(snapshot);
   const lastGrid = useRef("");
   const pendingMotion = useRef<MouseInput | null>(null);
   const motionFrame = useRef(0);
+  const cellWidth = useRef(FONT_SIZE * 0.6);
   const cellHeight = useRef(FONT_SIZE * 1.2);
   const touchGesture = useRef<TerminalGesture | null>(null);
   const touchTracksMouse = useRef(false);
   const wheelRemainder = useRef(0);
   const debugPaint = useMemo(() => getRendererFlag("debugPaint"), []);
+
+  useEffect(() => {
+    snapshotRef.current = snapshot;
+  }, [snapshot]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -65,6 +76,7 @@ export function TerminalView({
     const context = canvas.getContext("2d");
     if (!context) return;
     const metrics = measureGridMetrics(context, FONT_SIZE, FONT_FAMILY);
+    cellWidth.current = metrics.cellWidth;
     cellHeight.current = metrics.cellHeight;
     const style = getComputedStyle(container);
     const horizontalPadding =
@@ -90,6 +102,12 @@ export function TerminalView({
           cellWidth: metrics.cellWidth,
           cellHeight: metrics.cellHeight,
         });
+        revealTerminalCursor(
+          container,
+          canvas,
+          snapshotRef.current,
+          metrics.cellHeight,
+        );
       });
     };
     const observer = new ResizeObserver(publish);
@@ -109,12 +127,37 @@ export function TerminalView({
   );
 
   useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    let frame = 0;
+    const reveal = (): void => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        revealTerminalCursor(
+          containerRef.current,
+          canvasRef.current,
+          snapshotRef.current,
+          cellHeight.current,
+        );
+      });
+    };
+    viewport.addEventListener("resize", reveal);
+    viewport.addEventListener("scroll", reveal);
+    return () => {
+      viewport.removeEventListener("resize", reveal);
+      viewport.removeEventListener("scroll", reveal);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !snapshot) return;
     const context = canvas.getContext("2d");
     if (!context) return;
     const dpr = window.devicePixelRatio || 1;
     const metrics = measureGridMetrics(context, FONT_SIZE, FONT_FAMILY);
+    cellWidth.current = metrics.cellWidth;
     cellHeight.current = metrics.cellHeight;
     const width = snapshot.cols * metrics.cellWidth;
     const height = snapshot.rows * metrics.cellHeight;
@@ -131,6 +174,12 @@ export function TerminalView({
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     const started = performance.now();
     paintGrid(context, snapshot, metrics, resized);
+    revealTerminalCursor(
+      containerRef.current,
+      canvas,
+      snapshot,
+      metrics.cellHeight,
+    );
     if (debugPaint) {
       console.debug(
         `[shitty] painted ${snapshot.cols}x${snapshot.rows} in ${(
@@ -213,6 +262,21 @@ export function TerminalView({
     return update.gesture;
   };
 
+  const focusInput = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
+    if (!onFocusInput) return;
+    const anchor = snapshot?.cursorVisible
+      ? terminalCursorAnchor(
+          event.currentTarget.getBoundingClientRect(),
+          { x: snapshot.cursorX, y: snapshot.cursorY },
+          {
+            cellWidth: cellWidth.current,
+            cellHeight: cellHeight.current,
+          },
+        )
+      : { x: event.clientX, y: event.clientY };
+    onFocusInput(anchor);
+  };
+
   return (
     <div
       ref={containerRef}
@@ -242,7 +306,7 @@ export function TerminalView({
             }
             return;
           }
-          onFocusInput?.();
+          focusInput(event);
           if (!snapshot?.mouseTracking || !onMouse) return;
           event.preventDefault();
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -256,7 +320,7 @@ export function TerminalView({
               onMouse(mouseInput(event, "release"));
             }
             if (gesture && finishTerminalGesture(gesture) === "tap") {
-              onFocusInput?.();
+              focusInput(event);
             }
             touchGesture.current = null;
             touchTracksMouse.current = false;
@@ -306,6 +370,42 @@ export function TerminalView({
       )}
     </div>
   );
+}
+
+function revealTerminalCursor(
+  container: HTMLDivElement | null,
+  canvas: HTMLCanvasElement | null,
+  snapshot: Snapshot | null,
+  cellHeight: number,
+): void {
+  if (!container || !canvas || !snapshot?.cursorVisible) return;
+  const containerBounds = container.getBoundingClientRect();
+  const canvasBounds = canvas.getBoundingClientRect();
+  const visualViewport = window.visualViewport;
+  const visibleTop = visualViewport
+    ? Math.max(containerBounds.top, visualViewport.offsetTop)
+    : containerBounds.top;
+  const visibleBottom = visualViewport
+    ? Math.min(
+        containerBounds.bottom,
+        visualViewport.offsetTop + visualViewport.height,
+      )
+    : containerBounds.bottom;
+  const viewportHeight = Math.max(0, visibleBottom - visibleTop);
+  const viewportInsetTop = Math.max(0, visibleTop - containerBounds.top);
+  const cursorTop =
+    container.scrollTop +
+    canvasBounds.top -
+    containerBounds.top +
+    snapshot.cursorY * cellHeight;
+  const visibleScrollTop = container.scrollTop + viewportInsetTop;
+  const nextVisibleScrollTop = cursorRevealScrollTop({
+    scrollTop: visibleScrollTop,
+    viewportHeight,
+    cursorTop,
+    cursorHeight: cellHeight,
+  });
+  container.scrollTop = Math.max(0, nextVisibleScrollTop - viewportInsetTop);
 }
 
 function eventModifiers(event: {

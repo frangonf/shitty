@@ -16,12 +16,12 @@ describe("terminal touch gestures", () => {
     expect(finishTerminalGesture(update.gesture)).toBe("tap");
   });
 
-  it("turns a downward drag into rows toward older scrollback", () => {
+  it("accelerates a downward drag toward older scrollback", () => {
     const gesture = beginTerminalGesture(7, 40, 100);
 
     const update = updateTerminalGesture(gesture, 40, 150, 20);
 
-    expect(update.deltaRows).toBe(-2);
+    expect(update.deltaRows).toBe(-3);
     expect(finishTerminalGesture(update.gesture)).toBe("drag");
   });
 
