@@ -17,14 +17,15 @@ mobile command workspace built on trustworthy shell and terminal semantics.
 
 ## Product principles
 
-1. **Commands are objects.** Completed commands have stable identity and clear
-   command, output, directory and status boundaries.
+1. **Commands are objects.** Editing, running and completed commands keep
+   stable identity with clear command, output, directory and status boundaries.
 2. **Output is useful material.** ShittyUI output must become easy to select,
    copy, navigate, collapse and reuse instead of remaining a passive picture.
 3. **The live shell stays live.** The active command remains a real terminal;
    ShittyUI must not introduce a second editable shell model.
 4. **Terminal correctness wins.** Host bytes still reach Ghostty unchanged.
-   Rust owns shell semantics and immutable history; React only presents it.
+   Rust owns shell semantics, mutable active capture and immutable history;
+   React only presents them.
 5. **TUIs stay terminals.** Alternate-screen applications always use the rigid
    Canvas grid and never become ShittyUI history.
 6. **Compatibility is explicit.** Terminal presentation and untouched-shell
@@ -51,17 +52,22 @@ uses classic Terminal behavior.
 ## Current and next experience
 
 The current implementation provides bounded, immutable, reflowable completed
-commands alongside the live terminal, with reversible ShittyUI/Terminal
+commands above the live terminal, with reversible ShittyUI/Terminal
 presentation. Physical Motorola and Gboard acceptance is complete and current
 real-world performance is satisfactory.
 
-The next milestone makes those command objects interactive:
+The next milestone replaces that transitional split view with a full-height
+conversation workspace. Editing, running and completed commands become one
+chronological feed; output streams into the running command; and the remote zsh
+prompt appears as a composer without making React a second shell editor. The
+primary-screen Canvas is not visible in integrated ShittyUI, but remains the
+complete Terminal, alternate-screen and compatibility presentation.
 
-1. touch-friendly selection and copy for commands, output and whole results;
-2. focused previous/next command navigation and an immediate jump to the live
-   prompt;
-3. command reuse by placing an old command into the live prompt for editing,
-   never by executing it automatically.
+The interaction milestone then adds touch-friendly selection and copy,
+previous/next command navigation, jump to live, collapse and command reuse for
+editing without automatic execution. The complete goal, state contract,
+implementation phases and acceptance criteria are specified in
+[shitty-ui-conversation.md](shitty-ui-conversation.md).
 
 Synthetic performance work and broad SSH expansion are deferred until actual
 usage identifies a bottleneck or the ShittyUI MVP is proven.

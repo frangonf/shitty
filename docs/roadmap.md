@@ -30,7 +30,8 @@ The initial vertical slice now includes:
    - bounded immutable logical primary-screen output extracted in Rust through
      Ghostty grid references and semantic output selection;
    - reflowable React presentation for completed commands;
-   - the live command and alternate screen retained on Canvas2D.
+   - a transitional split view with completed DOM commands above the live
+     Canvas, which the conversation milestone will replace.
 4. **Mobile presentation controls**
    - explicit ShittyUI/Terminal selection with a header-only swipe shortcut
      and scrollable key-row settings;
@@ -41,10 +42,14 @@ The initial vertical slice now includes:
      bar, while system navigation and Gboard remain untouched.
 
 Physical Motorola/Gboard acceptance is complete and current real-world
-performance is satisfactory. The next MVP milestone is interactive ShittyUI:
-touch-friendly selection/copy, focused previous/next command navigation, and
-jump-to-live-prompt behavior. Synthetic performance measurement is deferred
-until usage identifies a bottleneck.
+performance is satisfactory. The next MVP milestone is the full-height
+[ShittyUI conversation workspace](shitty-ui-conversation.md): editing, running
+and completed command blocks in one chronological DOM feed, streamed output,
+a remote-shell composer, explicit follow/inspect scrolling, selection/copy,
+semantic navigation and jump-to-live behavior. Canvas remains visible only for
+Terminal mode, alternate-screen applications and compatibility fallback.
+Synthetic performance measurement is deferred until usage identifies a
+bottleneck.
 
 ## Deferred
 
@@ -63,8 +68,9 @@ Scrolling has different owners depending on terminal mode:
 
 - A classic or unsupported primary-screen session scrolls Ghostty's bounded
   viewport. React receives only the visible grid snapshot.
-- A shell-integrated primary-screen session uses the React ShittyUI list for
-  completed command history.
+- A shell-integrated primary-screen session uses the full-height React
+  ShittyUI feed for editing, running and completed commands. Rust supplies the
+  semantic state; React never reconstructs it from frames.
 - An alternate-screen application always remains a rigid Canvas2D grid. Its
   gestures are either local terminal controls or remote mouse input; its
   contents never enter the block model.

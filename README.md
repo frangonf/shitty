@@ -5,9 +5,10 @@ A mobile-first SSH terminal with a Rust core and web UI.
 **Status:** M1 established the Ghostty terminal and secure SSH foundation. The
 M2 vertical slice now adds physically accepted mobile interaction, zsh-first
 shell semantics and reflowable completed commands through **ShittyUI**. The
-current focus is making those command objects selectable, copyable and
-navigable. See [docs/shitty-ui.md](docs/shitty-ui.md),
-[docs/roadmap.md](docs/roadmap.md) and
+current focus is replacing the transitional split view with a full-height,
+conversation-style command workspace. See
+[docs/shitty-ui-conversation.md](docs/shitty-ui-conversation.md),
+[docs/shitty-ui.md](docs/shitty-ui.md), [docs/roadmap.md](docs/roadmap.md) and
 [docs/ADR-0001-architecture.md](docs/ADR-0001-architecture.md).
 
 ## Stack
@@ -16,8 +17,8 @@ navigable. See [docs/shitty-ui.md](docs/shitty-ui.md),
 - pinned `libghostty-vt` on a dedicated thread per terminal session
 - pinned `russh` transport with TOFU known-host verification
 - versioned binary snapshots mirrored by Rust and TypeScript codecs
-- React 19 + Vite + Tailwind, with Canvas2D for the live grid and ShittyUI DOM
-  for immutable completed zsh commands
+- React 19 + Vite + Tailwind, with ShittyUI DOM for integrated primary-screen
+  conversations and Canvas2D for Terminal, alternate-screen and compatibility
 - bundled CaskaydiaMono Nerd Font Mono faces for single-cell Neovim and shell icons
 - semantic keyboard, paste and hidden-textarea IME input encoded by Ghostty
 - mise + pnpm + hk + Dagger CI + Maestro on a pinned Pixel 9 AVD
@@ -73,12 +74,15 @@ Gboard is the MVP mobile-keyboard target. Tap the connected terminal to show
 it; drag vertically to navigate classic terminal scrollback without opening
 the keyboard. The current guarded zsh-first policy launches an instrumented
 zsh whenever the remote account has zsh available, regardless of its default
-login shell. Completed primary-screen commands become reflowable ShittyUI
-objects while the live command and alternate-screen TUIs remain on the rigid
-Canvas. Use the header selector, its title-area swipe, or the settings button
-after `^C` in the horizontally scrolling terminal key row to switch between
-ShittyUI and classic Terminal presentation. While connected, the compact top
-bar defaults to visible in portrait and hidden in landscape; settings stores a
+login shell. Completed primary-screen commands currently become reflowable
+ShittyUI objects above the live Canvas. That split view is transitional: the
+active [conversation workspace specification](docs/shitty-ui-conversation.md)
+moves editing, running and completed commands into one full-height DOM feed
+while retaining Canvas for classic Terminal and alternate-screen TUIs. Use the
+header selector, its title-area swipe, or the settings button after `^C` in the
+horizontally scrolling terminal key row to switch presentations. While
+connected, the compact top bar defaults to visible in portrait and hidden in
+landscape; settings stores a
 separate preference for each orientation. The disconnected connection screen
 keeps the bar visible. Alternate-screen applications temporarily force
 Terminal presentation without changing that selection. If zsh is unavailable,

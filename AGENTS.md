@@ -49,13 +49,14 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 ## Product direction
 
 - M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until ShittyUI is proven; broader SSH work resumes alongside mosh.
-- ShittyUI is the user-facing name and core differentiator: a mobile command workspace with reliable touch/Gboard interaction and addressable, reflowable primary-screen command results. “Block” remains an internal implementation term.
+- ShittyUI is the user-facing name and core differentiator: a full-height, conversation-style mobile command workspace with reliable touch/Gboard interaction and addressable, reflowable primary-screen command results. Follow `docs/shitty-ui-conversation.md`; “block” remains an internal implementation term.
 - Zsh is the only active ShittyUI integration for the MVP. Keep the existing Bash integration inactive for future shell selection, and fall back to the untouched login shell when zsh is unavailable.
 - Keep classic Ghostty scrollback as the compatibility path for unsupported or unintegrated shells.
 
 ## Boundaries
 
-- Rust owns VT emulation, SSH transport, OSC interception and the block layer. React consumes decoded snapshots and semantic block state; it never parses escape bytes and never talks to the network.
+- Rust owns VT emulation, SSH transport, OSC interception and the block layer. React consumes decoded snapshots and versioned semantic feed state; it never parses escape bytes, owns the shell editing buffer or talks to the network.
+- Integrated primary-screen ShittyUI visibly presents one DOM conversation for editing, running and completed blocks. Canvas remains active and correctly sized underneath but is visible only for Terminal mode, alternate-screen applications and compatibility fallback.
 - The snapshot format is a contract: Rust (`src-tauri/src/engine/snapshot.rs`) and TypeScript (`src/terminal/snapshot.ts`) codecs move in the same commit and bump `version` together on breaking changes.
 - Alt-screen content is always rendered as a rigid grid and never reflowed. Resizes preserve existing cells, blank newly exposed cells and let the remote application repaint.
 - Keep the single-crate, single-frontend layout until measured needs justify another package.
