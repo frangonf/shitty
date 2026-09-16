@@ -1,7 +1,7 @@
 # Terminal renderer invariants
 
 Adapted from the huevish render invariants, retargeted to shitty's
-canvas grid renderer and the future block DOM renderer.
+canvas grid renderer and completed-command DOM renderer.
 
 ## Render layers
 
@@ -39,9 +39,15 @@ Every paint follows the same phases:
   frames.
 - A vertical grid drag sends row deltas to Ghostty. A tap activates terminal
   input, and movement beyond the tap threshold must not summon Gboard.
-- Remote mouse tracking takes precedence over local grid scrolling. Future
-  completed-command blocks own their React scroll container independently.
+- Remote mouse tracking takes precedence over local grid scrolling. Completed
+  command blocks own their bounded React scroll container independently.
 - Sending key, text or paste input returns classic scrollback to live output.
+- Rust, not React, owns OSC 133 lifecycle state and immutable block storage.
+  Observation is byte-transparent: every original host byte reaches Ghostty.
+- Completed blocks contain Ghostty-derived logical primary-screen output.
+  Alternate-screen cells never enter a block; when Bash integration is disabled
+  or unavailable, the untouched login shell retains the complete classic
+  viewport and scrollback.
 
 ## Android IME sizing
 

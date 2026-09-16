@@ -2,9 +2,10 @@
 
 A mobile-first SSH terminal with a Rust core and web UI.
 
-**Status:** M1 established the Ghostty terminal and secure SSH foundation. M2
-now focuses on the differentiating mobile MVP: touch interaction, Gboard,
-scrollback and reflowable command blocks. See
+**Status:** M1 established the Ghostty terminal and secure SSH foundation. The
+M2 vertical slice now adds accepted mobile interaction, Bash-first shell
+semantics and reflowable completed-command blocks. Selection/copy, performance
+measurement and physical acceptance of the combined block workflow remain. See
 [docs/roadmap.md](docs/roadmap.md) and
 [docs/ADR-0001-architecture.md](docs/ADR-0001-architecture.md).
 
@@ -14,7 +15,8 @@ scrollback and reflowable command blocks. See
 - pinned `libghostty-vt` on a dedicated thread per terminal session
 - pinned `russh` transport with TOFU known-host verification
 - versioned binary snapshots mirrored by Rust and TypeScript codecs
-- React 19 + Vite + Tailwind and a DPR-aware Canvas2D grid renderer
+- React 19 + Vite + Tailwind, with Canvas2D for the live grid and DOM blocks
+  for immutable completed Bash commands
 - semantic keyboard, paste and hidden-textarea IME input encoded by Ghostty
 - mise + pnpm + hk + Dagger CI + Maestro on a pinned Pixel 9 AVD
 
@@ -39,8 +41,22 @@ Android (device or emulator):
 mise run android:init
 mise run android:avd:init
 mise run test:android:avd   # build, install, Pixel AVD Maestro smoke
-mise run deploy:android     # build, install and verify on the Moto G85 5G
+mise run deploy:android       # build, install and verify on the Moto G85 5G
+mise run deploy:android:test  # same, with local SSH form defaults
 ```
+
+For password-only test setup, create the ignored `.env.android-test` once:
+
+```dotenv
+VITE_SHITTY_TEST_HOST=192.168.2.10
+VITE_SHITTY_TEST_USERNAME=fran
+VITE_SHITTY_TEST_PORT=22
+```
+
+`deploy:android:test` bakes those non-secret values into the debug APK as
+editable form defaults, selects password authentication and focuses the empty
+password field. It never reads or stores a password. Host and username remain
+extractable from the test APK, so do not put credentials in this file.
 
 `deploy:android` ignores emulators, requires exactly one connected device with
 the recorded Motorola identity and ARM64 ABI, and passes its serial only to the
@@ -48,8 +64,13 @@ install and launch subprocesses. The serial is redacted from command output.
 
 Gboard is the MVP mobile-keyboard target. Tap the connected terminal to show
 it; drag vertically to navigate classic terminal scrollback without opening
-the keyboard. Sending terminal input returns the viewport to live output.
-Input uses the WebView's hidden textarea; a native Android `InputConnection`
+the keyboard. The current guarded Bash-first policy launches an instrumented
+Bash whenever the remote account has Bash available, regardless of its default
+login shell. Completed primary-screen commands become reflowable blocks while
+the live command and alternate-screen TUIs remain on the rigid Canvas. If Bash
+is unavailable, the account's normal shell retains classic Ghostty behavior. Sending terminal input returns the classic
+viewport to live output. Input uses the WebView's hidden textarea; a
+native Android `InputConnection`
 is reserved for reproducible Gboard composition or deletion failures that the
 WebView cannot represent correctly. The accepted IME sizing model and physical
 test are recorded in [docs/learnings/android-ime.md](docs/learnings/android-ime.md).
@@ -62,5 +83,5 @@ terminal experiment; that code lives on, archived, at
 
 ## License
 
-AGPL-3.0-only. This keeps the Warp source (same license) usable as a
-reference and parts bin for the future block layer.
+AGPL-3.0-only. This keeps Warp (same license) available as a behavioral
+reference for block lifecycle edge cases without importing its terminal model.

@@ -11,26 +11,27 @@ preserving normal terminal and alternate-screen TUI behavior.
 
 ## Current focus: differentiating mobile MVP
 
-Work in this order:
+The initial vertical slice now includes:
 
 1. **Mobile terminal interactions**
-   - tap the terminal to summon Gboard;
-   - distinguish taps from vertical scroll gestures;
-   - expose Ghostty's retained scrollback through touch and wheel navigation;
-   - keep alternate-screen applications on the rigid terminal grid.
-2. **Shell semantics**
-   - bootstrap supported remote shells;
-   - collect OSC 133 command boundaries and OSC 7 working directories without
-     changing the byte stream consumed by Ghostty.
-3. **Blocks**
-   - retain flat logical primary-screen output in Rust;
-   - render completed commands as reflowable React blocks;
-   - keep the live command and alternate screen on Canvas2D;
-   - validate that the resulting workflow is materially better on a phone.
-4. **MVP polish**
-   - navigation, selection and copy for command output;
-   - bounded history and measured rendering performance;
-   - physical Motorola/Gboard acceptance coverage.
+   - tap-to-focus Gboard with drag/tap separation;
+   - Ghostty-owned touch and wheel scrollback;
+   - rigid alternate-screen applications.
+2. **Bash-first shell semantics**
+   - a guarded policy that launches integrated Bash from the first prompt when
+     available, regardless of the configured login shell, with ordinary-shell
+     fallback;
+   - byte-transparent OSC 133 observation and Ghostty-owned OSC 7 handling;
+   - tolerant command lifecycle recovery for incomplete or repeated markers.
+3. **Completed command blocks**
+   - bounded immutable logical primary-screen output extracted in Rust through
+     Ghostty grid references and semantic output selection;
+   - reflowable React blocks for completed commands;
+   - the live command and alternate screen retained on Canvas2D.
+
+The next MVP work is selection/copy and navigation for command output,
+rendering-performance measurement, and physical Motorola/Gboard acceptance of
+the combined block workflow.
 
 ## Deferred
 
