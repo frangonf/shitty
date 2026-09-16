@@ -36,6 +36,11 @@ mise run hooks:install
 mise run dev           # desktop shell
 ```
 
+The app icon source is `shitty_logo.png`. After changing it, run
+`pnpm tauri icon icon-manifest.json` and commit the regenerated
+`src-tauri/icons/` assets. Android init/build copies those icons into the
+generated native project and configures its launch splash.
+
 Android (device or emulator):
 
 ```bash

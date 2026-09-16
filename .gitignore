@@ -21,6 +21,7 @@
 !/.maestro/config.yaml
 !/.maestro/flows/smoke.yaml
 !/.oxlintrc.json
+!/icon-manifest.json
 !/hk.pkl
 !/index.html
 !/mise.lock
@@ -30,6 +31,7 @@
 !/pnpm-workspace.yaml
 !/prettier.config.ts
 !/scripts/*.ts
+!/shitty_logo.png
 !/tsconfig.app.json
 !/tsconfig.json
 !/tsconfig.node.json
@@ -43,7 +45,7 @@
 !/src-tauri/Cargo.toml
 !/src-tauri/build.rs
 !/src-tauri/capabilities/*.json
-!/src-tauri/icons/icon.png
+!/src-tauri/icons/**
 !/src-tauri/src/**
 !/src-tauri/tests/**
 !/src-tauri/tauri.conf.json

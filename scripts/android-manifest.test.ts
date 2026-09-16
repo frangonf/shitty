@@ -42,6 +42,7 @@ await test("leaves IME sizing to the terminal layout", () => {
   const hardened = hardenAndroidManifest(manifest);
 
   assert.match(hardened, /android:windowSoftInputMode="adjustNothing"/);
+  assert.match(hardened, /android:theme="@style\/Theme\.shitty\.Splash"/);
   assert.equal(hardenAndroidManifest(hardened), hardened);
 });
 
@@ -70,9 +71,12 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
 
     const manifestDir = join(untouched, "src-tauri/gen/android/app/src/main");
     mkdirSync(manifestDir, { recursive: true });
+    const iconDir = join(untouched, "src-tauri/icons/android/mipmap-mdpi");
+    mkdirSync(iconDir, { recursive: true });
+    writeFileSync(join(iconDir, "ic_launcher.png"), "logo");
     writeFileSync(
       join(manifestDir, "AndroidManifest.xml"),
-      `<manifest><application android:label="shitty"></application></manifest>`,
+      `<manifest><application android:label="shitty"><activity android:name=".MainActivity"></activity></application></manifest>`,
     );
 
     assert.equal(configureGeneratedAndroidProject(untouched), true);
@@ -87,6 +91,7 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
       "utf8",
     );
     assert.match(manifest, /android:allowBackup="false"/);
+    assert.match(manifest, /android:theme="@style\/Theme\.shitty\.Splash"/);
 
     const mainActivity = readFileSync(
       join(manifestDir, "java/com/frangonf/shitty/MainActivity.kt"),
@@ -96,6 +101,29 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
     assert.match(mainActivity, /WindowInsetsCompat\.Type\.statusBars\(\)/);
     assert.match(mainActivity, /BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE/);
     assert.doesNotMatch(mainActivity, /Type\.(systemBars|ime)\(\)/);
+
+    assert.equal(
+      readFileSync(
+        join(manifestDir, "res/mipmap-mdpi/ic_launcher.png"),
+        "utf8",
+      ),
+      "logo",
+    );
+    assert.match(
+      readFileSync(
+        join(manifestDir, "res/values/shitty_splash_theme.xml"),
+        "utf8",
+      ),
+      /@drawable\/shitty_splash_background/,
+    );
+    assert.match(
+      readFileSync(
+        join(manifestDir, "res/values-v31/shitty_splash_theme.xml"),
+        "utf8",
+      ),
+      /@mipmap\/ic_launcher_foreground/,
+    );
+    assert.equal(configureGeneratedAndroidProject(untouched), true);
   } finally {
     rmSync(untouched, { recursive: true, force: true });
   }
