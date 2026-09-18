@@ -4,15 +4,17 @@ shitty is not trying to differentiate itself through another SSH connection
 stack. The secure `russh` session implemented in M1 is sufficient to support
 product work and is frozen except for regressions or security fixes.
 
-The product hypothesis is **ShittyUI**: a terminal experience designed around
-mobile interaction, where reliable touch and Gboard input combine with
-command-oriented objects that make primary-screen shell work readable,
-addressable and reusable on a phone while preserving normal terminal and
-alternate-screen TUI behavior. See [shitty-ui.md](shitty-ui.md).
+The product hypothesis is **ShittyUI**: a mobile VT-to-UI translation layer.
+Reliable touch and Gboard input combine with reflowable linear output and live,
+coordinate-preserving HTML terminal regions so primary-screen shell work and
+interactive applications remain readable, addressable and usable on a phone.
+Rust and Ghostty interpret terminal state; React renders decoded contracts.
+See [shitty-ui.md](shitty-ui.md).
 
 ## Current focus: differentiating mobile MVP
 
-The initial vertical slice now includes:
+The differentiating MVP consists of the implemented foundation and its
+remaining proving slice:
 
 1. **Mobile terminal interactions**
    - tap-to-focus Gboard with drag/tap separation;
@@ -43,14 +45,26 @@ The initial vertical slice now includes:
    - automatic rigid terminal presentation for alternate-screen applications;
    - Android edge-to-edge layout with a transiently revealable hidden status
      bar, while system navigation and Gboard remain untouched.
+5. **Live primary-screen VT blocks and final MVP proof**
+   - render a running cursor-addressed primary-screen application as a live HTML
+     surface inside its stable ShittyUI block;
+   - reflow ordinary linear output while preserving rows and columns for the
+     mutable region until PTY resize lets the application repaint;
+   - launch regular-mode Pi from the ShittyUI composer, complete a real coding
+     turn with Gboard and exit back to the exact feed position;
+   - retain fullscreen Pi and all alternate-screen applications as rigid Canvas
+     fallback.
 
-Automated coverage for the full-height
+Automated coverage for the existing full-height
 [ShittyUI conversation workspace](shitty-ui-conversation.md) is complete. The
-remaining MVP gate is combined physical Motorola/Gboard acceptance: exact
-shell input, completion and suggestion behavior, multiline Send, stable
-follow/inspect scrolling, selection/copy and alternate-screen restoration.
-Synthetic performance measurement remains deferred until usage identifies a
-bottleneck.
+remaining MVP work is the live primary-screen VT renderer plus combined
+Motorola/Gboard acceptance: shell composition, stable follow/inspect scrolling,
+selection/copy, live Pi input and redraw, resize, exit restoration and
+alternate-screen fallback. The proving journey is
+[regular-mode Pi inside ShittyUI](pi-mvp-acceptance.md). A small deterministic
+Pi VT replay and safe measurement foundation lands before the HTML renderer;
+the renderer is then developed with TDD against those real terminal behaviors.
+Performance work must remain measurement-led rather than speculative.
 
 ## Deferred
 
@@ -59,9 +73,14 @@ connection features, authentication methods or transport integration. The
 existing SSH path receives only correctness and security fixes.
 
 SSH product work resumes with the later transport phase, alongside mosh. That
-phase may include reconnection behavior, connection profiles, additional
-credential integrations and transport selection. Multi-session UX, agents,
-Kitty images and broader Android keyboard compatibility are also post-MVP.
+phase may include reconnection behavior, connection profiles, persistent zmx
+session UX, additional credential integrations and transport selection.
+Multi-session UX, native agent semantics, Kitty images and broader Android
+keyboard compatibility are also post-MVP. zmx remains documented as the local
+PTY and VT-probing tool used during Pi research, not an MVP product dependency.
+The MVP renders regular-mode Pi generically from decoded VT state inside one
+running block; parsing Pi JSON/RPC into native message and tool objects is not
+required.
 
 ## Scroll ownership
 
@@ -70,11 +89,13 @@ Scrolling has different owners depending on terminal mode:
 - A classic or unsupported primary-screen session scrolls Ghostty's bounded
   viewport. React receives only the visible grid snapshot.
 - A shell-integrated primary-screen session uses the full-height React
-  ShittyUI feed for editing, running and completed commands. Rust supplies the
-  semantic state; React never reconstructs it from frames.
-- An alternate-screen application always remains a rigid Canvas2D grid. Its
-  gestures are either local terminal controls or remote mouse input; its
-  contents never enter the block model.
+  ShittyUI feed for editing, running and completed commands. Rust supplies both
+  lifecycle state and decoded terminal state. Linear output reflows; the
+  active cursor-addressed region remains a coordinate-preserving HTML surface.
+  React never parses bytes or reconstructs history from old frames.
+- An alternate-screen application always remains a rigid Canvas2D grid for the
+  MVP. Its gestures are either local terminal controls or remote mouse input;
+  its cells never become ShittyUI history.
 
 Ghostty scrollback therefore remains ShittyUI's compatibility path; it is not
 temporary React-side history.

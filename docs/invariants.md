@@ -1,27 +1,31 @@
 # Terminal renderer invariants
 
 Adapted from the huevish render invariants, retargeted to shitty's rigid
-Canvas renderer and ShittyUI conversation DOM.
+Canvas renderer, reflowable ShittyUI output and live primary-screen HTML VT
+surfaces.
 
 ## Render layers
 
-1. **ShittyUI conversation DOM** — integrated primary-screen shell output,
-   including editing, running and completed blocks
+1. **ShittyUI conversation DOM** — integrated primary-screen editing, running
+   and completed blocks, including reflowable lines and the active live VT
+   surface
 2. **Rigid text grid** — Canvas cells for Terminal, compatibility and alternate
    screen
-3. **Cursor** — visible only with the rigid grid and derived from its snapshot
+3. **Cursor** — derived from Rust-owned terminal state and rendered inside the
+   active HTML surface or rigid Canvas, never invented by React
 4. **Debug/perf overlay** — renderer metrics behind feature flags
 
 ## Render phases
 
 Rigid-grid paints follow snapshot decode, render-model derivation and Canvas
-paint. ShittyUI commits a versioned semantic snapshot supplied by Rust and
-never derives command lifecycle from decoded grid cells in React.
+paint. Live VT blocks follow snapshot decode, grouped-run derivation and DOM
+commit. ShittyUI commits versioned lifecycle and terminal snapshots supplied by
+Rust; React never derives command lifecycle or parses VT from grid cells.
 
 ## Hot-path rules
 
 - Do not decode or parse anything per cell beyond the fixed layout.
-- Do not allocate per cell; build per run.
+- Do not allocate or mount one DOM node per cell; build grouped style runs.
 - Skip blank cells whose background equals the frame default; the frame
   default is painted once per paint as a single rect.
 - Branch on header flags (cursor, alt screen) once per frame, not per
@@ -52,7 +56,16 @@ never derives command lifecycle from decoded grid cells in React.
   input, and movement beyond the tap threshold must not summon Gboard.
 - Remote mouse tracking takes precedence over local grid scrolling. The
   full-height ShittyUI conversation owns its React scroll container
-  independently.
+  independently. Live primary-screen surfaces must define gesture ownership
+  without sending one drag both to the feed and the remote application.
+- Dynamic primary-screen applications are not identified from process names or
+  interpreted as application-specific messages. Their decoded VT state is
+  rendered generically inside the active block. Linear rows may reflow, while
+  cursor-addressed mutable rows retain terminal coordinates until resize lets
+  the remote application repaint.
+- Retain only real Ghostty scrollback and current terminal state. Erased rows,
+  menus, spinners and intermediate redraw frames never become fabricated
+  ShittyUI history.
 - The ShittyUI/Terminal selector changes presentation only. Rust continues to
   collect a bounded semantic feed with one mutable editing/running command and
   immutable completed commands, while Terminal exposes Ghostty's complete
@@ -74,11 +87,12 @@ never derives command lifecycle from decoded grid cells in React.
   host byte reaches Ghostty.
 - Integrated ShittyUI presents editing, running and completed primary-screen
   blocks as one conversation and does not visibly present Canvas underneath.
-  Ghostty remains active and correctly sized even while its Canvas is hidden.
-- ShittyUI blocks contain Ghostty-derived logical primary-screen output.
-  Alternate-screen cells never enter a command object; when zsh integration is
-  disabled or unavailable, the untouched login shell retains the complete
-  classic viewport and scrollback.
+  A running block may contain a live HTML VT surface. Ghostty remains active and
+  correctly sized even while its Canvas is hidden.
+- ShittyUI blocks contain Ghostty-derived logical output and, while active,
+  decoded cursor-addressed terminal state. Alternate-screen cells never enter
+  ShittyUI history; when zsh integration is disabled or unavailable, the
+  untouched login shell retains the complete classic viewport and scrollback.
 - Feed scrolling has explicit following and inspecting states. New output must
   not move a user who is inspecting history; jump-to-live and terminal input
   deliberately resume following.
@@ -100,10 +114,20 @@ never derives command lifecycle from decoded grid cells in React.
 
 ## Practical guidance
 
+- Before implementing the live HTML VT renderer, land a sanitized regular-mode
+  Pi VT fixture that replays through `GhosttyEngine` and produces a versioned
+  decoded snapshot usable by Rust and TypeScript tests. Treat that fixture as
+  the renderer specification and add behavior through failing tests first.
+- Record frame/revision/run counts and decode, derive and DOM commit timings
+  without logging cell text, command text, output, cwd or raw terminal bytes.
 - The snapshot format is versioned; bump `version` on any breaking change and
   keep the Rust and TypeScript codecs in the same commit.
-- Alt screen means rigid grid, always. Resizes preserve existing cell
-  coordinates, blank newly exposed cells and never reflow; the remote PTY is
-  notified so the TUI can repaint (see `docs/learnings/renderer-perf.md`).
+- Alt screen means rigid Canvas grid for the MVP, always. Resizes preserve
+  existing cell coordinates, blank newly exposed cells and never reflow; the
+  remote PTY is notified so the TUI can repaint (see
+  `docs/learnings/renderer-perf.md`).
+- A primary-screen live VT region may use HTML, but remains coordinate-preserving
+  where the application addresses the cursor. Responsiveness comes from PTY
+  resize and remote repaint, not from browser text reflow.
 - Measure decode, derive and paint separately before judging a renderer
   change; use `?debugPaint=1`.
