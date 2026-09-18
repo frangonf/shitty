@@ -1,3 +1,7 @@
+/// <reference types="node" />
+
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
@@ -14,15 +18,28 @@ import {
   ConversationFeed,
   type ConversationFeedHandle,
 } from "./ConversationFeed";
+import type { LiveVtFrame } from "./LiveVtSurface";
+import { deriveLiveVtModel } from "./liveVtModel";
+import { RendererMetrics } from "./renderMetrics";
 import {
   UI_SNAPSHOT_VERSION,
   type CommandItem,
   type ShittyUiSnapshot,
 } from "./semanticSnapshot";
+import { decodeSnapshot, demoSnapshot, type Snapshot } from "./snapshot";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
+
+function loadPiSnapshot(): Snapshot {
+  const bytes = readFileSync(
+    resolve(process.cwd(), "test-fixtures/vt/pi-regular.snapshot-v1.bin"),
+  );
+  return decodeSnapshot(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+}
 
 function commandItem(
   overrides: Partial<CommandItem> & Pick<CommandItem, "id" | "phase">,
@@ -61,6 +78,8 @@ interface Harness {
   onInsertCompletion: Mock<(candidate: string) => void>;
   onSubmitCommand: Mock<() => void>;
   onCopy: Mock<(text: string) => void>;
+  liveVtFrame: LiveVtFrame | null;
+  rendererMetrics: RendererMetrics;
 }
 
 let harness: Harness | null = null;
@@ -69,7 +88,10 @@ let scrollIntoView: Mock<
 > | null = null;
 let resizeFeed: (() => void) | null = null;
 
-function renderFeed(snapshot: ShittyUiSnapshot | null): Harness {
+function renderFeed(
+  snapshot: ShittyUiSnapshot | null,
+  terminalSnapshot: Snapshot | null = null,
+): Harness {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -79,11 +101,24 @@ function renderFeed(snapshot: ShittyUiSnapshot | null): Harness {
   const onInsertCompletion = vi.fn<(candidate: string) => void>();
   const onSubmitCommand = vi.fn<() => void>();
   const onCopy = vi.fn<(text: string) => void>();
+  const rendererMetrics = new RendererMetrics();
+  const liveVtFrame = terminalSnapshot
+    ? {
+        model: rendererMetrics.measure("derive", () =>
+          deriveLiveVtModel(terminalSnapshot),
+        ),
+        readyAt: performance.now(),
+      }
+    : null;
   act(() => {
     root.render(
       <ConversationFeed
         ref={feed}
         snapshot={snapshot}
+        liveVtFrame={liveVtFrame}
+        cellWidth={10}
+        cellHeight={20}
+        rendererMetrics={rendererMetrics}
         onFocusInput={onFocusInput}
         onReuseCommand={onReuseCommand}
         onInsertCompletion={onInsertCompletion}
@@ -101,6 +136,8 @@ function renderFeed(snapshot: ShittyUiSnapshot | null): Harness {
     onInsertCompletion,
     onSubmitCommand,
     onCopy,
+    liveVtFrame,
+    rendererMetrics,
   };
   return harness;
 }
@@ -113,6 +150,10 @@ function rerender(snapshot: ShittyUiSnapshot | null): void {
       <ConversationFeed
         ref={current.feed}
         snapshot={snapshot}
+        liveVtFrame={current.liveVtFrame}
+        cellWidth={10}
+        cellHeight={20}
+        rendererMetrics={current.rendererMetrics}
         onFocusInput={current.onFocusInput}
         onReuseCommand={current.onReuseCommand}
         onInsertCompletion={current.onInsertCompletion}
@@ -235,6 +276,68 @@ describe("ShittyUI conversation feed", () => {
     expect(markup).toContain("running");
     expect(markup).toContain("streaming output");
     expect(markup).toContain("git status");
+  });
+
+  it("reflows stable Pi output while preserving its mutable cursor region", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+          output: [
+            "Pi regular",
+            "assistant: ready",
+            "tool: tests passed",
+            "wide: 界",
+            "> draft text",
+            "status: working",
+            "earlier-7",
+          ],
+        }),
+      ]),
+      loadPiSnapshot(),
+    );
+
+    const live = harness!.container.querySelector(
+      '[aria-label="Live primary-screen terminal"]',
+    );
+    expect(live).not.toBeNull();
+    expect(live?.textContent).not.toContain("Pi regular");
+    expect(live?.textContent).toContain("> draft text");
+    expect(live?.textContent).toContain("status: working");
+    expect(harness!.container.textContent).toContain("Pi regular");
+    expect(harness!.container.textContent).toContain("assistant: ready");
+    expect(harness!.container.textContent).not.toContain("obsolete");
+
+    const touch = new Event("pointerdown", { bubbles: true });
+    Object.defineProperty(touch, "pointerType", { value: "touch" });
+    act(() => {
+      live?.dispatchEvent(touch);
+    });
+    expect(harness!.onFocusInput).toHaveBeenCalledOnce();
+  });
+
+  it("keeps completed command output reflowable after the live surface closes", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "completed",
+          command: "pi --tui-mode regular",
+          output: ["completed result"],
+          exitStatus: 0,
+        }),
+      ]),
+      demoSnapshot(),
+    );
+
+    expect(
+      harness!.container.querySelector(
+        '[aria-label="Live primary-screen terminal"]',
+      ),
+    ).toBeNull();
+    expect(harness!.container.textContent).toContain("completed result");
   });
 
   it("shows a connecting placeholder until the first integrated prompt", () => {

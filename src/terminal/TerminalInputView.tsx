@@ -56,6 +56,11 @@ export const TerminalInput = forwardRef<
       onKey(makeKeyInput("backspace"));
     }
     if (edit.inserted !== "") {
+      if (edit.backspaces === 0 && /^(?:\r\n?|\n)$/u.test(edit.inserted)) {
+        onNewline();
+        resetMirror();
+        return;
+      }
       if (/\r|\n/u.test(edit.inserted)) {
         onPaste(edit.inserted.replaceAll(/\r\n?|\n/gu, "\n"));
       } else {

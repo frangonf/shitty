@@ -26,6 +26,10 @@ import {
 } from "./terminal/ConversationFeed";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import { KeyBar } from "./terminal/KeyBar";
+import type { LiveVtFrame } from "./terminal/LiveVtSurface";
+import { deriveLiveVtModel } from "./terminal/liveVtModel";
+import { RendererMetrics, skippedFrameCount } from "./terminal/renderMetrics";
+import { newlineInputForShittyUi } from "./terminal/shittyUiInput";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
 import { TerminalSettings } from "./terminal/TerminalSettings";
 import {
@@ -118,6 +122,7 @@ function loadStoredHeaderVisibility(): HeaderVisibilityPreferences {
 
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [liveVtFrame, setLiveVtFrame] = useState<LiveVtFrame | null>(null);
   const [uiSnapshot, setUiSnapshot] = useState<ShittyUiSnapshot | null>(null);
   const [viewMode, setViewMode] = useState<TerminalViewMode>("blocks");
   const [connectedHost, setConnectedHost] = useState<string | null>(null);
@@ -139,6 +144,8 @@ function App() {
     resolveTerminalViewport(window.visualViewport, window.innerHeight),
   );
   const grid = useRef<GridDimensions>(DEFAULT_GRID);
+  const [gridDimensions, setGridDimensions] =
+    useState<GridDimensions>(DEFAULT_GRID);
   const pendingResize = useRef<GridDimensions | null>(null);
   const resizeInFlight = useRef(false);
   const terminalInput = useRef<TerminalInputHandle | null>(null);
@@ -155,6 +162,7 @@ function App() {
   const wantedUiRevision = useRef(0);
   const pulledUiRevision = useRef(0);
   const uiPulling = useRef(false);
+  const [rendererMetrics] = useState(() => new RendererMetrics());
   const connected = sessionId !== null;
   const alternateScreen = snapshot?.altScreen === true;
   const selectedHeaderVisible = isHeaderVisible(
@@ -241,20 +249,47 @@ function App() {
     };
   }, []);
 
+  const decodeTerminalFrame = useCallback(
+    (bytes: ArrayBuffer): { snapshot: Snapshot; liveFrame: LiveVtFrame } => {
+      const decoded = rendererMetrics.measure("decode", () =>
+        decodeSnapshot(bytes),
+      );
+      const model = rendererMetrics.measure("derive", () =>
+        deriveLiveVtModel(decoded),
+      );
+      return {
+        snapshot: decoded,
+        liveFrame: { model, readyAt: performance.now() },
+      };
+    },
+    [rendererMetrics],
+  );
+
   useEffect(() => {
     if (sessionId !== null) return;
     let active = true;
     void invoke<ArrayBuffer>("demo_snapshot")
       .then((bytes) => {
-        if (active) setSnapshot(decodeSnapshot(bytes));
+        if (active) {
+          const decoded = decodeTerminalFrame(bytes);
+          setSnapshot(decoded.snapshot);
+          setLiveVtFrame(decoded.liveFrame);
+        }
       })
       .catch(() => {
-        if (active) setSnapshot(demoSnapshot());
+        if (active) {
+          const decoded = demoSnapshot();
+          const model = rendererMetrics.measure("derive", () =>
+            deriveLiveVtModel(decoded),
+          );
+          setSnapshot(decoded);
+          setLiveVtFrame({ model, readyAt: performance.now() });
+        }
       });
     return () => {
       active = false;
     };
-  }, [sessionId]);
+  }, [decodeTerminalFrame, rendererMetrics, sessionId]);
 
   useEffect(() => {
     wantedFrame.current = session.frameRevision;
@@ -270,7 +305,12 @@ function App() {
               sessionId,
             });
             if (sessionIdRef.current !== sessionId) return;
-            setSnapshot(decodeSnapshot(bytes));
+            const skipped = skippedFrameCount(pulledFrame.current, revision);
+            if (skipped > 0) rendererMetrics.frameSkipped(skipped);
+            const decoded = decodeTerminalFrame(bytes);
+            rendererMetrics.frameReceived(decoded.snapshot.sequence);
+            setSnapshot(decoded.snapshot);
+            setLiveVtFrame(decoded.liveFrame);
             pulledFrame.current = revision;
           } catch (error) {
             if (sessionIdRef.current === sessionId) {
@@ -287,7 +327,7 @@ function App() {
         framePulling.current = false;
       });
     });
-  }, [session.frameRevision, sessionId]);
+  }, [decodeTerminalFrame, rendererMetrics, session.frameRevision, sessionId]);
 
   useEffect(() => {
     wantedUiRevision.current = session.uiRevision;
@@ -361,12 +401,8 @@ function App() {
     [feedPresented],
   );
 
-  const insertComposerNewline = useCallback((): void => {
-    sendKey(
-      feedPresented
-        ? makeKeyInput("enter", { alt: true })
-        : makeKeyInput("enter"),
-    );
+  const sendInputNewline = useCallback((): void => {
+    sendKey(newlineInputForShittyUi(feedPresented, uiSnapshotRef.current));
   }, [feedPresented, sendKey]);
 
   const submitCommand = useCallback((): void => {
@@ -495,6 +531,14 @@ function App() {
   const onGridSize = useCallback(
     (dimensions: GridDimensions): void => {
       grid.current = dimensions;
+      setGridDimensions((current) =>
+        current.rows === dimensions.rows &&
+        current.cols === dimensions.cols &&
+        current.cellWidth === dimensions.cellWidth &&
+        current.cellHeight === dimensions.cellHeight
+          ? current
+          : dimensions,
+      );
       if (sessionIdRef.current === null) return;
       pendingResize.current = dimensions;
       void drainResize();
@@ -503,6 +547,11 @@ function App() {
   );
 
   const connect = async (options: ConnectOptions): Promise<void> => {
+    rendererMetrics.reset();
+    wantedFrame.current = 0;
+    pulledFrame.current = 0;
+    wantedUiRevision.current = 0;
+    pulledUiRevision.current = 0;
     setConnectError(null);
     setConnectedHost(null);
     setUiSnapshot(null);
@@ -537,6 +586,7 @@ function App() {
       setSessionId(id);
       setConnectedHost(options.host);
       setSnapshot(null);
+      setLiveVtFrame(null);
       terminalInput.current?.focus();
     } catch (error) {
       setConnectError(String(error));
@@ -658,6 +708,10 @@ function App() {
             <ConversationFeed
               ref={feed}
               snapshot={uiSnapshot}
+              liveVtFrame={liveVtFrame}
+              cellWidth={gridDimensions.cellWidth}
+              cellHeight={gridDimensions.cellHeight}
+              rendererMetrics={rendererMetrics}
               onFocusInput={() => terminalInput.current?.focus()}
               onReuseCommand={reuseCommand}
               onInsertCompletion={insertCompletion}
@@ -684,7 +738,7 @@ function App() {
               !input.modifiers.alt &&
               !input.modifiers.meta;
             if (feedPresented && plainEnter) {
-              insertComposerNewline();
+              sendInputNewline();
             } else {
               sendKey(input);
             }
@@ -717,7 +771,7 @@ function App() {
         disabled={!connected || settingsOpen}
         onKey={sendKey}
         onText={sendText}
-        onNewline={insertComposerNewline}
+        onNewline={sendInputNewline}
         onPaste={sendPaste}
       />
 

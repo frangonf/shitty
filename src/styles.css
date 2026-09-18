@@ -80,3 +80,19 @@ canvas {
   display: block;
   image-rendering: pixelated;
 }
+
+@keyframes vt-blink {
+  50% {
+    visibility: hidden;
+  }
+}
+
+.vt-blink {
+  animation: vt-blink 1s step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vt-blink {
+    animation: none;
+  }
+}

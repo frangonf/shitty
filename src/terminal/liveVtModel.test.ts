@@ -1,0 +1,138 @@
+/// <reference types="node" />
+
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import {
+  deriveLiveVtModel,
+  findLiveSurfaceStartRow,
+  populatedLiveRowCount,
+  trimLiveVtModelToCursor,
+} from "./liveVtModel";
+import {
+  FLAG_BOLD,
+  FLAG_ITALIC,
+  FLAG_WIDE,
+  ROW_PROMPT,
+  ROW_WRAP_CONTINUATION,
+  decodeSnapshot,
+} from "./snapshot";
+
+function loadPiSnapshot() {
+  const bytes = readFileSync(
+    resolve(process.cwd(), "test-fixtures/vt/pi-regular.snapshot-v1.bin"),
+  );
+  return decodeSnapshot(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+}
+
+describe("live VT HTML model", () => {
+  it("groups the regular Pi fixture into styled terminal runs", () => {
+    const model = deriveLiveVtModel(loadPiSnapshot());
+
+    expect(model.startRow).toBe(0);
+    expect(model.rows).toHaveLength(8);
+    expect(model.cellCount).toBe(32 * 8);
+    expect(model.runCount).toBeLessThan(model.cellCount);
+    expect(model.rows[0]?.runs).toContainEqual(
+      expect.objectContaining({
+        startCol: 0,
+        columnSpan: 10,
+        text: "Pi regular",
+      }),
+    );
+    expect((model.rows[0]?.runs[0]?.flags ?? 0) & FLAG_BOLD).toBe(FLAG_BOLD);
+    expect(model.rows[1]?.runs.map((run) => run.text).join("")).toContain(
+      "assistant: ready",
+    );
+    expect(model.rows[1]?.runs.map((run) => run.text).join("")).not.toContain(
+      "obsolete",
+    );
+    expect(model.rows[3]?.runs).toContainEqual(
+      expect.objectContaining({ text: "界", columnSpan: 2 }),
+    );
+    expect(
+      (model.rows[3]?.runs.find((run) => run.text === "界")?.flags ?? 0) &
+        FLAG_WIDE,
+    ).toBe(FLAG_WIDE);
+    expect((model.rows[5]?.runs[0]?.flags ?? 0) & FLAG_ITALIC).toBe(
+      FLAG_ITALIC,
+    );
+    expect(model.cursor).toEqual({
+      col: 7,
+      row: 4,
+      style: 0,
+      text: " ",
+    });
+  });
+
+  it("isolates the mutable cursor region from reflowable output", () => {
+    const model = trimLiveVtModelToCursor(deriveLiveVtModel(loadPiSnapshot()));
+
+    expect(model.startRow).toBe(4);
+    expect(model.rows).toHaveLength(4);
+    expect(model.cursor?.row).toBe(0);
+    expect(model.cellCount).toBe(32 * 4);
+    expect(populatedLiveRowCount(model)).toBe(3);
+    expect(model.rows[0]?.runs.map((run) => run.text).join("")).toContain(
+      "> draft text",
+    );
+    expect(model.rows[1]?.runs.map((run) => run.text).join("")).toContain(
+      "status: working",
+    );
+  });
+
+  it("counts internal blank lines but ignores unused trailing rows", () => {
+    const model = trimLiveVtModelToCursor(deriveLiveVtModel(loadPiSnapshot()));
+    const internalBlank = {
+      ...model,
+      rows: [
+        model.rows[0]!,
+        { sourceRow: 5, wrapContinuation: false, runs: [] },
+        model.rows[1]!,
+      ],
+    };
+    const trailingBlank = {
+      ...model,
+      rows: [
+        ...model.rows,
+        { sourceRow: 8, wrapContinuation: false, runs: [] },
+      ],
+    };
+
+    expect(populatedLiveRowCount(internalBlank)).toBe(3);
+    expect(populatedLiveRowCount(trailingBlank)).toBe(3);
+  });
+
+  it("starts after the latest prompt and its wrapped command rows", () => {
+    const rowFlags = [
+      0,
+      ROW_PROMPT,
+      ROW_WRAP_CONTINUATION,
+      ROW_WRAP_CONTINUATION,
+      0,
+    ];
+
+    expect(
+      findLiveSurfaceStartRow({
+        rows: rowFlags.length,
+        rowFlags: (row) => rowFlags[row] ?? 0,
+      }),
+    ).toBe(4);
+  });
+
+  it("keeps one live row when a command starts at the viewport bottom", () => {
+    expect(
+      findLiveSurfaceStartRow({
+        rows: 3,
+        rowFlags: (row) => (row === 2 ? ROW_PROMPT : 0),
+      }),
+    ).toBe(2);
+  });
+
+  it("uses the full viewport when the running prompt has scrolled away", () => {
+    expect(findLiveSurfaceStartRow({ rows: 4, rowFlags: () => 0 })).toBe(0);
+  });
+});

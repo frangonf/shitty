@@ -8,6 +8,9 @@ import {
   useState,
 } from "react";
 
+import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
+import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
+import type { RendererMetrics } from "./renderMetrics";
 import {
   formatCopyCommand,
   formatCopyOutput,
@@ -28,6 +31,10 @@ export interface ConversationFeedHandle {
 
 interface ConversationFeedProps {
   snapshot: ShittyUiSnapshot | null;
+  liveVtFrame: LiveVtFrame | null;
+  cellWidth: number;
+  cellHeight: number;
+  rendererMetrics: RendererMetrics;
   onFocusInput: () => void;
   onReuseCommand: (command: string) => void;
   onInsertCompletion: (candidate: string) => void;
@@ -48,6 +55,10 @@ export const ConversationFeed = forwardRef<
 >(function ConversationFeed(
   {
     snapshot,
+    liveVtFrame,
+    cellWidth,
+    cellHeight,
+    rendererMetrics,
     onFocusInput,
     onReuseCommand,
     onInsertCompletion,
@@ -241,6 +252,10 @@ export const ConversationFeed = forwardRef<
                 collapsed={isCollapsed(item)}
                 copied={copied}
                 canReuseCommand={canReuseCommand}
+                liveVtFrame={liveVtFrame}
+                cellWidth={cellWidth}
+                cellHeight={cellHeight}
+                rendererMetrics={rendererMetrics}
                 onFocusInput={focusLive}
                 onEnterInspecting={enterInspecting}
                 onReuseCommand={onReuseCommand}
@@ -287,6 +302,10 @@ function CommandCard({
   collapsed,
   copied,
   canReuseCommand,
+  liveVtFrame,
+  cellWidth,
+  cellHeight,
+  rendererMetrics,
   onFocusInput,
   onEnterInspecting,
   onReuseCommand,
@@ -299,6 +318,10 @@ function CommandCard({
   collapsed: boolean;
   copied: string | null;
   canReuseCommand: boolean;
+  liveVtFrame: LiveVtFrame | null;
+  cellWidth: number;
+  cellHeight: number;
+  rendererMetrics: RendererMetrics;
   onFocusInput: () => void;
   onEnterInspecting: () => void;
   onReuseCommand: (command: string) => void;
@@ -391,6 +414,22 @@ function CommandCard({
   const copyKey = `command-${item.id}-command`;
   const outputKey = `command-${item.id}-output`;
   const resultKey = `command-${item.id}-result`;
+  const mutableLiveFrame =
+    item.phase === "running" && liveVtFrame && !liveVtFrame.model.altScreen
+      ? {
+          ...liveVtFrame,
+          model: trimLiveVtModelToCursor(liveVtFrame.model),
+        }
+      : null;
+  const reflowableOutput = mutableLiveFrame
+    ? item.output.slice(
+        0,
+        Math.max(
+          0,
+          item.output.length - populatedLiveRowCount(mutableLiveFrame.model),
+        ),
+      )
+    : item.output;
 
   return (
     <article
@@ -462,14 +501,24 @@ function CommandCard({
         </div>
       )}
 
-      {item.output.length > 0 &&
+      {reflowableOutput.length > 0 &&
         (collapsed ? (
           <p className="px-3 py-2 text-xs text-zinc-500">
-            {item.output.length} output lines hidden
+            {reflowableOutput.length} output lines hidden
           </p>
         ) : (
-          <OutputLines lines={item.output} />
+          <OutputLines lines={reflowableOutput} />
         ))}
+
+      {mutableLiveFrame && (
+        <LiveVtSurface
+          frame={mutableLiveFrame}
+          cellWidth={cellWidth}
+          cellHeight={cellHeight}
+          metrics={rendererMetrics}
+          onFocusInput={onFocusInput}
+        />
+      )}
 
       {item.phase === "running" && (
         <p className="px-3 py-2 text-xs text-amber-400/80">

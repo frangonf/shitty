@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { RendererMetrics } from "./renderMetrics";
+import { RendererMetrics, skippedFrameCount } from "./renderMetrics";
 
 describe("renderer metrics", () => {
+  it("counts revisions coalesced before the next decoded frame", () => {
+    expect(skippedFrameCount(3, 7)).toBe(3);
+    expect(skippedFrameCount(7, 7)).toBe(0);
+    expect(skippedFrameCount(8, 7)).toBe(0);
+  });
+
   it("records content-free frame counters and stage timings", () => {
     const metrics = new RendererMetrics();
 
@@ -27,6 +33,30 @@ describe("renderer metrics", () => {
         decode: { samples: 1, totalMs: 1.25, maxMs: 1.25 },
         derive: { samples: 1, totalMs: 2.5, maxMs: 2.5 },
         commit: { samples: 2, totalMs: 7, maxMs: 4 },
+      },
+    });
+  });
+
+  it("resets between terminal sessions", () => {
+    const metrics = new RendererMetrics();
+    metrics.frameReceived(1);
+    metrics.frameCommitted({ revision: 1, cells: 80, runs: 4 });
+    metrics.recordTiming("decode", 1);
+
+    metrics.reset();
+
+    expect(metrics.snapshot()).toEqual({
+      framesReceived: 0,
+      framesCommitted: 0,
+      framesSkipped: 0,
+      lastReceivedRevision: null,
+      lastCommittedRevision: null,
+      cellsCommitted: 0,
+      runsCommitted: 0,
+      timings: {
+        decode: { samples: 0, totalMs: 0, maxMs: 0 },
+        derive: { samples: 0, totalMs: 0, maxMs: 0 },
+        commit: { samples: 0, totalMs: 0, maxMs: 0 },
       },
     });
   });

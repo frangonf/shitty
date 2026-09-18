@@ -70,7 +70,25 @@ describe("terminal input view", () => {
     expect(onKey).not.toHaveBeenCalled();
   });
 
-  it("handles an IME line break even when Android emits only an input mutation", () => {
+  it("turns a single Gboard line-break mutation into the newline action", () => {
+    const { textarea, onText, onNewline, onPaste } = renderInput();
+    textarea.value = "hello";
+    act(() => {
+      textarea.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    });
+    textarea.value = "hello\n";
+
+    act(() => {
+      textarea.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    });
+
+    expect(onText).toHaveBeenCalledWith("hello");
+    expect(onNewline).toHaveBeenCalledOnce();
+    expect(onPaste).not.toHaveBeenCalled();
+    expect(textarea.value).toBe("");
+  });
+
+  it("keeps a multi-line IME mutation as one paste", () => {
     const { textarea, onText, onNewline, onPaste } = renderInput();
     textarea.value = "one\ntwo";
 
