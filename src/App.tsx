@@ -24,6 +24,7 @@ import {
   ConversationFeed,
   type ConversationFeedHandle,
 } from "./terminal/ConversationFeed";
+import { ComposerBar } from "./terminal/ComposerBar";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import { KeyBar } from "./terminal/KeyBar";
 import type { LiveVtFrame } from "./terminal/LiveVtSurface";
@@ -57,10 +58,12 @@ import {
 import { resolveTerminalViewport } from "./terminal/viewportLayout";
 import {
   decodeShittyUiSnapshot,
+  isCommandItem,
   liveEditingItem,
   planCommandReuse,
   planCompletionInsertion,
   runningCommandOwnsTerminal,
+  type CommandItem,
   type ShittyUiSnapshot,
 } from "./terminal/semanticSnapshot";
 import { makeCharacterInput, makeKeyInput } from "./terminal/terminalInput";
@@ -121,6 +124,18 @@ function loadStoredHeaderVisibility(): HeaderVisibilityPreferences {
   }
 }
 
+/** The editing or running block the docked composer mirrors, if any. */
+function activeComposerItem(
+  snapshot: ShittyUiSnapshot | null,
+): CommandItem | null {
+  const items = snapshot?.items ?? [];
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item && isCommandItem(item) && item.phase !== "completed") return item;
+  }
+  return null;
+}
+
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [liveVtFrame, setLiveVtFrame] = useState<LiveVtFrame | null>(null);
@@ -141,6 +156,7 @@ function App() {
     initialSessionState,
   );
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const [viewport, setViewport] = useState(() =>
     resolveTerminalViewport(window.visualViewport, window.innerHeight),
   );
@@ -199,6 +215,19 @@ function App() {
     integrationTimedOut,
   );
   const appendOnlyInput = runningCommandOwnsTerminal(uiSnapshot);
+  const composerItem = activeComposerItem(uiSnapshot);
+  const composerPhase =
+    composerItem === null
+      ? "idle"
+      : composerItem.phase === "running"
+        ? "running"
+        : "editing";
+
+  useEffect(() => {
+    if (toast === null) return;
+    const timer = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   useEffect(() => {
     const update = (): void => setLayoutOrientation(currentLayoutOrientation());
@@ -412,6 +441,11 @@ function App() {
     sendKey(makeKeyInput("enter"));
   }, [sendKey]);
 
+  const stopCommand = useCallback((): void => {
+    terminalInput.current?.reset();
+    sendKey(makeCharacterInput("c", { control: true }));
+  }, [sendKey]);
+
   const sendText = useCallback(
     (text: string): void => {
       const activeSession = sessionIdRef.current;
@@ -565,7 +599,7 @@ function App() {
       dispatch(event);
       if (event.type === "error") setConnectError(event.message);
       if (event.type === "clipboardDenied") {
-        setConnectError("Remote clipboard write blocked by policy.");
+        setToast("Remote clipboard write blocked by policy.");
       }
       if (event.type === "bell") navigator.vibrate?.(30);
       if (event.type === "status" && event.status === "disconnected") {
@@ -722,12 +756,30 @@ function App() {
             />
           </div>
         )}
+        {toast && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-3">
+            <p className="rounded-full bg-zinc-800/95 px-4 py-2 text-xs text-zinc-200 shadow-lg">
+              {toast}
+            </p>
+          </div>
+        )}
       </div>
 
       {connectError && (
         <div className="border-t border-red-900 bg-red-950 px-3 py-2 text-sm text-red-200">
           {connectError}
         </div>
+      )}
+
+      {connected && feedPresented && (
+        <ComposerBar
+          phase={composerPhase}
+          command={composerItem?.command ?? ""}
+          cursorOffset={composerItem?.cursorOffset ?? 0}
+          onFocus={() => terminalInput.current?.focus()}
+          onRun={submitCommand}
+          onStop={stopCommand}
+        />
       )}
 
       {connected ? (
