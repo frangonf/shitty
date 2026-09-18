@@ -10,6 +10,7 @@ import {
 
 import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
 import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
+import { ReflowedVtSurface } from "./ReflowedVtSurface";
 import { getRendererFlag } from "./rendererFlags";
 import type { RendererMetrics } from "./renderMetrics";
 import {
@@ -482,17 +483,19 @@ function CommandCard({
   const reflowing =
     reflowCursorless &&
     mutableLiveFrame?.model.cursor === null &&
-    item.output.length > 0;
+    mutableLiveFrame.model.rows.length > 0;
   const liveFrame = reflowing ? null : mutableLiveFrame;
-  const reflowableOutput = liveFrame
-    ? item.output.slice(
-        0,
-        Math.max(
+  const reflowableOutput = reflowing
+    ? []
+    : liveFrame
+      ? item.output.slice(
           0,
-          item.output.length - populatedLiveRowCount(liveFrame.model),
-        ),
-      )
-    : item.output;
+          Math.max(
+            0,
+            item.output.length - populatedLiveRowCount(liveFrame.model),
+          ),
+        )
+      : item.output;
 
   return (
     <article
@@ -572,6 +575,10 @@ function CommandCard({
         ) : (
           <OutputLines lines={reflowableOutput} />
         ))}
+
+      {reflowing && mutableLiveFrame && (
+        <ReflowedVtSurface frame={mutableLiveFrame} metrics={rendererMetrics} />
+      )}
 
       {liveFrame && (
         <LiveVtSurface

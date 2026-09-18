@@ -386,8 +386,10 @@ describe("ShittyUI conversation feed", () => {
         '[aria-label="Live primary-screen terminal"]',
       ),
     ).toBeNull();
-    expect(harness!.container.textContent).toContain("Pi regular");
-    expect(harness!.container.textContent).toContain("tool: tests passed");
+    const reflow = harness!.container.querySelector("[data-vt-reflow]");
+    expect(reflow).not.toBeNull();
+    expect(reflow?.textContent).toContain("Pi regular");
+    expect(reflow?.textContent).toContain("tool: tests passed");
   });
 
   it("keeps the rigid cursorless grid when the legacy flag is set", () => {

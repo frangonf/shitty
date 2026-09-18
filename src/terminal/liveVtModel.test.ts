@@ -8,7 +8,9 @@ import {
   deriveLiveVtModel,
   findLiveSurfaceStartRow,
   populatedLiveRowCount,
+  reflowLiveVtLines,
   trimLiveVtModelToCursor,
+  type LiveVtModel,
 } from "./liveVtModel";
 import {
   FLAG_BOLD,
@@ -27,6 +29,77 @@ function loadPiSnapshot() {
     bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   );
 }
+
+function modelWithRows(
+  rows: Array<{ text: string; wrapContinuation?: boolean; bg?: number }>,
+): LiveVtModel {
+  return {
+    sequence: 1,
+    altScreen: false,
+    cols: 40,
+    startRow: 0,
+    rows: rows.map((row, index) => ({
+      sourceRow: index,
+      wrapContinuation: row.wrapContinuation ?? false,
+      runs:
+        row.text === ""
+          ? []
+          : [
+              {
+                startCol: 0,
+                columnSpan: row.text.length,
+                text: row.text,
+                fg: 0xf0f0f0,
+                bg: row.bg ?? 0,
+                flags: 0,
+              },
+            ],
+    })),
+    cursor: null,
+    defaultFg: 0xf0f0f0,
+    defaultBg: 0,
+    cellCount: 0,
+    runCount: 0,
+  };
+}
+
+describe("reflowed live lines", () => {
+  it("joins soft-wrapped rows into one logical line", () => {
+    const lines = reflowLiveVtLines(
+      modelWithRows([
+        { text: "hello " },
+        { text: "world", wrapContinuation: true },
+        { text: "next" },
+      ]),
+    );
+
+    expect(lines).toHaveLength(2);
+    expect(lines[0]?.segments.map((segment) => segment.text).join("")).toBe(
+      "hello world",
+    );
+    expect(lines[1]?.segments.map((segment) => segment.text).join("")).toBe(
+      "next",
+    );
+  });
+
+  it("keeps blank rows as spacing and styles every segment", () => {
+    const lines = reflowLiveVtLines(
+      modelWithRows([
+        { text: "prompt", bg: 0x222222 },
+        { text: "" },
+        { text: "answer" },
+      ]),
+    );
+
+    expect(lines).toHaveLength(3);
+    expect(lines[0]?.segments[0]).toMatchObject({
+      text: "prompt",
+      bg: 0x222222,
+    });
+    expect(lines[1]?.segments).toHaveLength(0);
+    expect(lines[2]?.segments[0]?.text).toBe("answer");
+  });
+});
 
 describe("live VT HTML model", () => {
   it("groups the regular Pi fixture into styled terminal runs", () => {
