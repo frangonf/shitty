@@ -60,6 +60,7 @@ import {
   liveEditingItem,
   planCommandReuse,
   planCompletionInsertion,
+  runningCommandOwnsTerminal,
   type ShittyUiSnapshot,
 } from "./terminal/semanticSnapshot";
 import { makeCharacterInput, makeKeyInput } from "./terminal/terminalInput";
@@ -197,6 +198,7 @@ function App() {
     session.shittyUiAvailable,
     integrationTimedOut,
   );
+  const appendOnlyInput = runningCommandOwnsTerminal(uiSnapshot);
 
   useEffect(() => {
     const update = (): void => setLayoutOrientation(currentLayoutOrientation());
@@ -769,6 +771,7 @@ function App() {
       <TerminalInput
         ref={terminalInput}
         disabled={!connected || settingsOpen}
+        appendOnly={appendOnlyInput}
         onKey={sendKey}
         onText={sendText}
         onNewline={sendInputNewline}

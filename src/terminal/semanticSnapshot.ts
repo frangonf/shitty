@@ -92,6 +92,21 @@ export function liveEditingCommand(snapshot: ShittyUiSnapshot | null): string {
   return liveEditingItem(snapshot)?.command ?? "";
 }
 
+/**
+ * True while a foreground command owns the terminal. The shell is no longer
+ * editing its own buffer, so text input must be append-only: mirror-diff
+ * backspaces assume the remote cursor trails locally typed text, which is
+ * false for cursor-addressed primary-screen applications.
+ */
+export function runningCommandOwnsTerminal(
+  snapshot: ShittyUiSnapshot | null,
+): boolean {
+  if (!snapshot) return false;
+  return snapshot.items.some(
+    (item) => isCommandItem(item) && item.phase === "running",
+  );
+}
+
 const COMPLETION_TRUNCATION_LINE = "… completion list truncated …";
 
 /** Convert semantic completion columns into stable, individually tappable labels. */

@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useRef,
   type FormEvent,
@@ -21,6 +22,11 @@ export interface TerminalInputHandle {
 
 interface TerminalInputProps {
   disabled: boolean;
+  /**
+   * Set while a running application owns the remote buffer. Deletions are
+   * never mirrored as backspaces in this mode; only inserted text is sent.
+   */
+  appendOnly: boolean;
   onKey: (input: KeyInput) => void;
   onText: (text: string) => void;
   onNewline: () => void;
@@ -32,7 +38,10 @@ const MAX_MIRROR_CODEPOINTS = 1024;
 export const TerminalInput = forwardRef<
   TerminalInputHandle,
   TerminalInputProps
->(function TerminalInput({ disabled, onKey, onText, onNewline, onPaste }, ref) {
+>(function TerminalInput(
+  { appendOnly, disabled, onKey, onText, onNewline, onPaste },
+  ref,
+) {
   const textarea = useRef<HTMLTextAreaElement | null>(null);
   const mirror = useRef("");
   const composing = useRef(false);
@@ -50,13 +59,31 @@ export const TerminalInput = forwardRef<
     reset: resetMirror,
   }));
 
+  // The mirror only describes locally typed text. When a running application
+  // takes over or hands the terminal back to the shell, anything remembered
+  // from the previous owner must not turn into backspaces against the next
+  // buffer.
+  const inputMode = useRef(appendOnly);
+  useEffect(() => {
+    if (inputMode.current === appendOnly) return;
+    inputMode.current = appendOnly;
+    composing.current = false;
+    mirror.current = "";
+    if (textarea.current) textarea.current.value = "";
+  }, [appendOnly]);
+
   const emitMutation = (next: string): void => {
     const edit = diffImeText(mirror.current, next);
-    for (let index = 0; index < edit.backspaces; index += 1) {
-      onKey(makeKeyInput("backspace"));
+    if (!appendOnly) {
+      for (let index = 0; index < edit.backspaces; index += 1) {
+        onKey(makeKeyInput("backspace"));
+      }
     }
     if (edit.inserted !== "") {
-      if (edit.backspaces === 0 && /^(?:\r\n?|\n)$/u.test(edit.inserted)) {
+      if (
+        (appendOnly || edit.backspaces === 0) &&
+        /^(?:\r\n?|\n)$/u.test(edit.inserted)
+      ) {
         onNewline();
         resetMirror();
         return;
