@@ -229,6 +229,7 @@ function click(button: HTMLElement): void {
 
 describe("ShittyUI conversation feed", () => {
   beforeEach(() => {
+    window.localStorage.removeItem("shitty:renderer:legacyCursorlessGrid");
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
       callback(0);
       return 0;
@@ -294,7 +295,6 @@ describe("ShittyUI conversation feed", () => {
     expect(markup).toContain("Welcome to Ubuntu");
     expect(markup).toContain("exit 0");
     expect(markup).toContain("running");
-    expect(markup).toContain("streaming output");
     expect(markup).toContain("git status");
   });
 
@@ -359,6 +359,62 @@ describe("ShittyUI conversation feed", () => {
     });
 
     expect(buttonByLabel("Jump to latest")).toBeTruthy();
+  });
+
+  it("reflows a cursor-hidden running frame instead of the rigid grid", () => {
+    const snapshot = loadPiSnapshot();
+    Object.defineProperty(snapshot, "cursorVisible", { value: false });
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+          output: [
+            "Pi regular",
+            "assistant: ready",
+            "tool: tests passed",
+            "earlier-7",
+          ],
+        }),
+      ]),
+      snapshot,
+    );
+
+    expect(
+      harness!.container.querySelector(
+        '[aria-label="Live primary-screen terminal"]',
+      ),
+    ).toBeNull();
+    expect(harness!.container.textContent).toContain("Pi regular");
+    expect(harness!.container.textContent).toContain("tool: tests passed");
+  });
+
+  it("keeps the rigid cursorless grid when the legacy flag is set", () => {
+    const snapshot = loadPiSnapshot();
+    Object.defineProperty(snapshot, "cursorVisible", { value: false });
+    window.localStorage.setItem("shitty:renderer:legacyCursorlessGrid", "1");
+    try {
+      renderFeed(
+        snapshotWith([
+          commandItem({
+            id: 3,
+            phase: "running",
+            command: "pi --tui-mode regular",
+            output: ["Pi regular", "assistant: ready"],
+          }),
+        ]),
+        snapshot,
+      );
+
+      expect(
+        harness!.container.querySelector(
+          '[aria-label="Live primary-screen terminal"]',
+        ),
+      ).not.toBeNull();
+    } finally {
+      window.localStorage.removeItem("shitty:renderer:legacyCursorlessGrid");
+    }
   });
 
   it("keeps completed command output reflowable after the live surface closes", () => {

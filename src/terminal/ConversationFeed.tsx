@@ -10,6 +10,7 @@ import {
 
 import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
 import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
+import { getRendererFlag } from "./rendererFlags";
 import type { RendererMetrics } from "./renderMetrics";
 import {
   formatCopyCommand,
@@ -269,6 +270,10 @@ export const ConversationFeed = forwardRef<
   );
 
   const showConnecting = revision === null || integration === "pending";
+  const reflowCursorless = useMemo(
+    () => !getRendererFlag("legacyCursorlessGrid"),
+    [],
+  );
 
   return (
     <div className="absolute inset-0">
@@ -299,6 +304,7 @@ export const ConversationFeed = forwardRef<
                 cellWidth={cellWidth}
                 cellHeight={cellHeight}
                 rendererMetrics={rendererMetrics}
+                reflowCursorless={reflowCursorless}
                 onFocusComposer={focusLive}
                 onFocusLiveOutput={onFocusInput}
                 onEnterInspecting={enterInspecting}
@@ -351,6 +357,7 @@ function CommandCard({
   cellWidth,
   cellHeight,
   rendererMetrics,
+  reflowCursorless,
   onFocusComposer,
   onFocusLiveOutput,
   onEnterInspecting,
@@ -368,6 +375,7 @@ function CommandCard({
   cellWidth: number;
   cellHeight: number;
   rendererMetrics: RendererMetrics;
+  reflowCursorless: boolean;
   onFocusComposer: () => void;
   onFocusLiveOutput: () => void;
   onEnterInspecting: () => void;
@@ -468,12 +476,20 @@ function CommandCard({
           model: trimLiveVtModelToCursor(liveVtFrame.model),
         }
       : null;
-  const reflowableOutput = mutableLiveFrame
+  // A hidden cursor means the whole frame is the application's canvas: keep the
+  // logical output reflowable instead of a rigid grid that only mimics a
+  // terminal. The legacy flag preserves the grid for comparison.
+  const reflowing =
+    reflowCursorless &&
+    mutableLiveFrame?.model.cursor === null &&
+    item.output.length > 0;
+  const liveFrame = reflowing ? null : mutableLiveFrame;
+  const reflowableOutput = liveFrame
     ? item.output.slice(
         0,
         Math.max(
           0,
-          item.output.length - populatedLiveRowCount(mutableLiveFrame.model),
+          item.output.length - populatedLiveRowCount(liveFrame.model),
         ),
       )
     : item.output;
@@ -557,20 +573,14 @@ function CommandCard({
           <OutputLines lines={reflowableOutput} />
         ))}
 
-      {mutableLiveFrame && (
+      {liveFrame && (
         <LiveVtSurface
-          frame={mutableLiveFrame}
+          frame={liveFrame}
           cellWidth={cellWidth}
           cellHeight={cellHeight}
           metrics={rendererMetrics}
           onFocusInput={onFocusLiveOutput}
         />
-      )}
-
-      {item.phase === "running" && (
-        <p className="px-3 py-2 text-xs text-amber-400/80">
-          ▊ streaming output…
-        </p>
       )}
     </article>
   );
