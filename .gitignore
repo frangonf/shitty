@@ -49,7 +49,11 @@
 !/src-tauri/icons/**
 !/src-tauri/src/**
 !/src-tauri/tests/**
+!/src-tauri/examples/refresh_pi_vt_fixture.rs
 !/src-tauri/tauri.conf.json
+!/test-fixtures/vt/README.md
+!/test-fixtures/vt/pi-regular.vt
+!/test-fixtures/vt/pi-regular.snapshot-v1.bin
 !/ci/.gitattributes
 !/ci/.gitignore
 !/ci/dagger.json
