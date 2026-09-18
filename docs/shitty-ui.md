@@ -60,7 +60,9 @@ uses classic Terminal behavior.
 The current implementation provides the full-height conversation workspace.
 Editing, running and completed commands share one chronological DOM feed,
 output streams into the running command and the remote zsh prompt appears as a
-shell-owned composer. The primary-screen Canvas stays measured but hidden in
+shell-owned composer. A running primary-screen command combines reflowable
+stable output with a coordinate-preserving HTML region from the decoded
+terminal snapshot. The primary-screen Canvas stays measured but hidden in
 integrated ShittyUI and remains the complete Terminal, alternate-screen and
 compatibility presentation.
 
@@ -73,15 +75,15 @@ inspecting. The complete contract and remaining physical Motorola/Gboard
 acceptance checklist are specified in
 [shitty-ui-conversation.md](shitty-ui-conversation.md).
 
-The remaining renderer milestone is a generic live primary-screen VT surface
-inside the active block. The combined MVP proof runs
+The fixture-backed generic live primary-screen VT surface is implemented inside
+the active block. The remaining combined MVP proof runs
 [regular-mode Pi inside ShittyUI](pi-mvp-acceptance.md) without Pi-specific
 semantics. Ordinary output reflows, Pi's cursor-addressed region preserves
 terminal geometry as HTML, and fullscreen Pi remains the alternate-screen
-Canvas fallback. The journey validates Gboard input, resize and exact feed
-restoration after Pi exits. zmx remains the documented local VT-probing tool;
-persistent sessions and reconnect UX belong to the later transport milestone
-with mosh and profiles.
+Canvas fallback. The journey still needs physical validation of Gboard input,
+resize and exact feed restoration after Pi exits. zmx remains the documented
+local VT-probing tool; persistent sessions and reconnect UX belong to the later
+transport milestone with mosh and profiles.
 
 Renderer optimization remains measurement-led, and broad SSH expansion stays
 deferred until physical acceptance proves the ShittyUI MVP.
