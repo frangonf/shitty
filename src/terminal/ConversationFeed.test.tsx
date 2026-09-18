@@ -818,6 +818,39 @@ describe("ShittyUI conversation feed", () => {
     ).toBeNull();
   });
 
+  it("stays live while the bottom sentinel is visible even if scroll metrics lag", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({ id: 2, phase: "completed", command: "first" }),
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+        }),
+      ]),
+    );
+    const node = scrollContainer();
+    setScrollMetrics(node, { scrollHeight: 1000, clientHeight: 300 });
+    vi.spyOn(node, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 300,
+    } as DOMRect);
+    const end = harness!.container.querySelector("[data-live-end]");
+    if (!end) throw new Error("live end sentinel missing");
+    vi.spyOn(end, "getBoundingClientRect").mockReturnValue({
+      top: 280,
+      bottom: 281,
+      width: 200,
+      height: 1,
+    } as DOMRect);
+
+    scrollTo(node, 0);
+
+    expect(
+      harness!.container.querySelector('button[aria-label="Jump to latest"]'),
+    ).toBeNull();
+  });
+
   it("touching history enters inspecting so selection is not disturbed", () => {
     renderFeed(
       snapshotWith([

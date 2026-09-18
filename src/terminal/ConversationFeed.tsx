@@ -68,6 +68,7 @@ export const ConversationFeed = forwardRef<
   ref,
 ) {
   const container = useRef<HTMLDivElement | null>(null);
+  const content = useRef<HTMLDivElement | null>(null);
   const [following, setFollowing] = useState(true);
   const followingRef = useRef(true);
   const [unread, setUnread] = useState(false);
@@ -124,6 +125,31 @@ export const ConversationFeed = forwardRef<
 
   useImperativeHandle(ref, () => ({ revealLive }), [revealLive]);
 
+  /**
+   * The live end of the feed is a bottom sentinel, not the scroll offsets: a
+   * running primary-screen surface repaints without a semantic revision, and
+   * the sentinel stays authoritative while the viewport changes. Tests without
+   * layout fall back to the bounded scroll metrics.
+   */
+  const atLiveEnd = useCallback((): boolean => {
+    const node = container.current;
+    if (!node) return true;
+    const end = node.querySelector<HTMLElement>("[data-live-end]");
+    if (end) {
+      const endRect = end.getBoundingClientRect();
+      if (endRect.width > 0 || endRect.height > 0) {
+        return (
+          endRect.bottom <=
+          node.getBoundingClientRect().bottom + FOLLOW_THRESHOLD_PX
+        );
+      }
+    }
+    return (
+      node.scrollHeight - node.scrollTop - node.clientHeight <=
+      FOLLOW_THRESHOLD_PX
+    );
+  }, []);
+
   const focusLive = useCallback(() => {
     revealLive();
     onFocusInput();
@@ -136,7 +162,8 @@ export const ConversationFeed = forwardRef<
     return () => cancelAnimationFrame(frame);
   }, [revision, scrollToLive]);
 
-  // Keep the live composer anchored when Gboard changes the visual viewport.
+  // Keep the live composer anchored when Gboard changes the visual viewport
+  // or the feed's content grows under it.
   useEffect(() => {
     const node = container.current;
     if (!node) return;
@@ -147,6 +174,7 @@ export const ConversationFeed = forwardRef<
       frame = requestAnimationFrame(scrollToLive);
     });
     observer.observe(node);
+    if (content.current) observer.observe(content.current);
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
@@ -182,15 +210,14 @@ export const ConversationFeed = forwardRef<
           const caret = cursor.getBoundingClientRect();
           return caret.top >= viewport.top && caret.bottom <= viewport.bottom;
         })()
-      : node.scrollHeight - node.scrollTop - node.clientHeight <=
-        FOLLOW_THRESHOLD_PX;
+      : atLiveEnd();
     if (atLivePosition) {
       setFollowingState(true);
       setUnread(false);
     } else {
       setFollowingState(false);
     }
-  }, [setFollowingState]);
+  }, [atLiveEnd, setFollowingState]);
 
   const enterInspecting = useCallback(() => {
     setFollowingState(false);
@@ -238,7 +265,7 @@ export const ConversationFeed = forwardRef<
         className="h-full overflow-y-auto overscroll-contain bg-zinc-950 p-2 pb-24"
         aria-label="ShittyUI conversation"
       >
-        <div className="grid gap-3">
+        <div ref={content} className="grid gap-3">
           {showConnecting && (
             <p className="px-2 py-3 text-sm text-zinc-500">
               Connecting to shell…
@@ -275,6 +302,7 @@ export const ConversationFeed = forwardRef<
             ),
           )}
         </div>
+        <div data-live-end aria-hidden="true" className="h-px" />
       </div>
       {items.length > 0 && !following && (
         <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-end px-2">
