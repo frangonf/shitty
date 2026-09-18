@@ -15,11 +15,13 @@ interface KeyBarProps {
 export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
   const [control, setControl] = useState(false);
   const [alt, setAlt] = useState(false);
+  const [shift, setShift] = useState(false);
 
   const send = (kind: SpecialKeyKind): void => {
-    onKey(makeKeyInput(kind, { control, alt }));
+    onKey(makeKeyInput(kind, { control, alt, shift }));
     setControl(false);
     setAlt(false);
+    setShift(false);
   };
 
   const preserveInputFocus = (
@@ -53,6 +55,15 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
           onClick={() => setAlt((value) => !value)}
         >
           Alt
+        </button>
+        <button
+          type="button"
+          className={`${button} ${shift ? "bg-amber-600 text-white" : ""}`}
+          aria-pressed={shift}
+          onMouseDown={preserveInputFocus}
+          onClick={() => setShift((value) => !value)}
+        >
+          Shift
         </button>
         <button
           type="button"
