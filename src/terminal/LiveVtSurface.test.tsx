@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LiveVtSurface } from "./LiveVtSurface";
 import { deriveLiveVtModel } from "./liveVtModel";
@@ -27,7 +27,11 @@ function loadPiSnapshot(): Snapshot {
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
-function renderSurface(snapshot: Snapshot, metrics = new RendererMetrics()) {
+function renderSurface(
+  snapshot: Snapshot,
+  metrics = new RendererMetrics(),
+  onFocusInput?: () => void,
+) {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -40,10 +44,23 @@ function renderSurface(snapshot: Snapshot, metrics = new RendererMetrics()) {
         cellWidth={10}
         cellHeight={20}
         metrics={metrics}
+        onFocusInput={onFocusInput}
       />,
     );
   });
   return { container, frame, metrics };
+}
+
+function touch(
+  type: string,
+  init: { x?: number; y?: number; at?: number } = {},
+): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "pointerType", { value: "touch" });
+  Object.defineProperty(event, "clientX", { value: init.x ?? 0 });
+  Object.defineProperty(event, "clientY", { value: init.y ?? 0 });
+  Object.defineProperty(event, "timeStamp", { value: init.at ?? 0 });
+  return event;
 }
 
 afterEach(() => {
@@ -110,6 +127,106 @@ describe("live VT HTML surface", () => {
     expect(grid?.style.width).toBe("256px");
     expect(grid?.style.gridTemplateRows).toBe("repeat(8, 18px)");
     expect(metrics.snapshot().framesCommitted).toBe(2);
+  });
+
+  it("focuses the terminal input only after a deliberate tap", () => {
+    const onFocusInput = vi.fn<() => void>();
+    const { container } = renderSurface(
+      loadPiSnapshot(),
+      new RendererMetrics(),
+      onFocusInput,
+    );
+    const surface = container.querySelector(
+      '[aria-label="Live terminal output"]',
+    );
+
+    act(() => {
+      surface?.dispatchEvent(touch("pointerdown", { x: 20, y: 40, at: 100 }));
+      surface?.dispatchEvent(touch("pointerup", { x: 22, y: 42, at: 180 }));
+      surface?.dispatchEvent(touch("click", { x: 22, y: 42, at: 180 }));
+    });
+
+    expect(onFocusInput).toHaveBeenCalledOnce();
+  });
+
+  it("does not focus on pointerup before the tap settles into a click", () => {
+    const onFocusInput = vi.fn<() => void>();
+    const { container } = renderSurface(
+      loadPiSnapshot(),
+      new RendererMetrics(),
+      onFocusInput,
+    );
+    const surface = container.querySelector(
+      '[aria-label="Live terminal output"]',
+    );
+
+    act(() => {
+      surface?.dispatchEvent(touch("pointerdown", { x: 20, y: 40, at: 100 }));
+      surface?.dispatchEvent(touch("pointerup", { x: 20, y: 40, at: 150 }));
+    });
+
+    expect(onFocusInput).not.toHaveBeenCalled();
+  });
+
+  it("does not focus when a drag becomes a scroll", () => {
+    const onFocusInput = vi.fn<() => void>();
+    const { container } = renderSurface(
+      loadPiSnapshot(),
+      new RendererMetrics(),
+      onFocusInput,
+    );
+    const surface = container.querySelector(
+      '[aria-label="Live terminal output"]',
+    );
+
+    act(() => {
+      surface?.dispatchEvent(touch("pointerdown", { x: 20, y: 40, at: 100 }));
+      surface?.dispatchEvent(touch("pointerup", { x: 20, y: 160, at: 240 }));
+      surface?.dispatchEvent(touch("click", { x: 20, y: 160, at: 240 }));
+    });
+
+    expect(onFocusInput).not.toHaveBeenCalled();
+  });
+
+  it("ignores a touch the browser cancels for scrolling", () => {
+    const onFocusInput = vi.fn<() => void>();
+    const { container } = renderSurface(
+      loadPiSnapshot(),
+      new RendererMetrics(),
+      onFocusInput,
+    );
+    const surface = container.querySelector(
+      '[aria-label="Live terminal output"]',
+    );
+
+    act(() => {
+      surface?.dispatchEvent(touch("pointerdown", { x: 20, y: 40, at: 100 }));
+      surface?.dispatchEvent(touch("pointercancel"));
+      surface?.dispatchEvent(touch("pointerup", { x: 20, y: 40, at: 140 }));
+      surface?.dispatchEvent(touch("click", { x: 20, y: 40, at: 140 }));
+    });
+
+    expect(onFocusInput).not.toHaveBeenCalled();
+  });
+
+  it("does not focus a long press", () => {
+    const onFocusInput = vi.fn<() => void>();
+    const { container } = renderSurface(
+      loadPiSnapshot(),
+      new RendererMetrics(),
+      onFocusInput,
+    );
+    const surface = container.querySelector(
+      '[aria-label="Live terminal output"]',
+    );
+
+    act(() => {
+      surface?.dispatchEvent(touch("pointerdown", { x: 20, y: 40, at: 100 }));
+      surface?.dispatchEvent(touch("pointerup", { x: 21, y: 41, at: 900 }));
+      surface?.dispatchEvent(touch("click", { x: 21, y: 41, at: 900 }));
+    });
+
+    expect(onFocusInput).not.toHaveBeenCalled();
   });
 
   it("refuses to render alternate-screen state as HTML", () => {

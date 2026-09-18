@@ -1,4 +1,10 @@
-import { useCallback, useRef, type CSSProperties } from "react";
+import {
+  useCallback,
+  useRef,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import type { LiveVtModel, LiveVtRun } from "./liveVtModel";
 import { RendererMetrics } from "./renderMetrics";
@@ -31,8 +37,12 @@ interface LiveVtSurfaceProps {
   cellWidth: number;
   cellHeight: number;
   metrics: RendererMetrics;
-  onFocusInput?: () => void;
+  onFocusInput?: (() => void) | undefined;
 }
+
+/** Movement and duration bounds that separate a tap from a scroll gesture. */
+const TAP_SLOP_PX = 10;
+const TAP_MAX_DURATION_MS = 500;
 
 function cssColor(packed: number, fallback: number, alpha = 1): string {
   const value = packed === DEFAULT_COLOR ? fallback : packed;
@@ -142,6 +152,33 @@ export function LiveVtSurface({
 }: LiveVtSurfaceProps) {
   const { model } = frame;
   const committed = useRef<string | null>(null);
+  const tapStart = useRef<{ x: number; y: number; at: number } | null>(null);
+
+  const beginTap = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    tapStart.current = {
+      x: event.clientX,
+      y: event.clientY,
+      at: event.timeStamp,
+    };
+  };
+  const cancelTap = (): void => {
+    tapStart.current = null;
+  };
+  /**
+   * Focus from the click, not pointerup: a tap on selectable runs finishes its
+   * native selection pass after pointerup and blurs anything focused there.
+   * The pointer record still rejects drags, long presses and extra clicks.
+   */
+  const endTap = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    const start = tapStart.current;
+    tapStart.current = null;
+    if (!start) return;
+    const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+    const elapsed = event.timeStamp - start.at;
+    if (moved > TAP_SLOP_PX || elapsed > TAP_MAX_DURATION_MS) return;
+    onFocusInput?.();
+  };
+
   const commitKey = `${model.sequence}:${cellWidth}:${cellHeight}`;
   const observeCommit = useCallback(
     (node: HTMLDivElement | null): void => {
@@ -176,11 +213,9 @@ export function LiveVtSurface({
       ref={observeCommit}
       className="terminal-font max-w-full overflow-x-auto overscroll-x-contain"
       aria-label="Live terminal output"
-      onPointerDown={(event) => {
-        if (event.pointerType !== "touch") return;
-        event.stopPropagation();
-        onFocusInput?.();
-      }}
+      onPointerDown={beginTap}
+      onPointerCancel={cancelTap}
+      onClick={endTap}
     >
       <div
         role="grid"

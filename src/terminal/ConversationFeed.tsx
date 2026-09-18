@@ -91,6 +91,16 @@ export const ConversationFeed = forwardRef<
     setFollowing(next);
   }, []);
 
+  const gestureRef = useRef(false);
+  const followingBeforeGestureRef = useRef(false);
+  const beginGesture = useCallback(() => {
+    gestureRef.current = true;
+    followingBeforeGestureRef.current = followingRef.current;
+  }, []);
+  const endGesture = useCallback(() => {
+    gestureRef.current = false;
+  }, []);
+
   const scrollToLive = useCallback(() => {
     const node = container.current;
     if (!node) return;
@@ -170,6 +180,9 @@ export const ConversationFeed = forwardRef<
     let frame = 0;
     const observer = new ResizeObserver(() => {
       if (!followingRef.current) return;
+      // A viewport shrink (Gboard) that lands during an inspecting gesture must
+      // not steal the reader's anchor; re-anchor only once the touch ends.
+      if (gestureRef.current && !followingBeforeGestureRef.current) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(scrollToLive);
     });
@@ -262,6 +275,9 @@ export const ConversationFeed = forwardRef<
       <div
         ref={container}
         onScroll={handleScroll}
+        onPointerDownCapture={beginGesture}
+        onPointerUpCapture={endGesture}
+        onPointerCancelCapture={endGesture}
         className="h-full overflow-y-auto overscroll-contain bg-zinc-950 p-2 pb-24"
         aria-label="ShittyUI conversation"
       >
@@ -283,7 +299,8 @@ export const ConversationFeed = forwardRef<
                 cellWidth={cellWidth}
                 cellHeight={cellHeight}
                 rendererMetrics={rendererMetrics}
-                onFocusInput={focusLive}
+                onFocusComposer={focusLive}
+                onFocusLiveOutput={onFocusInput}
                 onEnterInspecting={enterInspecting}
                 onReuseCommand={onReuseCommand}
                 onInsertCompletion={onInsertCompletion}
@@ -334,7 +351,8 @@ function CommandCard({
   cellWidth,
   cellHeight,
   rendererMetrics,
-  onFocusInput,
+  onFocusComposer,
+  onFocusLiveOutput,
   onEnterInspecting,
   onReuseCommand,
   onInsertCompletion,
@@ -350,7 +368,8 @@ function CommandCard({
   cellWidth: number;
   cellHeight: number;
   rendererMetrics: RendererMetrics;
-  onFocusInput: () => void;
+  onFocusComposer: () => void;
+  onFocusLiveOutput: () => void;
   onEnterInspecting: () => void;
   onReuseCommand: (command: string) => void;
   onInsertCompletion: (candidate: string) => void;
@@ -374,7 +393,7 @@ function CommandCard({
             type="button"
             className="flex min-w-0 flex-1 touch-manipulation items-baseline gap-2 px-3 py-3 text-left"
             onMouseDown={(event) => event.preventDefault()}
-            onClick={onFocusInput}
+            onClick={onFocusComposer}
             aria-label="Focus the live shell prompt"
           >
             <span className="font-mono text-sm text-amber-400">❯</span>
@@ -544,7 +563,7 @@ function CommandCard({
           cellWidth={cellWidth}
           cellHeight={cellHeight}
           metrics={rendererMetrics}
-          onFocusInput={onFocusInput}
+          onFocusInput={onFocusLiveOutput}
         />
       )}
 

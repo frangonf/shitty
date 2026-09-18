@@ -164,6 +164,26 @@ function rerender(snapshot: ShittyUiSnapshot | null): void {
   });
 }
 
+function touchEvent(
+  type: string,
+  init: { x?: number; y?: number; at?: number } = {},
+): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "pointerType", { value: "touch" });
+  Object.defineProperty(event, "clientX", { value: init.x ?? 0 });
+  Object.defineProperty(event, "clientY", { value: init.y ?? 0 });
+  Object.defineProperty(event, "timeStamp", { value: init.at ?? 0 });
+  return event;
+}
+
+function tap(node: Element | null): void {
+  act(() => {
+    node?.dispatchEvent(touchEvent("pointerdown", { x: 10, y: 10, at: 100 }));
+    node?.dispatchEvent(touchEvent("pointerup", { x: 11, y: 11, at: 160 }));
+    node?.dispatchEvent(touchEvent("click", { x: 11, y: 11, at: 160 }));
+  });
+}
+
 function scrollContainer(): HTMLDivElement {
   const node = harness?.container.querySelector<HTMLDivElement>(
     '[aria-label="ShittyUI conversation"]',
@@ -310,12 +330,35 @@ describe("ShittyUI conversation feed", () => {
     expect(harness!.container.textContent).toContain("assistant: ready");
     expect(harness!.container.textContent).not.toContain("obsolete");
 
-    const touch = new Event("pointerdown", { bubbles: true });
-    Object.defineProperty(touch, "pointerType", { value: "touch" });
-    act(() => {
-      live?.dispatchEvent(touch);
-    });
+    tap(live);
     expect(harness!.onFocusInput).toHaveBeenCalledOnce();
+  });
+
+  it("pauses following when the live terminal grid is touched", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+          output: ["Pi regular"],
+        }),
+      ]),
+      loadPiSnapshot(),
+    );
+    const node = scrollContainer();
+    setScrollMetrics(node, { scrollHeight: 1000, clientHeight: 300 });
+    const surface = harness!.container.querySelector(
+      '[aria-label="Live terminal output"]',
+    );
+
+    act(() => {
+      surface?.dispatchEvent(
+        touchEvent("pointerdown", { x: 10, y: 10, at: 100 }),
+      );
+    });
+
+    expect(buttonByLabel("Jump to latest")).toBeTruthy();
   });
 
   it("keeps completed command output reflowable after the live surface closes", () => {
@@ -764,6 +807,51 @@ describe("ShittyUI conversation feed", () => {
       inline: "nearest",
     });
     expect(node.scrollTop).toBe(100);
+  });
+
+  it("keeps the anchor stable when a viewport resize lands mid-gesture", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 7,
+          phase: "editing",
+          command: "cat",
+          cursorOffset: 3,
+        }),
+      ]),
+    );
+    const node = scrollContainer();
+    setScrollMetrics(node, { scrollHeight: 1000, clientHeight: 300 });
+    vi.spyOn(node, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 300,
+    } as DOMRect);
+    const cursor = harness!.container.querySelector("[data-composer-cursor]");
+    vi.spyOn(cursor!, "getBoundingClientRect").mockReturnValue({
+      top: 320,
+      bottom: 335,
+    } as DOMRect);
+    scrollTo(node, 0);
+
+    act(() => {
+      node.dispatchEvent(touchEvent("pointerdown", { x: 10, y: 10, at: 100 }));
+    });
+    act(() => harness!.feed.current?.revealLive());
+    scrollIntoView?.mockClear();
+
+    act(() => resizeFeed?.());
+
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    act(() => {
+      node.dispatchEvent(touchEvent("pointerup", { x: 10, y: 10, at: 200 }));
+    });
+    act(() => resizeFeed?.());
+
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      block: "end",
+      inline: "nearest",
+    });
   });
 
   it("stops following on manual scroll and marks new output unread", () => {
