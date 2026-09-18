@@ -4,6 +4,18 @@ use shitty_lib::engine::ghostty::{
 };
 use shitty_lib::engine::snapshot::{FLAG_SPACER_TAIL, FLAG_WIDE};
 
+fn request_completion(engine: &mut GhosttyEngine) {
+    engine
+        .encode_key(&KeyInput {
+            code: KeyCode::Tab,
+            action: KeyAction::Press,
+            modifiers: KeyModifiers::default(),
+            text: None,
+            unshifted: None,
+        })
+        .unwrap();
+}
+
 #[test]
 fn snapshots_unicode_wide_cells_and_combining_marks() {
     let mut engine = GhosttyEngine::new(8, 2, 100).unwrap();
@@ -72,6 +84,26 @@ fn key_encoding_uses_the_current_application_cursor_mode() {
         .unwrap();
 
     assert_eq!(bytes, b"\x1bOA");
+}
+
+#[test]
+fn alt_enter_uses_the_private_zle_multiline_binding() {
+    let mut engine = GhosttyEngine::new(80, 24, 100).unwrap();
+
+    let bytes = engine
+        .encode_key(&KeyInput {
+            code: KeyCode::Enter,
+            action: KeyAction::Press,
+            modifiers: KeyModifiers {
+                alt: true,
+                ..KeyModifiers::default()
+            },
+            text: None,
+            unshifted: None,
+        })
+        .unwrap();
+
+    assert_eq!(bytes, b"\x1b\r");
 }
 
 #[test]
@@ -193,7 +225,7 @@ fn completed_output_remains_immutable_after_a_later_clear() {
 
     engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07clear\x1b]133;C\x07\x1b[2J\x1b[H\x1b]133;D;0\x07");
 
-    assert_eq!(engine.completed_blocks()[0], completed);
+    assert_eq!(*engine.completed_blocks()[0], completed);
 }
 
 #[test]
@@ -306,4 +338,489 @@ fn mouse_events_use_the_applications_tracking_format() {
         .unwrap();
 
     assert_eq!(bytes, b"\x1b[<0;2;2M");
+}
+
+#[test]
+fn reserves_an_editing_block_id_before_the_command_is_submitted() {
+    use shitty_lib::blocks::{FeedItem, Integration, Phase};
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    assert_eq!(engine.semantic_snapshot().integration, Integration::Pending);
+
+    engine.feed(b"\x1b]133;A\x07$ ");
+    let snapshot = engine.semantic_snapshot();
+
+    assert_eq!(snapshot.integration, Integration::Active);
+    assert_eq!(snapshot.items.len(), 1);
+    let FeedItem::Command(editing) = &snapshot.items[0] else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.phase, Phase::Editing);
+    assert_eq!(editing.command, "");
+
+    engine.feed(b"\x1b]133;B\x07git st");
+    let running_id = match &engine.semantic_snapshot().items[0] {
+        FeedItem::Command(block) => block.id,
+        FeedItem::ShellOutput(_) => panic!("expected a command"),
+    };
+    engine.feed(b"atus\x1b]133;C\x07\r\n");
+    let FeedItem::Command(running) = &engine.semantic_snapshot().items[0] else {
+        panic!("expected a running command");
+    };
+    assert_eq!(running.id, running_id);
+    assert_eq!(running.phase, Phase::Running);
+    assert_eq!(running.command, "git status");
+}
+
+#[test]
+fn mirrors_live_editing_after_the_prompt_enters_scrollback() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(20, 4, 100).unwrap();
+    engine.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n");
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07echo hi");
+
+    let snapshot = engine.semantic_snapshot();
+    let FeedItem::Command(editing) = snapshot.items.last().unwrap() else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "echo hi");
+}
+
+#[test]
+fn mirrors_live_editing_without_owning_the_shell_buffer() {
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07git st");
+
+    let revision = engine.semantic_revision();
+    engine.feed(b"atus");
+    let snapshot = engine.semantic_snapshot();
+
+    assert!(snapshot.revision > revision);
+    let shitty_lib::blocks::FeedItem::Command(editing) = &snapshot.items[0] else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "git status");
+}
+
+#[test]
+fn exposes_the_editing_cursor_before_text_rendered_after_it() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07pwd\x1b[D\x1b[D");
+
+    let snapshot = engine.semantic_snapshot();
+    let FeedItem::Command(editing) = snapshot.items.last().unwrap() else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "pwd");
+    assert_eq!(editing.cursor_offset, Some(1));
+}
+
+#[test]
+fn multiline_history_suggestions_do_not_become_completion_choices_without_tab() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+    // A previous Tab must not keep completion presentation enabled after the
+    // user resumes normal text input. This redraw models a multiline zsh
+    // history suggestion with the cursor after `echo `.
+    request_completion(&mut engine);
+    engine.encode_text("echo ");
+    engine.feed(b"echo one\x1b[3D\x1b7\r\necho two\x1b8");
+
+    let snapshot = engine.semantic_snapshot();
+    let FeedItem::Command(editing) = snapshot.items.last().unwrap() else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "echo one");
+    assert_eq!(editing.cursor_offset, Some(5));
+    assert!(
+        editing.output.is_empty(),
+        "history suggestion rows must not be exposed as tappable completions"
+    );
+}
+
+#[test]
+fn tab_does_not_turn_a_multiline_history_suffix_into_completion_choices() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07echo one\x1b[4D\x1b7\r\necho two\x1b8");
+    request_completion(&mut engine);
+    // Model zsh's redraw hook after Tab without changing the displayed
+    // multiline history autosuggestion.
+    engine.feed(b"\x1b]133;S;lines=1\x07");
+
+    let snapshot = engine.semantic_snapshot();
+    let FeedItem::Command(editing) = snapshot.items.last().unwrap() else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "echo one");
+    assert_eq!(editing.cursor_offset, Some(4));
+    assert!(
+        editing.output.is_empty(),
+        "visible suggestion continuations must never become completion choices"
+    );
+}
+
+#[test]
+fn separates_tab_completion_rows_from_the_cursor_connected_input() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07cat");
+    request_completion(&mut engine);
+    // zsh keeps the editing cursor on the command while drawing completion
+    // candidates on rows below it.
+    engine.feed(b"\x1b7\r\nalpha.txt  beta.txt\r\ngamma.txt\x1b8");
+
+    let snapshot = engine.semantic_snapshot();
+    let FeedItem::Command(editing) = snapshot.items.last().unwrap() else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "cat");
+    assert_eq!(editing.cursor_offset, Some(3));
+    assert_eq!(
+        editing.output,
+        ["alpha.txt  beta.txt", "gamma.txt"],
+        "completion candidates remain visible without becoming command text"
+    );
+}
+
+#[test]
+fn bounds_large_live_completion_lists_without_growing_the_command() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 240, 500).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07cat");
+    request_completion(&mut engine);
+    engine.feed(b"\x1b7");
+    for index in 0..150 {
+        engine.feed(format!("\r\nchoice-{index}").as_bytes());
+    }
+    engine.feed(b"\x1b8");
+
+    let snapshot = engine.semantic_snapshot();
+    let FeedItem::Command(editing) = snapshot.items.last().unwrap() else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "cat");
+    assert_eq!(editing.output.len(), 101);
+    assert_eq!(
+        editing.output.last().map(String::as_str),
+        Some("… completion list truncated …")
+    );
+    assert!(editing.output_truncated);
+}
+
+#[test]
+fn clears_the_complete_editing_projection_after_zsh_erases_a_draft() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07cat brew file");
+    engine.feed(b"\r\x1b[2C\x1b[K");
+
+    let snapshot = engine.semantic_snapshot();
+    let FeedItem::Command(editing) = snapshot.items.last().unwrap() else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "");
+    assert_eq!(editing.cursor_offset, Some(0));
+}
+
+#[test]
+fn mirrors_multiline_editing_through_continuation_prompts() {
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(
+        b"\x1b]133;A\x07$ \x1b]133;B\x07printf 'one\r\n\x1b]133;P;k=c\x07> \x1b]133;B\x07two'",
+    );
+
+    let shitty_lib::blocks::FeedItem::Command(editing) = &engine.semantic_snapshot().items[0]
+    else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "printf 'one\ntwo'");
+}
+
+#[test]
+fn mirrors_zle_multiline_input_without_treating_later_lines_as_completion() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07echo one\x1b]133;S;lines=2\x07\r\necho two");
+
+    let snapshot = engine.semantic_snapshot();
+    let FeedItem::Command(editing) = snapshot.items.last().unwrap() else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "echo one\necho two");
+    assert_eq!(editing.cursor_offset, Some(17));
+    assert!(editing.output.is_empty());
+}
+
+#[test]
+fn preserves_blank_lines_between_continuation_inputs() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(
+        b"\x1b]133;A\x07$ \x1b]133;B\x07one\r\n\x1b]133;P;k=c\x07> \x1b]133;B\x07\r\n\x1b]133;P;k=c\x07> \x1b]133;B\x07three",
+    );
+
+    let snapshot = engine.semantic_snapshot();
+    let FeedItem::Command(editing) = snapshot.items.last().unwrap() else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "one\n\nthree");
+}
+
+#[test]
+fn mirrors_unicode_editing() {
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed("\u{1b}]133;A\u{7}$ \u{1b}]133;B\u{7}echo héllo 界".as_bytes());
+
+    let shitty_lib::blocks::FeedItem::Command(editing) = &engine.semantic_snapshot().items[0]
+    else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "echo héllo 界");
+}
+
+#[test]
+fn captures_submitted_text_after_the_cursor_position() {
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07printf hi\x1b[D\x1b[D\x1b[D");
+
+    engine.feed(b"\x1b]133;C\x07\r\n");
+
+    let shitty_lib::blocks::FeedItem::Command(running) = &engine.semantic_snapshot().items[0]
+    else {
+        panic!("expected a running command");
+    };
+    assert_eq!(running.command, "printf hi");
+
+    engine.feed(b"hi\r\n\x1b]133;D;0\x07");
+    assert_eq!(engine.completed_blocks()[0].command, "printf hi");
+}
+
+#[test]
+fn streams_running_output_before_completion() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07seq 1 3\x1b]133;C\x07\r\nline-1\r\n");
+
+    let FeedItem::Command(running) = &engine.semantic_snapshot().items[0] else {
+        panic!("expected a running command");
+    };
+    assert_eq!(running.phase, shitty_lib::blocks::Phase::Running);
+    assert_eq!(running.output, ["line-1"]);
+
+    engine.feed(b"line-2\r\n");
+    let FeedItem::Command(running) = &engine.semantic_snapshot().items[0] else {
+        panic!("expected a running command");
+    };
+    assert_eq!(running.output, ["line-1", "line-2"]);
+
+    engine.feed(b"line-3\r\n\x1b]133;D;0\x07");
+    assert_eq!(
+        engine.completed_blocks()[0].output,
+        ["line-1", "line-2", "line-3"]
+    );
+}
+
+#[test]
+fn keeps_one_identity_through_completion_and_starts_the_next_editing_block() {
+    use shitty_lib::blocks::{FeedItem, Phase};
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07echo hi");
+    let editing = match &engine.semantic_snapshot().items[0] {
+        FeedItem::Command(block) => block.id,
+        FeedItem::ShellOutput(_) => panic!("expected a command"),
+    };
+
+    engine.feed(b"\x1b]133;C\x07\r\nhi\r\n\x1b]133;D;0\x07");
+    let FeedItem::Command(completed) = &engine.semantic_snapshot().items[0] else {
+        panic!("expected a completed command");
+    };
+    assert_eq!(completed.id, editing);
+    assert_eq!(completed.phase, Phase::Completed);
+    assert_eq!(completed.exit_status, Some(0));
+
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+    let items = &engine.semantic_snapshot().items;
+    assert_eq!(items.len(), 2);
+    let FeedItem::Command(next) = &items[1] else {
+        panic!("expected the next editing command");
+    };
+    assert_ne!(next.id, editing);
+    assert_eq!(next.phase, Phase::Editing);
+}
+
+#[test]
+fn alternate_screen_contents_never_enter_the_running_item() {
+    use shitty_lib::blocks::{FeedItem, Phase};
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(
+        b"\x1b]133;A\x07$ \x1b]133;B\x07nvim\x1b]133;C\x07\r\nbefore\r\n\x1b[?1049hALT SCREEN",
+    );
+
+    let FeedItem::Command(running) = &engine.semantic_snapshot().items[0] else {
+        panic!("expected a running command");
+    };
+    assert_eq!(running.phase, Phase::Running);
+    assert!(
+        running
+            .output
+            .iter()
+            .all(|line| !line.contains("ALT SCREEN"))
+    );
+    assert!(running.output.is_empty());
+
+    engine.feed(b"\x1b[?1049lafter\r\n\x1b]133;D;0\x07");
+    let output = &engine.completed_blocks()[0].output;
+    assert!(output.iter().any(|line| line.contains("before")));
+    assert!(output.iter().any(|line| line.contains("after")));
+    assert!(output.iter().all(|line| !line.contains("ALT SCREEN")));
+}
+
+#[test]
+fn repeated_prompt_markers_do_not_duplicate_the_editing_block() {
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;A\x07$ \x1b]133;B\x07");
+
+    let items = &engine.semantic_snapshot().items;
+    assert_eq!(items.len(), 1);
+}
+
+#[test]
+fn command_start_without_prompt_or_input_still_starts_a_block() {
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;C\x07\r\nhi\r\n\x1b]133;D;0\x07");
+
+    let blocks = engine.completed_blocks();
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].command, "");
+    // Without any integrated prompt the output region is not selectable
+    // through Ghostty semantics; the bytes remain recoverable in Terminal.
+    assert!(blocks[0].output.is_empty());
+}
+
+#[test]
+fn command_finished_without_a_running_command_is_ignored() {
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;D;0\x07");
+
+    let snapshot = engine.semantic_snapshot();
+    assert!(snapshot.items.is_empty());
+    assert!(engine.completed_blocks().is_empty());
+}
+
+#[test]
+fn startup_output_becomes_a_shell_output_item_at_the_first_prompt() {
+    use shitty_lib::blocks::{FeedItem, Integration, Phase};
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"Welcome to Ubuntu\r\n");
+    assert_eq!(engine.semantic_snapshot().integration, Integration::Pending);
+
+    engine.feed(b"\x1b]133;A\x07$ ");
+
+    let snapshot = engine.semantic_snapshot();
+    assert_eq!(snapshot.integration, Integration::Active);
+    let FeedItem::ShellOutput(startup) = &snapshot.items[0] else {
+        panic!("expected startup shell output first");
+    };
+    assert!(
+        startup
+            .output
+            .iter()
+            .any(|line| line == "Welcome to Ubuntu")
+    );
+    let FeedItem::Command(editing) = &snapshot.items[1] else {
+        panic!("expected the editing command after startup output");
+    };
+    assert_eq!(editing.phase, Phase::Editing);
+}
+
+#[test]
+fn background_output_after_completion_becomes_a_shell_output_item() {
+    use shitty_lib::blocks::{FeedItem, Phase};
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(
+        b"\x1b]133;A\x07$ \x1b]133;B\x07echo first\x1b]133;C\x07\r\nfirst\r\n\x1b]133;D;0\x07",
+    );
+    engine.feed(b"job done\r\n");
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+
+    let items = &engine.semantic_snapshot().items;
+    assert_eq!(items.len(), 3);
+    let FeedItem::Command(completed) = &items[0] else {
+        panic!("expected the completed command first");
+    };
+    assert_eq!(completed.phase, Phase::Completed);
+    let FeedItem::ShellOutput(background) = &items[1] else {
+        panic!("expected background shell output second");
+    };
+    assert!(background.output.iter().any(|line| line == "job done"));
+    let FeedItem::Command(editing) = &items[2] else {
+        panic!("expected the next editing command");
+    };
+    assert_eq!(editing.phase, Phase::Editing);
+}
+
+#[test]
+fn cleared_primary_screen_during_execution_clears_running_output() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07clear\x1b]133;C\x07\r\nold\r\n");
+    engine.feed(b"\x1b[2J\x1b[H");
+
+    let FeedItem::Command(running) = &engine.semantic_snapshot().items[0] else {
+        panic!("expected a running command");
+    };
+    assert!(running.output.is_empty());
+}
+
+#[test]
+fn resize_reflow_keeps_the_editing_mirror_joined() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(8, 6, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07abcdefghijk");
+
+    engine.resize(6, 6, 8, 16).unwrap();
+
+    let FeedItem::Command(editing) = &engine.semantic_snapshot().items[0] else {
+        panic!("expected an editing command");
+    };
+    assert_eq!(editing.command, "abcdefghijk");
+}
+
+#[test]
+fn does_not_resurrect_a_completed_block_when_the_next_prompt_repeats() {
+    use shitty_lib::blocks::FeedItem;
+
+    let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
+    engine
+        .feed(b"\x1b]133;A\x07$ \x1b]133;B\x07true\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+
+    let items = &engine.semantic_snapshot().items;
+    assert_eq!(items.len(), 2);
+    let FeedItem::Command(completed) = &items[0] else {
+        panic!("expected the completed command");
+    };
+    assert_eq!(completed.exit_status, Some(0));
+    let FeedItem::Command(editing) = &items[1] else {
+        panic!("expected the editing command");
+    };
+    assert_ne!(editing.id, completed.id);
 }

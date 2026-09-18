@@ -1,22 +1,22 @@
 # Terminal renderer invariants
 
-Adapted from the huevish render invariants, retargeted to shitty's
-canvas grid renderer and completed-command DOM renderer.
+Adapted from the huevish render invariants, retargeted to shitty's rigid
+Canvas renderer and ShittyUI conversation DOM.
 
 ## Render layers
 
-1. **Text grid** — canvas cells derived from decoded snapshots
-2. **Cursor** — visibility/position from the snapshot header
-3. **Block DOM** (M2) — reflowable logical lines, never for alt screen
+1. **ShittyUI conversation DOM** — integrated primary-screen shell output,
+   including editing, running and completed blocks
+2. **Rigid text grid** — Canvas cells for Terminal, compatibility and alternate
+   screen
+3. **Cursor** — visible only with the rigid grid and derived from its snapshot
 4. **Debug/perf overlay** — renderer metrics behind feature flags
 
 ## Render phases
 
-Every paint follows the same phases:
-
-1. snapshot decode
-2. viewport render-model derivation (runs, spans)
-3. paint/commit
+Rigid-grid paints follow snapshot decode, render-model derivation and Canvas
+paint. ShittyUI commits a versioned semantic snapshot supplied by Rust and
+never derives command lifecycle from decoded grid cells in React.
 
 ## Hot-path rules
 
@@ -34,9 +34,9 @@ Every paint follows the same phases:
 
 ## Font metrics
 
-- The rigid grid and completed ShittyUI commands use the bundled CaskaydiaMono
-  Nerd Font Mono family. Preserve the complete private-use glyph set and regular, bold,
-  italic and bold-italic faces.
+- The rigid grid and ShittyUI conversation use the bundled CaskaydiaMono Nerd
+  Font Mono family. Preserve the complete private-use glyph set and regular,
+  bold, italic and bold-italic faces.
 - Settle font loading before the first Canvas measurement so the remote PTY and
   renderer agree on cell dimensions. A stalled or failed WebView font load must
   fall back after a bounded wait rather than block terminal access.
@@ -50,12 +50,14 @@ Every paint follows the same phases:
   frames.
 - A vertical grid drag sends row deltas to Ghostty. A tap activates terminal
   input, and movement beyond the tap threshold must not summon Gboard.
-- Remote mouse tracking takes precedence over local grid scrolling. Completed
-  ShittyUI commands own their bounded React scroll container independently.
+- Remote mouse tracking takes precedence over local grid scrolling. The
+  full-height ShittyUI conversation owns its React scroll container
+  independently.
 - The ShittyUI/Terminal selector changes presentation only. Rust continues to
-  collect bounded immutable command objects, while Terminal exposes Ghostty's
-  complete viewport and classic scrollback. Alternate screen always presents
-  the rigid terminal regardless of the selected primary-screen mode.
+  collect a bounded semantic feed with one mutable editing/running command and
+  immutable completed commands, while Terminal exposes Ghostty's complete
+  viewport and classic scrollback. Alternate screen always presents the rigid
+  terminal regardless of the selected primary-screen mode.
 - The horizontal mode gesture is limited to the header. Do not claim content or
   Android edge gestures needed by terminal scrolling, remote mouse input,
   selection, system navigation or transient system bars.
@@ -67,12 +69,19 @@ Every paint follows the same phases:
 - Settings overlays the terminal instead of resizing it. Only changing top-bar
   visibility resizes Ghostty and the remote PTY.
 - Sending key, text or paste input returns classic scrollback to live output.
-- Rust, not React, owns OSC 133 lifecycle state and immutable block storage.
-  Observation is byte-transparent: every original host byte reaches Ghostty.
-- Completed ShittyUI commands contain Ghostty-derived logical primary-screen
-  output. Alternate-screen cells never enter a command object; when zsh
-  integration is disabled or unavailable, the untouched login shell retains
-  the complete classic viewport and scrollback.
+- Rust, not React, owns OSC 133 lifecycle state, mutable active capture and
+  immutable completed storage. Observation is byte-transparent: every original
+  host byte reaches Ghostty.
+- Integrated ShittyUI presents editing, running and completed primary-screen
+  blocks as one conversation and does not visibly present Canvas underneath.
+  Ghostty remains active and correctly sized even while its Canvas is hidden.
+- ShittyUI blocks contain Ghostty-derived logical primary-screen output.
+  Alternate-screen cells never enter a command object; when zsh integration is
+  disabled or unavailable, the untouched login shell retains the complete
+  classic viewport and scrollback.
+- Feed scrolling has explicit following and inspecting states. New output must
+  not move a user who is inspecting history; jump-to-live and terminal input
+  deliberately resume following.
 
 ## Android IME sizing
 
@@ -82,8 +91,9 @@ Every paint follows the same phases:
 - Android edge-to-edge mode hides only the status bar and permits transient
   system-swipe reveal. Do not hide the navigation bars or IME: the bottom key
   bar and Gboard must retain their system-owned interaction regions.
-- Grid changes resize Ghostty and the remote PTY immediately. Concurrent IME
-  animation updates are serialized and retain only the latest pending size.
+- Workspace size changes resize Ghostty and the remote PTY immediately, even
+  when ShittyUI hides the Canvas. Concurrent IME animation updates are
+  serialized and retain only the latest pending size.
 - Keep the hidden textarea at the bottom of the visible app shell. Do not chase
   the terminal cursor with DOM positioning or scroll the Canvas to compensate
   for a stale PTY size (see `docs/learnings/android-ime.md`).

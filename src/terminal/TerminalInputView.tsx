@@ -23,6 +23,7 @@ interface TerminalInputProps {
   disabled: boolean;
   onKey: (input: KeyInput) => void;
   onText: (text: string) => void;
+  onNewline: () => void;
   onPaste: (text: string) => void;
 }
 
@@ -31,7 +32,7 @@ const MAX_MIRROR_CODEPOINTS = 1024;
 export const TerminalInput = forwardRef<
   TerminalInputHandle,
   TerminalInputProps
->(function TerminalInput({ disabled, onKey, onText, onPaste }, ref) {
+>(function TerminalInput({ disabled, onKey, onText, onNewline, onPaste }, ref) {
   const textarea = useRef<HTMLTextAreaElement | null>(null);
   const mirror = useRef("");
   const composing = useRef(false);
@@ -55,7 +56,11 @@ export const TerminalInput = forwardRef<
       onKey(makeKeyInput("backspace"));
     }
     if (edit.inserted !== "") {
-      onText(edit.inserted.replaceAll("\n", "\r"));
+      if (/\r|\n/u.test(edit.inserted)) {
+        onPaste(edit.inserted.replaceAll(/\r\n?|\n/gu, "\n"));
+      } else {
+        onText(edit.inserted);
+      }
     }
     mirror.current = next;
     if (Array.from(next).length > MAX_MIRROR_CODEPOINTS) resetMirror();
@@ -75,7 +80,11 @@ export const TerminalInput = forwardRef<
     );
     if (!input) return;
     event.preventDefault();
-    onKey(input);
+    if (input.code.kind === "enter") {
+      if (!released) onNewline();
+    } else {
+      onKey(input);
+    }
     resetMirror();
   };
 

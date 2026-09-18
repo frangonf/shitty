@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::blocks::CommandBlock;
+use crate::blocks::ShittyUiSnapshot;
 use crate::engine::actor::{ActorError, TerminalActor, TerminalHandle};
 use crate::engine::ghostty::{KeyInput, MouseInput, ViewportScroll};
 use crate::engine::snapshot::MAX_DIM;
@@ -123,11 +123,11 @@ impl SessionManager {
             .map_err(Into::into)
     }
 
-    pub async fn blocks(&self, session_id: u64) -> Result<Vec<CommandBlock>, ManagerError> {
+    pub async fn ui_snapshot(&self, session_id: u64) -> Result<ShittyUiSnapshot, ManagerError> {
         self.entry(session_id)
             .await?
             .terminal
-            .blocks()
+            .semantic_snapshot()
             .await
             .map_err(Into::into)
     }

@@ -32,6 +32,26 @@ fn observes_chunked_markers_without_rewriting_the_host_bytes() {
 }
 
 #[test]
+fn observes_continuation_prompt_boundaries() {
+    let mut observer = OscObserver::new();
+
+    let events = observer
+        .observe(b"\x1b]133;P;k=c\x07> \x1b]133;B\x07\x1b]133;S;lines=2\x07")
+        .into_iter()
+        .map(|event| event.event)
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        events,
+        [
+            SemanticEvent::ContinuationStart,
+            SemanticEvent::PromptInput,
+            SemanticEvent::InputLineCount { count: 2 },
+        ]
+    );
+}
+
+#[test]
 fn drops_oversized_payloads_and_recovers_at_the_next_sequence() {
     let mut observer = OscObserver::new();
     let mut bytes = b"\x1b]133;".to_vec();

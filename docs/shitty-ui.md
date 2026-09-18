@@ -17,14 +17,15 @@ mobile command workspace built on trustworthy shell and terminal semantics.
 
 ## Product principles
 
-1. **Commands are objects.** Completed commands have stable identity and clear
-   command, output, directory and status boundaries.
+1. **Commands are objects.** Editing, running and completed commands keep
+   stable identity with clear command, output, directory and status boundaries.
 2. **Output is useful material.** ShittyUI output must become easy to select,
    copy, navigate, collapse and reuse instead of remaining a passive picture.
 3. **The live shell stays live.** The active command remains a real terminal;
    ShittyUI must not introduce a second editable shell model.
 4. **Terminal correctness wins.** Host bytes still reach Ghostty unchanged.
-   Rust owns shell semantics and immutable history; React only presents it.
+   Rust owns shell semantics, mutable active capture and immutable history;
+   React only presents them.
 5. **TUIs stay terminals.** Alternate-screen applications always use the rigid
    Canvas grid and never become ShittyUI history.
 6. **Compatibility is explicit.** Terminal presentation and untouched-shell
@@ -50,21 +51,25 @@ uses classic Terminal behavior.
 
 ## Current and next experience
 
-The current implementation provides bounded, immutable, reflowable completed
-commands alongside the live terminal, with reversible ShittyUI/Terminal
-presentation. Physical Motorola and Gboard acceptance is complete and current
-real-world performance is satisfactory.
+The current implementation provides the full-height conversation workspace.
+Editing, running and completed commands share one chronological DOM feed,
+output streams into the running command and the remote zsh prompt appears as a
+shell-owned composer. The primary-screen Canvas stays measured but hidden in
+integrated ShittyUI and remains the complete Terminal, alternate-screen and
+compatibility presentation.
 
-The next milestone makes those command objects interactive:
+The interaction layer includes touch selection and copy, collapse, safe command
+reuse, multiline composition, explicit Tab-completion choices and native zsh
+autosuggestions. Send always executes zsh's current buffer; Right Arrow remains
+the explicit suggestion-acceptance action. Native touch scrolling handles
+history, with one contextual jump-to-latest/new-output affordance while
+inspecting. The complete contract and remaining physical Motorola/Gboard
+acceptance checklist are specified in
+[shitty-ui-conversation.md](shitty-ui-conversation.md).
 
-1. touch-friendly selection and copy for commands, output and whole results;
-2. focused previous/next command navigation and an immediate jump to the live
-   prompt;
-3. command reuse by placing an old command into the live prompt for editing,
-   never by executing it automatically.
-
-Synthetic performance work and broad SSH expansion are deferred until actual
-usage identifies a bottleneck or the ShittyUI MVP is proven.
+Synthetic performance work and broad SSH expansion remain deferred until
+physical acceptance proves the ShittyUI MVP or measured usage identifies a
+bottleneck.
 
 ## Non-goals
 

@@ -5,7 +5,7 @@ use std::thread::JoinHandle;
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::blocks::CommandBlock;
+use crate::blocks::ShittyUiSnapshot;
 
 use super::ghostty::{EngineEffect, GhosttyEngine, KeyInput, MouseInput, ViewportScroll};
 
@@ -15,7 +15,9 @@ const EVENT_CAPACITY: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalEvent {
     FrameReady,
-    BlocksChanged,
+    /// Payload-free, coalesced notice that the semantic snapshot changed.
+    /// The frontend pulls the latest state; at most one notice is in flight.
+    ShittyUiRevision,
     TransportWrite(Vec<u8>),
     WindowChange {
         rows: u16,
@@ -64,7 +66,7 @@ enum TerminalCommand {
         reply: Reply<()>,
     },
     Frame(Reply<Vec<u8>>),
-    Blocks(Reply<Vec<CommandBlock>>),
+    Semantic(Reply<ShittyUiSnapshot>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -177,8 +179,8 @@ impl TerminalActor {
         self.handle.frame().await
     }
 
-    pub async fn blocks(&self) -> Result<Vec<CommandBlock>, ActorError> {
-        self.handle.blocks().await
+    pub async fn semantic_snapshot(&self) -> Result<ShittyUiSnapshot, ActorError> {
+        self.handle.semantic_snapshot().await
     }
 
     pub async fn next_event(&mut self) -> Option<TerminalEvent> {
@@ -278,9 +280,9 @@ impl TerminalHandle {
         receive_reply(receive).await
     }
 
-    pub async fn blocks(&self) -> Result<Vec<CommandBlock>, ActorError> {
+    pub async fn semantic_snapshot(&self) -> Result<ShittyUiSnapshot, ActorError> {
         let (reply, receive) = oneshot::channel();
-        self.send(TerminalCommand::Blocks(reply)).await?;
+        self.send(TerminalCommand::Semantic(reply)).await?;
         receive_reply(receive).await
     }
 
@@ -324,18 +326,25 @@ fn run(
     events: mpsc::Sender<TerminalEvent>,
 ) {
     let mut frame_notified = false;
-    let mut blocks_revision = engine.blocks_revision();
+    let mut ui_notified = false;
+    let mut ui_revision = engine.semantic_revision();
     while let Some(command) = commands.blocking_recv() {
         match command {
             TerminalCommand::Feed(bytes) => {
                 engine.feed(&bytes);
                 emit_effects(&engine, &events);
-                let next_blocks_revision = engine.blocks_revision();
-                if next_blocks_revision != blocks_revision {
-                    if events.blocking_send(TerminalEvent::BlocksChanged).is_err() {
-                        break;
+                let next_ui_revision = engine.semantic_revision();
+                if next_ui_revision != ui_revision {
+                    ui_revision = next_ui_revision;
+                    if !ui_notified {
+                        if events
+                            .blocking_send(TerminalEvent::ShittyUiRevision)
+                            .is_err()
+                        {
+                            break;
+                        }
+                        ui_notified = true;
                     }
-                    blocks_revision = next_blocks_revision;
                 }
                 if !frame_notified {
                     if events.blocking_send(TerminalEvent::FrameReady).is_err() {
@@ -428,8 +437,9 @@ fn run(
                 }
                 let _ = reply.send(result);
             }
-            TerminalCommand::Blocks(reply) => {
-                let _ = reply.send(Ok(engine.completed_blocks().to_vec()));
+            TerminalCommand::Semantic(reply) => {
+                let _ = reply.send(Ok(engine.semantic_snapshot()));
+                ui_notified = false;
             }
             TerminalCommand::Shutdown(reply) => {
                 let _ = reply.send(());

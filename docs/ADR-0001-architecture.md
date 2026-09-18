@@ -69,23 +69,27 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    text, paste and dimensions. Ghostty performs mode-aware byte encoding. A
    hidden textarea provides the Android IME implementation, with Gboard as the
    MVP keyboard target. Android uses `adjustNothing`, while the React app shell
-   tracks the visual viewport and derives the Ghostty/PTY grid from the resized
-   Canvas. A small native `InputConnection` plugin is permitted only if
+   tracks the visual viewport and derives the Ghostty/PTY grid from the measured
+   workspace even when ShittyUI does not visibly present Canvas. A small native
+   `InputConnection` plugin is permitted only if
    physical Gboard testing exposes WebView composition or deletion failures,
    because it would provide direct access to Android's committed, composing and
    surrounding-text edit operations.
-10. **Derive immutable completed commands from Ghostty for ShittyUI.** A named,
-    reversible zsh-first MVP policy launches instrumented zsh whenever it is
-    available, independent of the account's configured login shell, and emits
-    OSC 133 and OSC 7 from the first prompt. Rust tracks command/input/output
-    boundaries with Ghostty grid references, freezes unwrapped logical output
-    on completion, and serves bounded internal command-block history. React
-    presents completed commands as reflowable ShittyUI DOM; the live command
-    and alternate screen stay on Canvas2D. Missing zsh falls back to the
-    untouched login shell and classic Terminal path. The existing Bash
-    integration remains inactive for future shell selection. Shell start
+10. **Derive a full ShittyUI conversation from Ghostty.** A named, reversible
+    zsh-first MVP policy launches instrumented zsh whenever it is available,
+    independent of the account's configured login shell, and emits OSC 133 and
+    OSC 7 from the first prompt. Rust tracks command/input/output boundaries
+    with Ghostty grid references, exposes one stable editing/running command,
+    freezes unwrapped logical output on completion, and serves bounded semantic
+    history. React presents integrated primary-screen shell state as a
+    full-height, reflowable conversation; it does not own shell editing or parse
+    terminal bytes. Canvas remains visible for explicit Terminal mode,
+    alternate-screen applications and compatibility fallback. Missing zsh
+    starts the untouched login shell in Terminal presentation. The existing
+    Bash integration remains inactive for future shell selection. Shell start
     requests remain reply-free for compatibility with servers that close
-    channels on reply-requested starts.
+    channels on reply-requested starts. The detailed contract is specified in
+    [shitty-ui-conversation.md](shitty-ui-conversation.md).
 11. **Keep ShittyUI and Terminal presentation reversible.** The React header,
     its title-area swipe and the scrollable key-row settings control switch only
     primary-screen view. Rust keeps collecting bounded command objects in
@@ -140,7 +144,7 @@ pinned x86_64 Android emulator and the physical ARM64 target.
 - **M1 (complete):** Ghostty actor, snapshot v1, Canvas renderer, semantic
   keyboard/IME path, secure russh lifecycle and Android deployment.
 - **M2 (current MVP):** touch interaction, Gboard activation, classic Ghostty
-  scrollback, shell bootstrap, OSC 133 semantics, flat logical lines and a
-  reflowable ShittyUI renderer for primary-screen command output.
+  scrollback, shell bootstrap, OSC 133 semantics and the full-height ShittyUI
+  conversation workspace for integrated primary-screen shell work.
 - **Post-MVP:** widgets, agent integration, Kitty images, mosh, further SSH
   connection work and multi-session UX.

@@ -28,7 +28,10 @@ use libghostty_vt::terminal::{
 };
 use libghostty_vt::{Error, RenderState, Terminal, TerminalOptions};
 
-use crate::blocks::{BlockStore, CommandBlock};
+use crate::blocks::{
+    BlockStore, CommandBlock, FeedItem, Integration, Phase, SNAPSHOT_VERSION, ShittyUiSnapshot,
+    bounded_command, bounded_output,
+};
 use crate::osc::{OscObserver, SemanticEvent};
 
 use super::snapshot::{
@@ -41,6 +44,9 @@ use super::snapshot::{
 
 const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
 const MAX_METADATA_BYTES: usize = 1024;
+const MAX_LIVE_COMPLETION_LINES: usize = 100;
+const MAX_ZLE_INPUT_LINES: usize = 4096;
+const COMPLETION_TRUNCATION_LINE: &str = "… completion list truncated …";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineEffect {
@@ -149,16 +155,36 @@ impl EffectQueue {
     }
 }
 
+#[derive(Debug)]
+struct FormattedInput {
+    command: String,
+    cursor_offset: usize,
+    completion: Vec<String>,
+    completion_truncated: bool,
+}
+
 enum SemanticCapture {
     Idle,
     Input {
-        start: TrackedGridRef,
+        starts: Vec<TrackedGridRef>,
+        continuation_pending: bool,
+        line_count: usize,
     },
     Executing {
         output_start: TrackedGridRef,
         command: String,
+        command_truncated: bool,
         working_directory: Option<String>,
     },
+}
+
+/// Engine-owned mutable block. Its identity is reserved at the first prompt
+/// and survives editing, running and completion; only the store owns completed
+/// items and eviction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ActiveBlock {
+    id: u64,
+    phase: Phase,
 }
 
 pub struct GhosttyEngine {
@@ -172,7 +198,14 @@ pub struct GhosttyEngine {
     size: Rc<ValueCell<SizeReportSize>>,
     observer: OscObserver,
     capture: SemanticCapture,
+    completion_requested: bool,
+    active: Option<ActiveBlock>,
     blocks: BlockStore,
+    semantic_revision: u64,
+    integration: Integration,
+    /// Grid reference marking the start of primary-screen output that has not
+    /// yet been attributed to a command or a shell output item.
+    shell_anchor: Option<TrackedGridRef>,
     sequence: u64,
 }
 
@@ -264,6 +297,9 @@ impl GhosttyEngine {
                 })
             })?;
 
+        let shell_anchor = terminal
+            .track_grid_ref(Point::Active(PointCoordinate { x: 0, y: 0 }))
+            .ok();
         Ok(Self {
             terminal,
             render_state: RenderState::new()?,
@@ -275,7 +311,12 @@ impl GhosttyEngine {
             size,
             observer: OscObserver::new(),
             capture: SemanticCapture::Idle,
+            completion_requested: false,
+            active: None,
             blocks: BlockStore::default(),
+            semantic_revision: 0,
+            integration: Integration::Pending,
+            shell_anchor,
             sequence: 0,
         })
     }
@@ -289,59 +330,250 @@ impl GhosttyEngine {
             offset = observed.end;
         }
         self.terminal.vt_write(&bytes[offset..]);
+        self.semantic_revision = self.semantic_revision.wrapping_add(1);
     }
 
     #[must_use]
-    pub fn completed_blocks(&self) -> &[CommandBlock] {
+    pub fn completed_blocks(&self) -> Vec<&CommandBlock> {
         self.blocks.completed()
     }
 
     #[must_use]
-    pub fn blocks_revision(&self) -> u64 {
-        self.blocks.revision()
+    pub fn semantic_revision(&self) -> u64 {
+        self.semantic_revision
+    }
+
+    /// The versioned semantic projection the frontend renders. The active
+    /// block is appended after stored completed items; the store owns their
+    /// bounded, immutable history.
+    #[must_use]
+    pub fn semantic_snapshot(&self) -> ShittyUiSnapshot {
+        let mut items: Vec<FeedItem> = self.blocks.items().to_vec();
+        if let Some(item) = self.active_feed_item() {
+            items.push(item);
+        }
+        ShittyUiSnapshot {
+            version: SNAPSHOT_VERSION,
+            revision: self.semantic_revision,
+            integration: self.integration,
+            items,
+        }
+    }
+
+    /// Derives the active editing/running block on pull. Completed immutability
+    /// lives in the store; the active block is re-derived from live grid
+    /// semantics, so it may only ever change while it is mutable.
+    fn active_feed_item(&self) -> Option<FeedItem> {
+        let active = self.active.as_ref()?;
+        match &self.capture {
+            SemanticCapture::Input {
+                starts, line_count, ..
+            } => {
+                let Some(input) = self.format_command_input(starts, *line_count) else {
+                    return Some(FeedItem::Command(CommandBlock {
+                        id: active.id,
+                        phase: Phase::Editing,
+                        command: String::new(),
+                        cursor_offset: Some(0),
+                        output: Vec::new(),
+                        working_directory: None,
+                        exit_status: None,
+                        command_truncated: false,
+                        output_truncated: false,
+                    }));
+                };
+                let (command, command_truncated) = bounded_command(input.command);
+                let cursor_offset = Some(input.cursor_offset.min(command.chars().count()));
+                let (completion, bounded_completion) = bounded_output(input.completion);
+                let output_truncated = input.completion_truncated || bounded_completion;
+                Some(FeedItem::Command(CommandBlock {
+                    id: active.id,
+                    phase: Phase::Editing,
+                    command,
+                    cursor_offset,
+                    output: completion,
+                    working_directory: None,
+                    exit_status: None,
+                    command_truncated,
+                    output_truncated,
+                }))
+            }
+            SemanticCapture::Executing {
+                output_start,
+                command,
+                command_truncated,
+                working_directory,
+            } => {
+                // Alternate-screen cells never enter the feed, even while the
+                // command that launched the TUI is still running.
+                let (output, output_truncated) =
+                    if self.terminal.active_screen().ok() == Some(Screen::Primary) {
+                        self.format_command_output(output_start)
+                            .map(|text| bounded_output(logical_lines(&text)))
+                            .unwrap_or_default()
+                    } else {
+                        (Vec::new(), false)
+                    };
+                Some(FeedItem::Command(CommandBlock {
+                    id: active.id,
+                    phase: Phase::Running,
+                    command: command.clone(),
+                    cursor_offset: None,
+                    output,
+                    working_directory: working_directory.clone(),
+                    exit_status: None,
+                    command_truncated: *command_truncated,
+                    output_truncated,
+                }))
+            }
+            SemanticCapture::Idle => Some(FeedItem::Command(CommandBlock {
+                id: active.id,
+                phase: Phase::Editing,
+                command: String::new(),
+                cursor_offset: Some(0),
+                output: Vec::new(),
+                working_directory: None,
+                exit_status: None,
+                command_truncated: false,
+                output_truncated: false,
+            })),
+        }
     }
 
     fn handle_semantic_event(&mut self, event: SemanticEvent) {
         match event {
-            SemanticEvent::PromptStart => {
-                if !matches!(self.capture, SemanticCapture::Executing { .. }) {
-                    self.capture = SemanticCapture::Idle;
-                }
-            }
-            SemanticEvent::PromptInput => {
-                if matches!(self.capture, SemanticCapture::Idle)
-                    && let Some(start) = self.track_cursor()
-                {
-                    self.capture = SemanticCapture::Input { start };
-                }
-            }
-            SemanticEvent::CommandStart => {
-                if matches!(self.capture, SemanticCapture::Executing { .. }) {
-                    self.finish_execution(None);
-                }
-                let previous = std::mem::replace(&mut self.capture, SemanticCapture::Idle);
-                let command = match previous {
-                    SemanticCapture::Input { start } => self
-                        .format_command_input(&start)
-                        .unwrap_or_default()
-                        .trim_end()
-                        .to_owned(),
-                    SemanticCapture::Idle | SemanticCapture::Executing { .. } => String::new(),
-                };
-                let Some(output_start) = self.track_cursor() else {
-                    return;
-                };
-                let working_directory = self.terminal.pwd().ok().and_then(decode_working_directory);
-                self.capture = SemanticCapture::Executing {
-                    output_start,
-                    command,
-                    working_directory,
-                };
-            }
-            SemanticEvent::CommandFinished { exit_status } => {
-                self.finish_execution(exit_status);
-            }
+            SemanticEvent::PromptStart => self.handle_prompt_start(),
+            SemanticEvent::ContinuationStart => self.handle_continuation_start(),
+            SemanticEvent::PromptInput => self.handle_prompt_input(),
+            SemanticEvent::InputLineCount { count } => self.handle_input_line_count(count),
+            SemanticEvent::CommandStart => self.handle_command_start(),
+            SemanticEvent::CommandFinished { exit_status } => self.finish_execution(exit_status),
         }
+    }
+
+    fn handle_prompt_start(&mut self) {
+        self.completion_requested = false;
+        if matches!(self.capture, SemanticCapture::Executing { .. }) {
+            // Nested or repeated prompt marker while a command runs: the
+            // executing block keeps its identity and output region.
+            return;
+        }
+        self.capture = SemanticCapture::Idle;
+        // Startup and unattributed primary output since the last boundary
+        // becomes a bounded shell output item; never silently dropped.
+        let anchor = self.shell_anchor.take();
+        if let Some(anchor) = anchor {
+            self.freeze_unattributed_output(&anchor);
+        }
+        self.shell_anchor = self.track_cursor();
+        self.integration = Integration::Active;
+        if self.active.is_none() {
+            let id = self.blocks.allocate_id();
+            self.active = Some(ActiveBlock {
+                id,
+                phase: Phase::Editing,
+            });
+        }
+    }
+
+    fn handle_continuation_start(&mut self) {
+        if let SemanticCapture::Input {
+            continuation_pending,
+            ..
+        } = &mut self.capture
+        {
+            *continuation_pending = true;
+        }
+    }
+
+    fn handle_input_line_count(&mut self, count: usize) {
+        if let SemanticCapture::Input { line_count, .. } = &mut self.capture {
+            *line_count = count.clamp(1, MAX_ZLE_INPUT_LINES);
+        }
+    }
+
+    fn handle_prompt_input(&mut self) {
+        if matches!(self.capture, SemanticCapture::Executing { .. }) {
+            return;
+        }
+        let Some(start) = self.track_cursor() else {
+            return;
+        };
+        match &mut self.capture {
+            SemanticCapture::Idle => {
+                self.capture = SemanticCapture::Input {
+                    starts: vec![start],
+                    continuation_pending: false,
+                    line_count: 1,
+                };
+            }
+            SemanticCapture::Input {
+                starts,
+                continuation_pending,
+                line_count,
+            } => {
+                if !*continuation_pending {
+                    starts.clear();
+                    *line_count = 1;
+                }
+                starts.push(start);
+                *line_count = (*line_count).max(starts.len());
+                *continuation_pending = false;
+            }
+            SemanticCapture::Executing { .. } => return,
+        }
+        if self.active.is_none() {
+            let id = self.blocks.allocate_id();
+            self.active = Some(ActiveBlock {
+                id,
+                phase: Phase::Editing,
+            });
+        }
+    }
+
+    fn handle_command_start(&mut self) {
+        self.completion_requested = false;
+        if matches!(self.capture, SemanticCapture::Executing { .. }) {
+            // A repeated C freezes the previous block with unknown status
+            // before recovery starts the next one.
+            self.finish_execution(None);
+        }
+        let previous = std::mem::replace(&mut self.capture, SemanticCapture::Idle);
+        let command = match previous {
+            SemanticCapture::Input {
+                starts, line_count, ..
+            } => self
+                .format_command_input(&starts, line_count)
+                .map(|input| input.command.trim_end().to_owned())
+                .unwrap_or_default(),
+            SemanticCapture::Idle | SemanticCapture::Executing { .. } => String::new(),
+        };
+        // Background output received while zsh was at the prompt belongs to
+        // the feed, not to the command about to start.
+        let anchor = self.shell_anchor.take();
+        if let Some(anchor) = anchor {
+            self.freeze_unattributed_output(&anchor);
+        }
+        let Some(output_start) = self.track_cursor() else {
+            return;
+        };
+        let (command, command_truncated) = bounded_command(command);
+        let id = match self.active.take() {
+            Some(active) => active.id,
+            None => self.blocks.allocate_id(),
+        };
+        self.active = Some(ActiveBlock {
+            id,
+            phase: Phase::Running,
+        });
+        let working_directory = self.terminal.pwd().ok().and_then(decode_working_directory);
+        self.capture = SemanticCapture::Executing {
+            output_start,
+            command,
+            command_truncated,
+            working_directory,
+        };
+        self.shell_anchor = self.track_cursor();
     }
 
     fn finish_execution(&mut self, exit_status: Option<i32>) {
@@ -349,19 +581,51 @@ impl GhosttyEngine {
         let SemanticCapture::Executing {
             output_start,
             command,
+            command_truncated,
             working_directory,
         } = previous
         else {
             return;
         };
+        let Some(active) = self.active.take() else {
+            return;
+        };
+        // Alternate-screen cells never enter the feed. If completion arrives
+        // while the alternate screen is presented (recovery), the block still
+        // freezes with unknown status and safely empty output.
+        let output = if self.terminal.active_screen().ok() == Some(Screen::Primary) {
+            self.format_command_output(&output_start)
+                .map_or_else(Vec::new, |text| logical_lines(&text))
+        } else {
+            Vec::new()
+        };
+        self.blocks.push_completed(CommandBlock {
+            id: active.id,
+            phase: Phase::Completed,
+            command,
+            cursor_offset: None,
+            output,
+            working_directory,
+            exit_status,
+            command_truncated,
+            output_truncated: false,
+        });
+        self.shell_anchor = self.track_cursor();
+    }
+
+    /// Converts the unattributed primary region (anchor to cursor) into a
+    /// bounded shell output item when it contains real output cells.
+    fn freeze_unattributed_output(&mut self, anchor: &TrackedGridRef) {
         if self.terminal.active_screen().ok() != Some(Screen::Primary) {
             return;
         }
-        let output = self
-            .format_command_output(&output_start)
-            .map_or_else(Vec::new, |text| logical_lines(&text));
-        self.blocks
-            .push(command, output, working_directory, exit_status);
+        let Some(text) = self.format_command_output(anchor) else {
+            return;
+        };
+        let lines = logical_lines(&text);
+        if !lines.is_empty() {
+            let _ = self.blocks.push_shell_output(lines);
+        }
     }
 
     fn track_cursor(&self) -> Option<TrackedGridRef> {
@@ -376,78 +640,140 @@ impl GhosttyEngine {
         })
     }
 
-    fn format_command_input(&self, start: &TrackedGridRef) -> Option<String> {
-        let start = start.point(PointSpace::Screen).ok()??;
-        let end_ref = self
+    /// Separates the zsh buffer rows from tab completion rows. OSC 133 B marks
+    /// shell input starts, while the bounded ZLE line count covers literal
+    /// newlines inserted inside one editable buffer; soft wraps remain attached.
+    /// Extra input-tagged rows are exposed only after a local Tab request and
+    /// only when no text remains after the caret, because multiline zsh history
+    /// suggestions use the same terminal semantics.
+    fn format_command_input(
+        &self,
+        starts: &[TrackedGridRef],
+        line_count: usize,
+    ) -> Option<FormattedInput> {
+        let cols = self.terminal.cols().ok()?;
+        let rows = self.terminal.rows().ok()?;
+        let bottom_ref = self
+            .terminal
+            .grid_ref(Point::Active(PointCoordinate {
+                x: 0,
+                y: u32::from(rows.saturating_sub(1)),
+            }))
+            .ok()?;
+        let bottom = self
+            .terminal
+            .point_from_grid_ref(&bottom_ref, PointSpace::Screen)
+            .ok()??;
+        let cursor_ref = self
             .terminal
             .grid_ref(Point::Active(self.cursor_point()?))
             .ok()?;
-        let end = self
+        let cursor = self
             .terminal
-            .point_from_grid_ref(&end_ref, PointSpace::Screen)
+            .point_from_grid_ref(&cursor_ref, PointSpace::Screen)
             .ok()??;
-        if (start.y, start.x) > (end.y, end.x) {
-            return None;
-        }
-        let cols = self.terminal.cols().ok()?;
+        let starts: Vec<PointCoordinate> = starts
+            .iter()
+            .filter_map(|start| start.point(PointSpace::Screen).ok().flatten())
+            .collect();
+        let first_y = starts.iter().map(|start| start.y).min()?;
+
         let mut command = String::new();
-        let mut previous_input_row = false;
-        let mut previous_wrapped = false;
-        for y in start.y..=end.y {
-            let first_x = if y == start.y { start.x } else { 0 };
-            let last_x = if y == end.y {
-                end.x
-            } else {
-                cols.saturating_sub(1)
-            };
-            let mut row = String::new();
-            let mut previous_end = None;
-            for x in first_x..=last_x {
-                let grid_ref = self
+        let mut cursor_offset = None;
+        let mut command_rows = std::collections::HashSet::new();
+        let logical_line_count = line_count.max(starts.len()).min(MAX_ZLE_INPUT_LINES);
+        let mut next_implicit_y = starts.first()?.y;
+        for index in 0..logical_line_count {
+            if index > 0 {
+                command.push('\n');
+            }
+            let mut y = starts.get(index).map_or(next_implicit_y, |start| start.y);
+            loop {
+                command_rows.insert(y);
+                if y == cursor.y {
+                    let (prefix, _) = self.format_input_row(y, cursor.x)?;
+                    cursor_offset = Some(command.chars().count() + prefix.chars().count());
+                }
+                let (row, _) = self.format_input_row(y, cols)?;
+                command.push_str(&row);
+                let row_ref = self
                     .terminal
-                    .grid_ref(Point::Screen(PointCoordinate { x, y }))
+                    .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
                     .ok()?;
-                let cell = grid_ref.cell().ok()?;
-                if cell.semantic_content().ok() != Some(CellSemanticContent::Input)
-                    || cell.has_text().ok() != Some(true)
-                {
+                if !row_ref.row().ok()?.is_wrapped().ok()? || y >= bottom.y {
+                    break;
+                }
+                y = y.saturating_add(1);
+            }
+            next_implicit_y = y.saturating_add(1);
+        }
+
+        let command_length = command.chars().count();
+        let cursor_offset = cursor_offset.unwrap_or(command_length);
+        let mut completion = Vec::new();
+        let mut completion_truncated = false;
+        if self.completion_requested && cursor_offset >= command_length {
+            for y in first_y..=bottom.y {
+                if command_rows.contains(&y) {
                     continue;
                 }
-                if matches!(
-                    cell.wide().ok(),
-                    Some(CellWide::SpacerHead | CellWide::SpacerTail)
-                ) {
-                    continue;
+                let (row, has_input) = self.format_input_row(y, cols)?;
+                if has_input && !row.is_empty() {
+                    if completion.len() >= MAX_LIVE_COMPLETION_LINES {
+                        completion.push(COMPLETION_TRUNCATION_LINE.to_owned());
+                        completion_truncated = true;
+                        break;
+                    }
+                    completion.push(row);
                 }
-                if let Some(previous_end) = previous_end {
-                    row.extend(std::iter::repeat_n(
-                        ' ',
-                        usize::from(x.saturating_sub(previous_end)),
-                    ));
-                }
-                row.push_str(&grid_ref_text(&grid_ref)?);
-                previous_end = Some(x.saturating_add(
-                    if cell.wide().ok() == Some(CellWide::Wide) {
-                        2
-                    } else {
-                        1
-                    },
+            }
+        }
+        Some(FormattedInput {
+            command,
+            cursor_offset,
+            completion,
+            completion_truncated,
+        })
+    }
+
+    fn format_input_row(&self, y: u32, end_x: u16) -> Option<(String, bool)> {
+        let mut row = String::new();
+        let mut previous_end = None;
+        let mut has_input = false;
+        for x in 0..end_x {
+            let grid_ref = self
+                .terminal
+                .grid_ref(Point::Screen(PointCoordinate { x, y }))
+                .ok()?;
+            let cell = grid_ref.cell().ok()?;
+            if cell.semantic_content().ok() != Some(CellSemanticContent::Input)
+                || cell.has_text().ok() != Some(true)
+            {
+                continue;
+            }
+            if matches!(
+                cell.wide().ok(),
+                Some(CellWide::SpacerHead | CellWide::SpacerTail)
+            ) {
+                continue;
+            }
+            if let Some(previous_end) = previous_end {
+                row.extend(std::iter::repeat_n(
+                    ' ',
+                    usize::from(x.saturating_sub(previous_end)),
                 ));
             }
-            if !row.is_empty() {
-                if previous_input_row && !previous_wrapped {
-                    command.push('\n');
-                }
-                command.push_str(&row);
-                previous_input_row = true;
-            }
-            let row_ref = self
-                .terminal
-                .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
-                .ok()?;
-            previous_wrapped = row_ref.row().ok()?.is_wrapped().ok()?;
+            row.push_str(&grid_ref_text(&grid_ref)?);
+            previous_end = Some(
+                x.saturating_add(if cell.wide().ok() == Some(CellWide::Wide) {
+                    2
+                } else {
+                    1
+                }),
+            );
+            has_input = true;
         }
-        Some(command)
+        Some((row, has_input))
     }
 
     fn format_command_output(&self, start: &TrackedGridRef) -> Option<String> {
@@ -540,6 +866,9 @@ impl GhosttyEngine {
     }
 
     pub fn encode_key(&mut self, input: &KeyInput) -> Result<Vec<u8>, Error> {
+        if input.action != KeyAction::Release {
+            self.completion_requested = matches!(input.code, KeyCode::Tab);
+        }
         self.key_encoder.set_options_from_terminal(&self.terminal);
         let mut event = GhosttyKeyEvent::new()?;
         event
@@ -557,7 +886,8 @@ impl GhosttyEngine {
         Ok(output)
     }
 
-    pub fn encode_text(&self, text: &str) -> Vec<u8> {
+    pub fn encode_text(&mut self, text: &str) -> Vec<u8> {
+        self.completion_requested = false;
         text.as_bytes().to_vec()
     }
 
@@ -606,7 +936,8 @@ impl GhosttyEngine {
         Ok(output)
     }
 
-    pub fn encode_paste(&self, text: &str) -> Result<Vec<u8>, Error> {
+    pub fn encode_paste(&mut self, text: &str) -> Result<Vec<u8>, Error> {
+        self.completion_requested = false;
         let mut input = text.as_bytes().to_vec();
         let bracketed = self.terminal.mode(Mode::BRACKETED_PASTE)?;
         let mut output = vec![0; input.len() + 16];

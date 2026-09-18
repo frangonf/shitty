@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,6 +14,15 @@ import { join } from "node:path";
 import test from "node:test";
 
 const bootstrapPath = "bootstrap/zsh.zsh";
+
+await test("zsh integration installs a semantic multiline editor widget", () => {
+  const source = readFileSync(bootstrapPath, "utf8");
+
+  assert.match(source, /__shitty_insert_newline/);
+  assert.match(source, /line-pre-redraw __shitty_report_zle_state/);
+  assert.match(source, /133;S;lines=%d/);
+  assert.match(source, /bindkey -M (emacs|viins)/);
+});
 
 await test("zsh integration marks the first prompt and command lifecycle", () => {
   assert.ok(existsSync(bootstrapPath), `${bootstrapPath} must exist`);

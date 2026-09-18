@@ -124,7 +124,10 @@ pub enum SessionEvent {
         status: SessionStatus,
     },
     FrameReady,
-    BlocksChanged,
+    UiRevision,
+    ShittyUiAvailable {
+        available: bool,
+    },
     HostKeyPrompt {
         host: String,
         port: u16,
@@ -341,6 +344,13 @@ async fn run_connected(
             .await
             .map_err(display_error)?;
     }
+    send_event(
+        events,
+        SessionEvent::ShittyUiAvailable {
+            available: launch_zsh,
+        },
+    )
+    .await?;
     send_status(events, SessionStatus::Connected).await?;
 
     let mut exit_status = None;
@@ -368,7 +378,7 @@ async fn run_connected(
                 let Some(event) = event else { break };
                 match event {
                     TerminalEvent::FrameReady => send_event(events, SessionEvent::FrameReady).await?,
-                    TerminalEvent::BlocksChanged => send_event(events, SessionEvent::BlocksChanged).await?,
+                    TerminalEvent::ShittyUiRevision => send_event(events, SessionEvent::UiRevision).await?,
                     TerminalEvent::TransportWrite(bytes) => {
                         channel.data(bytes.as_slice()).await.map_err(display_error)?;
                     }
