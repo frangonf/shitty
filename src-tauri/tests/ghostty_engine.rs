@@ -373,6 +373,37 @@ fn reserves_an_editing_block_id_before_the_command_is_submitted() {
 }
 
 #[test]
+fn token_scoped_engine_ignores_untagged_agent_zones_while_a_command_runs() {
+    use shitty_lib::blocks::{FeedItem, Phase};
+
+    let mut engine = GhosttyEngine::with_token(40, 8, 100, "s3ss10n".to_owned()).unwrap();
+    engine.feed(b"\x1b]133;A;shitty=s3ss10n\x07$ ");
+    engine.feed(b"\x1b]133;B;shitty=s3ss10n\x07pi\r\n");
+    engine.feed(b"\x1b]133;C;shitty=s3ss10n\x07");
+
+    // Regular-mode Pi renders its own untagged OSC 133 zones on the primary screen.
+    engine.feed(b"\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07banner\r\n");
+
+    let snapshot = engine.semantic_snapshot();
+    assert_eq!(snapshot.items.len(), 1, "agent zones must not mint blocks");
+    let FeedItem::Command(running) = &snapshot.items[0] else {
+        panic!("expected the running command");
+    };
+    assert_eq!(running.phase, Phase::Running);
+    assert_eq!(running.command, "pi");
+
+    engine.feed(b"\x1b]133;D;0;shitty=s3ss10n\x07");
+    let snapshot = engine.semantic_snapshot();
+    assert_eq!(snapshot.items.len(), 1);
+    let FeedItem::Command(completed) = snapshot.items.last().unwrap() else {
+        panic!("expected a completed command");
+    };
+    assert_eq!(completed.phase, Phase::Completed);
+    assert_eq!(completed.command, "pi");
+    assert_eq!(completed.exit_status, Some(0));
+}
+
+#[test]
 fn mirrors_live_editing_after_the_prompt_enters_scrollback() {
     use shitty_lib::blocks::FeedItem;
 

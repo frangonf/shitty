@@ -24,6 +24,13 @@ await test("zsh integration installs a semantic multiline editor widget", () => 
   assert.match(source, /bindkey -M (emacs|viins)/);
 });
 
+await test("zsh integration scopes semantic markers to the session token", () => {
+  const source = readFileSync(bootstrapPath, "utf8");
+
+  assert.match(source, /SHITTY_OSC133_TOKEN/);
+  assert.match(source, /__SHITTY_OSC_TAG/);
+});
+
 await test("zsh integration marks the first prompt and command lifecycle", () => {
   assert.ok(existsSync(bootstrapPath), `${bootstrapPath} must exist`);
 
@@ -48,16 +55,25 @@ await test("zsh integration marks the first prompt and command lifecycle", () =>
         ZDOTDIR: integration,
         SHITTY_USER_ZDOTDIR: home,
         SHITTY_TEMP_ZDOTDIR: integration,
+        SHITTY_OSC133_TOKEN: "test-token",
       },
     });
     const output = `${result.stdout}${result.stderr}`;
 
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(output.split("\u001b]133;A\u0007").length - 1 >= 2);
-    assert.ok(output.split("\u001b]133;B\u0007").length - 1 >= 2);
-    assert.ok(output.includes("\u001b]133;C\u0007"));
-    assert.ok(output.includes("\u001b]133;P;k=c\u0007"));
-    assert.ok(output.includes("\u001b]133;D;1\u0007"));
+    assert.ok(
+      output.split("\u001b]133;A;shitty=test-token\u0007").length - 1 >= 2,
+    );
+    assert.ok(
+      output.split("\u001b]133;B;shitty=test-token\u0007").length - 1 >= 2,
+    );
+    assert.ok(output.includes("\u001b]133;C;shitty=test-token\u0007"));
+    assert.ok(output.includes("\u001b]133;P;k=c;shitty=test-token\u0007"));
+    assert.ok(output.includes("\u001b]133;D;1;shitty=test-token\u0007"));
+    assert.ok(!output.includes("\u001b]133;A\u0007"));
+    assert.ok(!output.includes("\u001b]133;B\u0007"));
+    assert.ok(!output.includes("\u001b]133;C\u0007"));
+    assert.ok(!output.includes("\u001b]133;D;1\u0007"));
     assert.ok(output.includes("\u001b]7;file://"));
     assert.ok(output.includes("/space%20%C3%A9\u0007"));
   } finally {

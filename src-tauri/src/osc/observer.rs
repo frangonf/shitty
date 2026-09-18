@@ -37,12 +37,28 @@ pub struct OscObserver {
     state: State,
     payload: Vec<u8>,
     overflowed: bool,
+    /// Session-scoped tag required on every semantic marker. `None` keeps the
+    /// untagged observer used by tests and local terminal harnesses.
+    token: Option<String>,
 }
 
 impl OscObserver {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Observes only markers tagged with `shitty=<token>`.
+    ///
+    /// Regular-mode Pi and other agent TUIs render their own untagged OSC 133
+    /// zones; requiring the integration token keeps those out of the shell
+    /// lifecycle without teaching the engine about any one program.
+    #[must_use]
+    pub fn with_token(token: impl Into<String>) -> Self {
+        Self {
+            token: Some(token.into()),
+            ..Self::default()
+        }
     }
 
     pub fn observe(&mut self, input: &[u8]) -> Vec<ObservedEvent> {
@@ -102,7 +118,7 @@ impl OscObserver {
 
     fn finish(&mut self, end: usize, events: &mut Vec<ObservedEvent>) {
         if !self.overflowed
-            && let Some(event) = parse_semantic_event(&self.payload)
+            && let Some(event) = parse_semantic_event(&self.payload, self.token.as_deref())
         {
             events.push(ObservedEvent { end, event });
         }
@@ -112,17 +128,26 @@ impl OscObserver {
     }
 }
 
-fn parse_semantic_event(payload: &[u8]) -> Option<SemanticEvent> {
+fn parse_semantic_event(payload: &[u8], token: Option<&str>) -> Option<SemanticEvent> {
     let text = std::str::from_utf8(payload).ok()?;
     let mut fields = text.split(';');
     if fields.next()? != "133" {
         return None;
     }
-    match fields.next()? {
+    let kind = fields.next()?;
+    let parameters = fields.collect::<Vec<_>>();
+    if let Some(token) = token
+        && !parameters
+            .iter()
+            .any(|field| field.strip_prefix("shitty=") == Some(token))
+    {
+        return None;
+    }
+    match kind {
         "A" => Some(SemanticEvent::PromptStart),
         "P" => Some(SemanticEvent::ContinuationStart),
         "B" => Some(SemanticEvent::PromptInput),
-        "S" => fields.find_map(|field| {
+        "S" => parameters.iter().find_map(|field| {
             field
                 .strip_prefix("lines=")
                 .and_then(|count| count.parse().ok())
@@ -130,7 +155,7 @@ fn parse_semantic_event(payload: &[u8]) -> Option<SemanticEvent> {
         }),
         "C" => Some(SemanticEvent::CommandStart),
         "D" => Some(SemanticEvent::CommandFinished {
-            exit_status: fields.next().and_then(|value| value.parse().ok()),
+            exit_status: parameters.first().and_then(|value| value.parse().ok()),
         }),
         _ => None,
     }

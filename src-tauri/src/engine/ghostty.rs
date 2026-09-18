@@ -220,6 +220,27 @@ impl std::fmt::Debug for GhosttyEngine {
 
 impl GhosttyEngine {
     pub fn new(cols: u16, rows: u16, max_scrollback: usize) -> Result<Self, Error> {
+        Self::create(cols, rows, max_scrollback, None)
+    }
+
+    /// Builds an engine whose semantic observer only trusts OSC 133 markers
+    /// tagged with the session's integration token. Untagged zones rendered by
+    /// programs on the primary screen (regular-mode agent TUIs) are ignored.
+    pub fn with_token(
+        cols: u16,
+        rows: u16,
+        max_scrollback: usize,
+        token: String,
+    ) -> Result<Self, Error> {
+        Self::create(cols, rows, max_scrollback, Some(token))
+    }
+
+    fn create(
+        cols: u16,
+        rows: u16,
+        max_scrollback: usize,
+        token: Option<String>,
+    ) -> Result<Self, Error> {
         let effects = Rc::new(EffectQueue::default());
         let size = Rc::new(ValueCell::new(SizeReportSize {
             rows,
@@ -309,7 +330,7 @@ impl GhosttyEngine {
             mouse_encoder: MouseEncoder::new()?,
             effects,
             size,
-            observer: OscObserver::new(),
+            observer: token.map_or_else(OscObserver::new, OscObserver::with_token),
             capture: SemanticCapture::Idle,
             completion_requested: false,
             active: None,

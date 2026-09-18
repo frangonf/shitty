@@ -79,7 +79,13 @@ impl SessionManager {
         options: ConnectOptions,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
-        let terminal = TerminalActor::spawn(options.cols, options.rows, 10_000)?;
+        let integration_token = integration_token();
+        let terminal = TerminalActor::spawn_with_token(
+            options.cols,
+            options.rows,
+            10_000,
+            integration_token.clone(),
+        )?;
         let terminal_handle = terminal.handle();
         let (session_events, event_receiver) = mpsc::channel(SESSION_EVENT_CAPACITY);
         let (host_prompts, prompt_receiver) = mpsc::channel(HOST_PROMPT_CAPACITY);
@@ -107,7 +113,15 @@ impl SessionManager {
                 prompt_events,
                 host_key_decision,
             ));
-            let _ = run_session(options, terminal, broker, session_events, cancel_receiver).await;
+            let _ = run_session(
+                options,
+                terminal,
+                broker,
+                session_events,
+                cancel_receiver,
+                integration_token,
+            )
+            .await;
             prompt_task.abort();
             sessions.lock().await.remove(&session_id);
         });
@@ -286,5 +300,46 @@ async fn forward_host_prompts(
             }
             break;
         }
+    }
+}
+
+/// Opaque per-session tag attached to the shell integration's OSC 133
+/// markers. Programs that render their own untagged zones stay out of the
+/// block layer; the tag is not a secret, only a provenance marker.
+fn integration_token() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos() as u64);
+    let mut state = nanos
+        ^ (u64::from(std::process::id()) << 32)
+        ^ COUNTER
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut next = move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut value = state;
+        value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        value ^ (value >> 31)
+    };
+    format!("{:016x}{:016x}", next(), next())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::integration_token;
+
+    #[test]
+    fn integration_tokens_are_opaque_hex_and_distinct() {
+        let first = integration_token();
+        let second = integration_token();
+
+        assert_eq!(first.len(), 32);
+        assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_ne!(first, second);
     }
 }

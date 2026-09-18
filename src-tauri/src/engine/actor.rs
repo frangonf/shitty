@@ -99,14 +99,37 @@ impl std::fmt::Debug for TerminalActor {
 
 impl TerminalActor {
     pub fn spawn(cols: u16, rows: u16, max_scrollback: usize) -> Result<Self, ActorError> {
+        Self::launch(cols, rows, max_scrollback, None)
+    }
+
+    /// Spawns a terminal whose semantic observer only trusts OSC 133 markers
+    /// tagged with the session's integration token.
+    pub fn spawn_with_token(
+        cols: u16,
+        rows: u16,
+        max_scrollback: usize,
+        token: String,
+    ) -> Result<Self, ActorError> {
+        Self::launch(cols, rows, max_scrollback, Some(token))
+    }
+
+    fn launch(
+        cols: u16,
+        rows: u16,
+        max_scrollback: usize,
+        token: Option<String>,
+    ) -> Result<Self, ActorError> {
         let (command_tx, command_rx) = mpsc::channel(COMMAND_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(EVENT_CAPACITY);
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("shitty-terminal".to_owned())
             .spawn(move || {
-                let engine = GhosttyEngine::new(cols, rows, max_scrollback)
-                    .map_err(|error| ActorError::new(error.to_string()));
+                let engine = match token {
+                    Some(token) => GhosttyEngine::with_token(cols, rows, max_scrollback, token),
+                    None => GhosttyEngine::new(cols, rows, max_scrollback),
+                }
+                .map_err(|error| ActorError::new(error.to_string()));
                 match engine {
                     Ok(engine) => {
                         let _ = ready_tx.send(Ok(()));
