@@ -80,6 +80,10 @@ PTY, send exact input bytes, retain sessions and inspect normalized and raw VT
 history without attaching the investigating agent directly to the TUI. That
 work established the behavior of Pi regular and fullscreen modes and is
 recorded in [Probing TUI VT behavior with zmx](learnings/tui-vt-probing-with-zmx.md).
+Device testing later found that Pi regular mode emits its own OSC 133 message
+zones, which collide with the shell lifecycle markers; that investigation and
+its presentation consequences are recorded in
+[Pi OSC 133 zone collision and primary-screen TUI presentation](learnings/pi-osc133-zone-collision.md).
 
 zmx is not a dependency of the Pi rendering MVP. Product work around persistent
 SSH sessions, detach/reattach, reconnect UX and session management belongs to a
@@ -276,3 +280,4 @@ The MVP passes when:
 - [Product roadmap](roadmap.md)
 - [Terminal renderer invariants](invariants.md)
 - [Probing TUI VT behavior with zmx](learnings/tui-vt-probing-with-zmx.md)
+- [Pi OSC 133 zone collision and primary-screen TUI presentation](learnings/pi-osc133-zone-collision.md)
