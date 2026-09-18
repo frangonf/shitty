@@ -95,22 +95,24 @@ This milestone does not:
 
 ## Current state and gaps
 
-The existing implementation has the required foundation:
+The implementation now provides the required conversation foundation:
 
-- `bootstrap/zsh.zsh` emits OSC 133 and OSC 7 from the first prompt;
+- `bootstrap/zsh.zsh` emits OSC 133, OSC 7 and bounded multiline metadata from
+  the first prompt;
 - `src-tauri/src/osc/observer.rs` observes markers without rewriting bytes;
-- `src-tauri/src/engine/ghostty.rs` tracks input and output with Ghostty grid
-  references;
-- `src-tauri/src/blocks/mod.rs` stores bounded immutable completed commands;
-- `src/terminal/CommandBlocks.tsx` renders completed logical output as DOM;
-- `src/terminal/TerminalView.tsx` provides the complete rigid fallback.
+- `src-tauri/src/engine/ghostty.rs` owns editing, completion, running and output
+  extraction through Ghostty grid references;
+- `src-tauri/src/blocks/mod.rs` stores bounded immutable completed commands and
+  shell output;
+- `src/terminal/ConversationFeed.tsx` renders the full semantic lifecycle as
+  one DOM conversation;
+- `src/terminal/TerminalView.tsx` remains the complete rigid fallback.
 
-The current contract is completed-command-only. React cannot observe an
-editing or running block, current output does not stream into DOM, the Canvas
-always remains visible, and the history pane automatically tails every new
-completion. In addition, command extraction currently ends at the terminal
-cursor when OSC 133 C arrives, which can omit text after the cursor when a user
-executes a line without first moving the cursor to its end.
+The version-two contract streams editing and running state, preserves text
+around the authoritative cursor, keeps the primary-screen Canvas hidden while
+integrated ShittyUI is presented and separates explicit Tab completion from
+zsh history suggestions. Automated acceptance is complete. The remaining gap
+is final physical Motorola/Gboard acceptance of the combined interactions.
 
 ## Behavioral model
 
@@ -251,7 +253,7 @@ A large general-purpose shell protocol is explicitly out of scope.
 
 ## Rust contract
 
-The exact Rust names may evolve, but the frontend-facing version-one shape is:
+The exact Rust names may evolve, but the frontend-facing version-two shape is:
 
 ```text
 ShittyUiSnapshot {
@@ -267,6 +269,7 @@ item = Command {
     id,
     phase,
     command,
+    cursor_offset,
     output,
     working_directory,
     exit_status,
@@ -355,11 +358,48 @@ The composer is a read-only semantic mirror of the remote zsh line editor:
 - React does not predict edits or modify the remote buffer;
 - Enter is never synthesized by a reuse action;
 - command reuse inserts through semantic paste and leaves execution to the
-  user.
+  user;
+- terminal key-bar taps preserve hidden-input focus so Gboard stays open while
+  the shell still expects input;
+- resizing the visual viewport keeps the live cursor visible while following;
+- tapping dimmed suggestion text focuses the composer without accepting or
+  executing it;
+- the terminal key bar's Right Arrow preserves zsh's native suggestion
+  acceptance behavior;
+- keyboard Enter inserts a literal newline through a private zsh ZLE widget;
+- the bottom-right Send button always submits zsh's current buffer with shell
+  Enter and never accepts dimmed text implicitly.
 
-A first implementation may omit a visual caret rather than display a knowingly
-incorrect one. A caret is added only when Rust can expose its position relative
-to the complete mirrored command.
+Rust exposes the editing cursor as a Unicode code-point offset relative to the
+complete mirrored command. The composer renders a caret at that offset and dims
+the mirrored suffix after it, so zsh history/autosuggestion text is visually
+distinct while input remains shell-owned. Text after a manually moved cursor is
+also dimmed because OSC 133 does not distinguish a suggestion from ordinary
+buffer text after the cursor.
+
+Tab-completion listings are not part of the zsh editing buffer even though
+Ghostty tags their cells as semantic input. Rust uses the initial and
+continuation OSC 133 B boundaries plus soft-wrap topology to keep marked buffer
+rows in the composer. Because multiline zsh history suggestions have the same
+terminal semantics as completion rows, unmarked rows become ephemeral,
+tappable completion output only after an explicit local Tab request and when
+no text remains after the caret. A visible suffix keeps all continuation rows
+in suggestion-only presentation even if Tab is pressed. Ordinary text, key or
+paste input clears completion intent, leaving history matches solely in the
+dimmed composer suggestion. The feed renders up to 100 completion rows,
+pins the cursor line to the top while they are present and marks longer lists
+as truncated. Dismissing the list preserves the already-visible caret position
+instead of immediately re-anchoring the short composer to the viewport bottom.
+Column entries are individual touch targets. Tapping one uses zsh's native
+word deletion plus a safely escaped paste to replace the incomplete word (or
+append after whitespace); it never sends Enter.
+
+The multiline composer remains shell-owned. The integration binds Alt+Enter to
+a ZLE widget that appends `\n` to `LBUFFER` and emits only a bounded semantic
+line count, never command text. This lets Rust separate literal buffer lines
+from completion rows. The composer grows with those lines, keeps its Send
+button bottom-aligned and reserves enough scroll margin to remain above the
+terminal key bar.
 
 ## Feed scrolling and navigation
 
@@ -367,27 +407,22 @@ Feed scroll state is explicit:
 
 ```text
 following
-inspecting(block_id)
+inspecting
 ```
 
 While `following`, editing and running updates keep the live block visible.
 Manual upward scroll, selecting text or focusing an older block enters
 `inspecting`. New output must not move the viewport while inspecting.
 
-The UI provides:
+Normal touch scrolling is the only historical navigation. While inspecting,
+the UI shows one contextual `Jump to latest` pill, renamed `New output` when
+the feed changes. It is hidden while following; no floating previous/next
+command arrows overlay the conversation.
 
-- previous command;
-- next command;
-- jump to live;
-- an unread/live indicator when output changes while inspecting.
-
-Jump to live clears historical focus, resumes following, reveals the active
-block and focuses terminal input. Sending key, text or paste input also returns
-to the live block.
-
-Feed position and focused block survive temporary alternate-screen
-presentation. If bounded eviction removes the focused block, focus moves to the
-nearest retained item without an unexpected jump to live.
+Jump to latest resumes following and reveals the active block without focusing
+terminal input or opening Gboard. Tapping the composer remains the explicit
+keyboard action. Sending key, text or paste input also returns to the live
+block. Feed position survives temporary alternate-screen presentation.
 
 ## Selection, copy and reuse
 
@@ -465,7 +500,8 @@ background output, clear and alternate-screen exclusion.
 
 - Implement following versus inspecting state.
 - Stop new output from stealing historical position.
-- Add previous, next, jump-to-live and unread/live affordances.
+- Use native touch scrolling plus a contextual jump-to-latest/new-output
+  affordance without floating previous/next controls.
 - Add selection, copy and collapse actions.
 - Add non-executing command reuse after copy/navigation is accepted.
 
@@ -474,12 +510,15 @@ background output, clear and alternate-screen exclusion.
 On the Motorola with Gboard, verify:
 
 - first integrated zsh prompt appears as a composer without visible Canvas;
-- typing, deletion, cursor movement, multiline input and completion mirror the
-  remote shell;
+- typing, deletion, cursor movement, multiline input and explicit Tab
+  completion mirror the remote shell;
+- keyboard Enter inserts composer newlines while Send executes exactly zsh's
+  current buffer and never accepts dimmed suggestions implicitly;
+- Right Arrow preserves native zsh autosuggestion acceptance;
 - output streams into the running response;
 - history inspection is not disturbed by new output;
 - selection and copy work without opening Gboard accidentally;
-- jump to live restores the composer and keyboard;
+- jump to latest restores the composer without opening Gboard;
 - Neovim, tmux and similar alternate-screen programs temporarily show Canvas
   and restore the exact feed position afterward;
 - Terminal mode remains a complete fallback;
@@ -539,7 +578,8 @@ No Warp code is copied by this specification.
 - [`src-tauri/src/engine/ghostty.rs`](../src-tauri/src/engine/ghostty.rs)
 - [`src-tauri/src/engine/actor.rs`](../src-tauri/src/engine/actor.rs)
 - [`src-tauri/src/blocks/mod.rs`](../src-tauri/src/blocks/mod.rs)
-- [`src/terminal/CommandBlocks.tsx`](../src/terminal/CommandBlocks.tsx)
+- [`src/terminal/ConversationFeed.tsx`](../src/terminal/ConversationFeed.tsx)
+- [`src/terminal/semanticSnapshot.ts`](../src/terminal/semanticSnapshot.ts)
 - [`src/terminal/TerminalView.tsx`](../src/terminal/TerminalView.tsx)
 
 ### Warp behavioral reference

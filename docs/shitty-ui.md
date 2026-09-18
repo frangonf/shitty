@@ -51,26 +51,25 @@ uses classic Terminal behavior.
 
 ## Current and next experience
 
-The current implementation provides bounded, immutable, reflowable completed
-commands above the live terminal, with reversible ShittyUI/Terminal
-presentation. Physical Motorola and Gboard acceptance is complete and current
-real-world performance is satisfactory.
+The current implementation provides the full-height conversation workspace.
+Editing, running and completed commands share one chronological DOM feed,
+output streams into the running command and the remote zsh prompt appears as a
+shell-owned composer. The primary-screen Canvas stays measured but hidden in
+integrated ShittyUI and remains the complete Terminal, alternate-screen and
+compatibility presentation.
 
-The next milestone replaces that transitional split view with a full-height
-conversation workspace. Editing, running and completed commands become one
-chronological feed; output streams into the running command; and the remote zsh
-prompt appears as a composer without making React a second shell editor. The
-primary-screen Canvas is not visible in integrated ShittyUI, but remains the
-complete Terminal, alternate-screen and compatibility presentation.
-
-The interaction milestone then adds touch-friendly selection and copy,
-previous/next command navigation, jump to live, collapse and command reuse for
-editing without automatic execution. The complete goal, state contract,
-implementation phases and acceptance criteria are specified in
+The interaction layer includes touch selection and copy, collapse, safe command
+reuse, multiline composition, explicit Tab-completion choices and native zsh
+autosuggestions. Send always executes zsh's current buffer; Right Arrow remains
+the explicit suggestion-acceptance action. Native touch scrolling handles
+history, with one contextual jump-to-latest/new-output affordance while
+inspecting. The complete contract and remaining physical Motorola/Gboard
+acceptance checklist are specified in
 [shitty-ui-conversation.md](shitty-ui-conversation.md).
 
-Synthetic performance work and broad SSH expansion are deferred until actual
-usage identifies a bottleneck or the ShittyUI MVP is proven.
+Synthetic performance work and broad SSH expansion remain deferred until
+physical acceptance proves the ShittyUI MVP or measured usage identifies a
+bottleneck.
 
 ## Non-goals
 

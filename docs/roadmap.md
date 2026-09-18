@@ -26,12 +26,15 @@ The initial vertical slice now includes:
    - tolerant command lifecycle recovery for incomplete or repeated markers;
    - the existing Bash integration retained but inactive until shell selection
      or automatic configuration becomes an explicit product feature.
-3. **ShittyUI completed commands**
-   - bounded immutable logical primary-screen output extracted in Rust through
-     Ghostty grid references and semantic output selection;
-   - reflowable React presentation for completed commands;
-   - a transitional split view with completed DOM commands above the live
-     Canvas, which the conversation milestone will replace.
+3. **ShittyUI conversation workspace**
+   - bounded editing, running, completed and shell-output state extracted in
+     Rust through Ghostty grid references and semantic selection;
+   - one full-height, reflowable React conversation with a shell-owned composer
+     and streamed output;
+   - explicit Tab-completion choices, native zsh autosuggestions, multiline
+     input and exact-buffer Send behavior;
+   - rigid Canvas presentation retained only for Terminal mode,
+     alternate-screen applications and compatibility fallback.
 4. **Mobile presentation controls**
    - explicit ShittyUI/Terminal selection with a header-only swipe shortcut
      and scrollable key-row settings;
@@ -41,14 +44,12 @@ The initial vertical slice now includes:
    - Android edge-to-edge layout with a transiently revealable hidden status
      bar, while system navigation and Gboard remain untouched.
 
-Physical Motorola/Gboard acceptance is complete and current real-world
-performance is satisfactory. The next MVP milestone is the full-height
-[ShittyUI conversation workspace](shitty-ui-conversation.md): editing, running
-and completed command blocks in one chronological DOM feed, streamed output,
-a remote-shell composer, explicit follow/inspect scrolling, selection/copy,
-semantic navigation and jump-to-live behavior. Canvas remains visible only for
-Terminal mode, alternate-screen applications and compatibility fallback.
-Synthetic performance measurement is deferred until usage identifies a
+Automated coverage for the full-height
+[ShittyUI conversation workspace](shitty-ui-conversation.md) is complete. The
+remaining MVP gate is combined physical Motorola/Gboard acceptance: exact
+shell input, completion and suggestion behavior, multiline Send, stable
+follow/inspect scrolling, selection/copy and alternate-screen restoration.
+Synthetic performance measurement remains deferred until usage identifies a
 bottleneck.
 
 ## Deferred
