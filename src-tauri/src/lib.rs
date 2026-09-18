@@ -10,7 +10,7 @@ pub mod engine;
 pub mod osc;
 pub mod ssh;
 
-use blocks::CommandBlock;
+use blocks::ShittyUiSnapshot;
 use engine::ghostty::{KeyInput, MouseInput};
 use engine::snapshot::Snapshot;
 use ssh::known_hosts::KnownHosts;
@@ -90,12 +90,12 @@ async fn session_frame(
 }
 
 #[tauri::command]
-async fn session_blocks(
+async fn session_ui_snapshot(
     session_id: u64,
     manager: tauri::State<'_, SessionManager>,
-) -> Result<Vec<CommandBlock>, String> {
+) -> Result<ShittyUiSnapshot, String> {
     manager
-        .blocks(session_id)
+        .ui_snapshot(session_id)
         .await
         .map_err(|error| error.to_string())
 }
@@ -224,7 +224,7 @@ pub fn run() {
             demo_snapshot,
             session_connect,
             session_frame,
-            session_blocks,
+            session_ui_snapshot,
             session_key,
             session_text,
             session_paste,

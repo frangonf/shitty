@@ -1,20 +1,74 @@
-//! Immutable command blocks derived from Ghostty's OSC 133 semantic state.
+//! Rust-owned semantic feed for the ShittyUI conversation workspace.
 //!
-//! Ghostty remains the only mutable terminal model. The engine snapshots a
-//! completed primary-screen command into logical, unwrapped lines at OSC 133 D;
-//! alternate-screen contents never enter this store.
+//! Ghostty remains the only mutable terminal model. The engine derives feed
+//! items from OSC 133 semantic state; this store owns stable ID allocation and
+//! the bounded, immutable completed items (commands and shell output). The
+//! active editing/running block lives in the engine and is appended to the
+//! snapshot on demand, so a block keeps one identity across its lifecycle.
+
+/// Version of the frontend-facing semantic snapshot contract. Bump together
+/// with `src/terminal/semanticSnapshot.ts` on any breaking change.
+pub const SNAPSHOT_VERSION: u8 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Phase {
+    Editing,
+    Running,
+    Completed,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandBlock {
     pub id: u64,
+    pub phase: Phase,
     pub command: String,
+    /// Unicode code-point offset of the editing cursor within `command`.
+    pub cursor_offset: Option<usize>,
     pub output: Vec<String>,
     pub working_directory: Option<String>,
     pub exit_status: Option<i32>,
+    pub command_truncated: bool,
+    pub output_truncated: bool,
 }
 
-const MAX_COMPLETED_BLOCKS: usize = 200;
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellOutputBlock {
+    pub id: u64,
+    pub output: Vec<String>,
+    pub output_truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FeedItem {
+    Command(CommandBlock),
+    ShellOutput(ShellOutputBlock),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Integration {
+    /// No valid integrated prompt has been observed yet.
+    Pending,
+    /// The primary screen is presented as the ShittyUI conversation feed.
+    Active,
+    /// Semantic integration is known to have failed; present Terminal.
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShittyUiSnapshot {
+    pub version: u8,
+    pub revision: u64,
+    pub integration: Integration,
+    pub items: Vec<FeedItem>,
+}
+
+const MAX_ITEMS: usize = 200;
 const MAX_COMMAND_BYTES: usize = 64 * 1024;
 const MAX_BLOCK_OUTPUT_BYTES: usize = 1024 * 1024;
 const MAX_BLOCK_OUTPUT_LINES: usize = 2_000;
@@ -22,79 +76,126 @@ const MAX_TOTAL_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TOTAL_OUTPUT_LINES: usize = 10_000;
 const TRUNCATION_LINE: &str = "… output truncated …";
 
+/// Bounded chronological feed store for completed commands and shell output.
+///
+/// Eviction applies to the whole item pool: a long stream of unattributed
+/// output evicts the oldest completed commands just like a long command
+/// history evicts itself. Completed items are immutable once pushed.
 #[derive(Debug, Default)]
 pub struct BlockStore {
     next_id: u64,
-    completed: Vec<CommandBlock>,
+    items: Vec<FeedItem>,
     total_output_bytes: usize,
     total_output_lines: usize,
-    revision: u64,
 }
 
 impl BlockStore {
-    pub fn push(
-        &mut self,
-        command: String,
-        output: Vec<String>,
-        working_directory: Option<String>,
-        exit_status: Option<i32>,
-    ) {
+    /// Reserves a stable session-local ID before a block is visible.
+    #[must_use]
+    pub fn allocate_id(&mut self) -> u64 {
         self.next_id = self.next_id.wrapping_add(1).max(1);
-        self.revision = self.revision.wrapping_add(1);
-        let output = bounded_output(output);
-        self.total_output_bytes += output_size(&output);
-        self.total_output_lines += output.len();
-        self.completed.push(CommandBlock {
-            id: self.next_id,
-            command: bounded_command(command),
+        self.next_id
+    }
+
+    /// Freezes a completed command into the feed. Bounds are applied here so
+    /// the store stays the single authority on immutability and eviction.
+    pub fn push_completed(&mut self, mut block: CommandBlock) {
+        let (command, command_truncated) = bounded_command(block.command);
+        let (output, output_truncated) = bounded_output(block.output);
+        block.phase = Phase::Completed;
+        block.command = command;
+        block.cursor_offset = None;
+        block.command_truncated |= command_truncated;
+        block.output = output;
+        block.output_truncated |= output_truncated;
+        self.account(&block.output);
+        self.items.push(FeedItem::Command(block));
+        self.evict();
+    }
+
+    /// Stores primary-screen output that cannot be attributed to one command.
+    #[must_use]
+    pub fn push_shell_output(&mut self, output: Vec<String>) -> u64 {
+        let id = self.allocate_id();
+        let (output, output_truncated) = bounded_output(output);
+        self.account(&output);
+        self.items.push(FeedItem::ShellOutput(ShellOutputBlock {
+            id,
             output,
-            working_directory,
-            exit_status,
-        });
-        while self.completed.len() > MAX_COMPLETED_BLOCKS
-            || (self.completed.len() > 1
+            output_truncated,
+        }));
+        self.evict();
+        id
+    }
+
+    #[must_use]
+    pub fn items(&self) -> &[FeedItem] {
+        &self.items
+    }
+
+    /// Completed commands in feed order. Editing and running blocks never
+    /// enter the store, so every stored command item is completed.
+    #[must_use]
+    pub fn completed(&self) -> Vec<&CommandBlock> {
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                FeedItem::Command(block) => Some(block),
+                FeedItem::ShellOutput(_) => None,
+            })
+            .collect()
+    }
+
+    fn account(&mut self, output: &[String]) {
+        self.total_output_bytes = self.total_output_bytes.saturating_add(output_size(output));
+        self.total_output_lines = self.total_output_lines.saturating_add(output.len());
+    }
+
+    fn evict(&mut self) {
+        while self.items.len() > MAX_ITEMS
+            || (self.items.len() > 1
                 && (self.total_output_bytes > MAX_TOTAL_OUTPUT_BYTES
                     || self.total_output_lines > MAX_TOTAL_OUTPUT_LINES))
         {
-            let removed = self.completed.remove(0);
-            self.total_output_bytes = self
-                .total_output_bytes
-                .saturating_sub(output_size(&removed.output));
-            self.total_output_lines = self.total_output_lines.saturating_sub(removed.output.len());
+            let removed = self.items.remove(0);
+            let output = match removed {
+                FeedItem::Command(block) => block.output,
+                FeedItem::ShellOutput(block) => block.output,
+            };
+            self.total_output_bytes = self.total_output_bytes.saturating_sub(output_size(&output));
+            self.total_output_lines = self.total_output_lines.saturating_sub(output.len());
         }
-    }
-
-    #[must_use]
-    pub fn completed(&self) -> &[CommandBlock] {
-        &self.completed
-    }
-
-    #[must_use]
-    pub fn revision(&self) -> u64 {
-        self.revision
     }
 }
 
-fn bounded_command(mut command: String) -> String {
+#[must_use]
+pub fn bounded_command(mut command: String) -> (String, bool) {
     const MARKER: &str = "…";
     if command.len() <= MAX_COMMAND_BYTES {
-        return command;
+        return (command, false);
     }
     let mut end = MAX_COMMAND_BYTES - MARKER.len();
     while !command.is_char_boundary(end) {
         end -= 1;
     }
+    let truncated = true;
     command.truncate(end);
     command.push_str(MARKER);
-    command
+    (command, truncated)
 }
 
+#[must_use]
 fn output_size(output: &[String]) -> usize {
     output.iter().map(String::len).sum::<usize>() + output.len().saturating_sub(1)
 }
 
-fn bounded_output(mut output: Vec<String>) -> Vec<String> {
+/// Bounds logical output lines by line count and bytes without splitting
+/// graphemes. Keeps the tail so the live stream stays close to the prompt.
+#[must_use]
+pub fn bounded_output(mut output: Vec<String>) -> (Vec<String>, bool) {
+    let mut truncated = false;
     if output.len() > MAX_BLOCK_OUTPUT_LINES {
+        truncated = true;
         let keep_from = output.len() - (MAX_BLOCK_OUTPUT_LINES - 1);
         let mut kept = Vec::with_capacity(MAX_BLOCK_OUTPUT_LINES);
         kept.push(TRUNCATION_LINE.to_owned());
@@ -103,29 +204,29 @@ fn bounded_output(mut output: Vec<String>) -> Vec<String> {
     }
 
     let size = output_size(&output);
-    if size <= MAX_BLOCK_OUTPUT_BYTES {
-        return output;
-    }
-
-    let mut remaining = MAX_BLOCK_OUTPUT_BYTES - TRUNCATION_LINE.len() - 1;
-    let mut kept = Vec::new();
-    for line in output.into_iter().rev() {
-        let separator = usize::from(!kept.is_empty());
-        if line.len() + separator <= remaining {
-            remaining -= line.len() + separator;
-            kept.push(line);
-            continue;
-        }
-        if kept.is_empty() && remaining > 0 {
-            let mut start = line.len().saturating_sub(remaining);
-            while !line.is_char_boundary(start) {
-                start += 1;
+    if size > MAX_BLOCK_OUTPUT_BYTES {
+        truncated = true;
+        let mut remaining = MAX_BLOCK_OUTPUT_BYTES - TRUNCATION_LINE.len() - 1;
+        let mut kept = Vec::new();
+        for line in output.into_iter().rev() {
+            let separator = usize::from(!kept.is_empty());
+            if line.len() + separator <= remaining {
+                remaining -= line.len() + separator;
+                kept.push(line);
+                continue;
             }
-            kept.push(line[start..].to_owned());
+            if kept.is_empty() && remaining > 0 {
+                let mut start = line.len().saturating_sub(remaining);
+                while !line.is_char_boundary(start) {
+                    start += 1;
+                }
+                kept.push(line[start..].to_owned());
+            }
+            break;
         }
-        break;
+        kept.reverse();
+        kept.insert(0, TRUNCATION_LINE.to_owned());
+        output = kept;
     }
-    kept.reverse();
-    kept.insert(0, TRUNCATION_LINE.to_owned());
-    kept
+    (output, truncated)
 }

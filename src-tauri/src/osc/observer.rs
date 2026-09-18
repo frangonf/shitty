@@ -9,7 +9,9 @@ pub const MAX_OSC_BYTES: usize = 8192;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SemanticEvent {
     PromptStart,
+    ContinuationStart,
     PromptInput,
+    InputLineCount { count: usize },
     CommandStart,
     CommandFinished { exit_status: Option<i32> },
 }
@@ -118,7 +120,14 @@ fn parse_semantic_event(payload: &[u8]) -> Option<SemanticEvent> {
     }
     match fields.next()? {
         "A" => Some(SemanticEvent::PromptStart),
+        "P" => Some(SemanticEvent::ContinuationStart),
         "B" => Some(SemanticEvent::PromptInput),
+        "S" => fields.find_map(|field| {
+            field
+                .strip_prefix("lines=")
+                .and_then(|count| count.parse().ok())
+                .map(|count| SemanticEvent::InputLineCount { count })
+        }),
         "C" => Some(SemanticEvent::CommandStart),
         "D" => Some(SemanticEvent::CommandFinished {
             exit_status: fields.next().and_then(|value| value.parse().ok()),

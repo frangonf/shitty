@@ -1,6 +1,7 @@
 #!/usr/bin/env zsh
 # shitty zsh integration. This file is used as a temporary interactive .zshrc.
-# It observes shell boundaries only; terminal bytes still flow unchanged to Ghostty.
+# It observes shell boundaries and adds a multiline ZLE widget; terminal bytes
+# still flow unchanged to Ghostty.
 
 __shitty_temp_zdotdir=${SHITTY_TEMP_ZDOTDIR-}
 ZDOTDIR=${SHITTY_USER_ZDOTDIR:-${HOME}}
@@ -66,6 +67,26 @@ if [[ ${__SHITTY_INTEGRATION_INSTALLED-} != 1 ]]; then
     fi
     return ${__shitty_status}
   }
+
+  # Alt+Enter is the private transport for a literal composer newline. zsh
+  # remains the buffer owner; the frontend never predicts this edit.
+  __shitty_insert_newline() {
+    LBUFFER+=$'\n'
+  }
+
+  # Ghostty tags both ZLE continuation rows and completion listings as input.
+  # Report only the bounded logical line count; command text remains private.
+  __shitty_report_zle_state() {
+    local __shitty_without_newlines=${BUFFER//$'\n'/}
+    local -i __shitty_lines=$(( ${#BUFFER} - ${#__shitty_without_newlines} + 1 ))
+    printf '\e]133;S;lines=%d\a' ${__shitty_lines}
+  }
+
+  autoload -Uz add-zle-hook-widget
+  zle -N __shitty_insert_newline
+  bindkey -M emacs $'\e\r' __shitty_insert_newline
+  bindkey -M viins $'\e\r' __shitty_insert_newline
+  add-zle-hook-widget line-pre-redraw __shitty_report_zle_state
 
   typeset -ga precmd_functions preexec_functions
   precmd_functions=(
