@@ -20,7 +20,11 @@ import {
   type HostKeyPrompt,
   type SessionEvent,
 } from "./sessionState";
-import { CommandBlocks, type CommandBlock } from "./terminal/CommandBlocks";
+import {
+  ConversationFeed,
+  type ConversationFeedHandle,
+} from "./terminal/ConversationFeed";
+import { copyTextToClipboard } from "./terminal/clipboard";
 import { KeyBar } from "./terminal/KeyBar";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
 import { TerminalSettings } from "./terminal/TerminalSettings";
@@ -42,10 +46,19 @@ import type { KeyInput, MouseInput } from "./terminal/terminalInput";
 import {
   modeAfterHeaderSwipe,
   presentedTerminalViewMode,
-  showsCompletedBlocks,
+  presentsShittyUiFeed,
+  shouldRevealLiveFeedForInput,
   type TerminalViewMode,
 } from "./terminal/terminalViewMode";
 import { resolveTerminalViewport } from "./terminal/viewportLayout";
+import {
+  decodeShittyUiSnapshot,
+  liveEditingItem,
+  planCommandReuse,
+  planCompletionInsertion,
+  type ShittyUiSnapshot,
+} from "./terminal/semanticSnapshot";
+import { makeCharacterInput, makeKeyInput } from "./terminal/terminalInput";
 import {
   decodeSnapshot,
   demoSnapshot,
@@ -80,6 +93,13 @@ const DEFAULT_GRID: GridDimensions = {
 
 const TEST_CONNECTION_DEFAULTS = resolveTestConnectionDefaults(import.meta.env);
 
+/**
+ * If integrated zsh launches but never confirms a first prompt, fall back to
+ * the rigid Terminal presentation instead of fabricating a conversation. The
+ * selected ShittyUI preference stays unchanged for future sessions.
+ */
+const SHITTY_UI_INTEGRATION_TIMEOUT_MS = 8_000;
+
 function currentLayoutOrientation() {
   return detectLayoutOrientation(
     window.screen.orientation?.type,
@@ -98,11 +118,12 @@ function loadStoredHeaderVisibility(): HeaderVisibilityPreferences {
 
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [blocks, setBlocks] = useState<CommandBlock[]>([]);
+  const [uiSnapshot, setUiSnapshot] = useState<ShittyUiSnapshot | null>(null);
   const [viewMode, setViewMode] = useState<TerminalViewMode>("blocks");
   const [connectedHost, setConnectedHost] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [timedOutSession, setTimedOutSession] = useState<number | null>(null);
   const [layoutOrientation, setLayoutOrientation] = useState(
     currentLayoutOrientation,
   );
@@ -121,8 +142,8 @@ function App() {
   const pendingResize = useRef<GridDimensions | null>(null);
   const resizeInFlight = useRef(false);
   const terminalInput = useRef<TerminalInputHandle | null>(null);
-  const blocksScroll = useRef<HTMLDivElement | null>(null);
-  const lastTailedBlock = useRef<number | null>(null);
+  const feed = useRef<ConversationFeedHandle | null>(null);
+  const uiSnapshotRef = useRef<ShittyUiSnapshot | null>(null);
   const headerSwipe = useRef<{
     pointerId: number;
     x: number;
@@ -131,6 +152,9 @@ function App() {
   const wantedFrame = useRef(0);
   const pulledFrame = useRef(0);
   const framePulling = useRef(false);
+  const wantedUiRevision = useRef(0);
+  const pulledUiRevision = useRef(0);
+  const uiPulling = useRef(false);
   const connected = sessionId !== null;
   const alternateScreen = snapshot?.altScreen === true;
   const selectedHeaderVisible = isHeaderVisible(
@@ -146,10 +170,24 @@ function App() {
     viewMode,
     alternateScreen,
   );
-  const showCompletedBlocks = showsCompletedBlocks(
+
+  const integrationActive = uiSnapshot?.integration === "active";
+  useEffect(() => {
+    if (!connected || integrationActive || sessionId === null) return;
+    const timer = window.setTimeout(
+      () => setTimedOutSession(sessionId),
+      SHITTY_UI_INTEGRATION_TIMEOUT_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [connected, integrationActive, sessionId]);
+  const integrationTimedOut =
+    !integrationActive && sessionId !== null && timedOutSession === sessionId;
+
+  const feedPresented = presentsShittyUiFeed(
     viewMode,
     alternateScreen,
-    blocks.length,
+    session.shittyUiAvailable,
+    integrationTimedOut,
   );
 
   useEffect(() => {
@@ -252,37 +290,39 @@ function App() {
   }, [session.frameRevision, sessionId]);
 
   useEffect(() => {
-    if (sessionId === null) return;
-    let active = true;
-    void invoke<CommandBlock[]>("session_blocks", { sessionId })
-      .then((completed) => {
-        if (active && sessionIdRef.current === sessionId) setBlocks(completed);
-      })
-      .catch((error) => {
-        if (active && sessionIdRef.current === sessionId) {
-          setConnectError(String(error));
-        }
+    wantedUiRevision.current = session.uiRevision;
+    if (sessionId === null || uiPulling.current) return;
+    requestAnimationFrame(() => {
+      if (sessionIdRef.current !== sessionId || uiPulling.current) return;
+      uiPulling.current = true;
+      const pull = async (): Promise<void> => {
+        do {
+          const revision = wantedUiRevision.current;
+          try {
+            const value = await invoke<unknown>("session_ui_snapshot", {
+              sessionId,
+            });
+            if (sessionIdRef.current !== sessionId) return;
+            const decoded = decodeShittyUiSnapshot(value);
+            uiSnapshotRef.current = decoded;
+            setUiSnapshot(decoded);
+            pulledUiRevision.current = revision;
+          } catch (error) {
+            if (sessionIdRef.current === sessionId) {
+              setConnectError(String(error));
+            }
+            return;
+          }
+        } while (
+          pulledUiRevision.current < wantedUiRevision.current &&
+          sessionIdRef.current === sessionId
+        );
+      };
+      void pull().finally(() => {
+        uiPulling.current = false;
       });
-    return () => {
-      active = false;
-    };
-  }, [session.blockRevision, sessionId]);
-
-  useEffect(() => {
-    if (blocks.length === 0) {
-      lastTailedBlock.current = null;
-      return;
-    }
-    if (!showCompletedBlocks) return;
-    const latestBlock = blocks.at(-1)?.id ?? null;
-    if (latestBlock === lastTailedBlock.current) return;
-    lastTailedBlock.current = latestBlock;
-    const animationFrame = requestAnimationFrame(() => {
-      const container = blocksScroll.current;
-      if (container) container.scrollTop = container.scrollHeight;
     });
-    return () => cancelAnimationFrame(animationFrame);
-  }, [blocks, showCompletedBlocks]);
+  }, [session.uiRevision, sessionId]);
 
   useEffect(() => {
     document.title =
@@ -307,28 +347,108 @@ function App() {
     };
   }, [sessionId]);
 
-  const sendKey = useCallback((input: KeyInput): void => {
-    const activeSession = sessionIdRef.current;
-    if (activeSession === null) return;
-    void invoke("session_key", { sessionId: activeSession, input }).catch(
-      (error) => setConnectError(String(error)),
+  const sendKey = useCallback(
+    (input: KeyInput): void => {
+      const activeSession = sessionIdRef.current;
+      if (activeSession === null) return;
+      if (shouldRevealLiveFeedForInput(feedPresented)) {
+        feed.current?.revealLive();
+      }
+      void invoke("session_key", { sessionId: activeSession, input }).catch(
+        (error) => setConnectError(String(error)),
+      );
+    },
+    [feedPresented],
+  );
+
+  const insertComposerNewline = useCallback((): void => {
+    sendKey(
+      feedPresented
+        ? makeKeyInput("enter", { alt: true })
+        : makeKeyInput("enter"),
+    );
+  }, [feedPresented, sendKey]);
+
+  const submitCommand = useCallback((): void => {
+    terminalInput.current?.reset();
+    sendKey(makeKeyInput("enter"));
+  }, [sendKey]);
+
+  const sendText = useCallback(
+    (text: string): void => {
+      const activeSession = sessionIdRef.current;
+      if (activeSession === null || text === "") return;
+      if (shouldRevealLiveFeedForInput(feedPresented)) {
+        feed.current?.revealLive();
+      }
+      void invoke("session_text", { sessionId: activeSession, text }).catch(
+        (error) => setConnectError(String(error)),
+      );
+    },
+    [feedPresented],
+  );
+
+  const sendPaste = useCallback(
+    (text: string): void => {
+      const activeSession = sessionIdRef.current;
+      if (activeSession === null || text === "") return;
+      if (shouldRevealLiveFeedForInput(feedPresented)) {
+        feed.current?.revealLive();
+      }
+      void invoke("session_paste", { sessionId: activeSession, text }).catch(
+        (error) => setConnectError(String(error)),
+      );
+    },
+    [feedPresented],
+  );
+
+  const copy = useCallback((text: string): void => {
+    void copyTextToClipboard(text).catch((error) =>
+      setConnectError(String(error)),
     );
   }, []);
 
-  const sendText = useCallback((text: string): void => {
+  // Reuse pastes a historical command into the live zsh buffer without
+  // executing it. An existing draft is replaced in place; zsh keeps the killed
+  // draft in its kill ring, so Ctrl-Y can restore it. Enter is never sent.
+  const reuseCommand = useCallback((command: string): void => {
     const activeSession = sessionIdRef.current;
-    if (activeSession === null || text === "") return;
-    void invoke("session_text", { sessionId: activeSession, text }).catch(
-      (error) => setConnectError(String(error)),
+    if (activeSession === null || command === "") return;
+    const plan = planCommandReuse(
+      liveEditingItem(uiSnapshotRef.current),
+      command,
     );
+    if (!plan) return;
+    feed.current?.revealLive();
+    terminalInput.current?.focus();
+    const paste = (): Promise<void> =>
+      invoke("session_paste", { sessionId: activeSession, text: plan.command });
+    const send = plan.clearDraft
+      ? invoke("session_key", {
+          sessionId: activeSession,
+          input: makeCharacterInput("u", { control: true }),
+        }).then(paste)
+      : paste();
+    void send.catch((error) => setConnectError(String(error)));
   }, []);
 
-  const sendPaste = useCallback((text: string): void => {
+  const insertCompletion = useCallback((candidate: string): void => {
     const activeSession = sessionIdRef.current;
-    if (activeSession === null || text === "") return;
-    void invoke("session_paste", { sessionId: activeSession, text }).catch(
-      (error) => setConnectError(String(error)),
+    const plan = planCompletionInsertion(
+      liveEditingItem(uiSnapshotRef.current),
+      candidate,
     );
+    if (activeSession === null || plan === null) return;
+    feed.current?.revealLive();
+    const paste = (): Promise<void> =>
+      invoke("session_paste", { sessionId: activeSession, text: plan.text });
+    const insert = plan.clearWord
+      ? invoke("session_key", {
+          sessionId: activeSession,
+          input: makeCharacterInput("w", { control: true }),
+        }).then(paste)
+      : paste();
+    void insert.catch((error) => setConnectError(String(error)));
   }, []);
 
   const sendMouse = useCallback((input: MouseInput): void => {
@@ -385,7 +505,8 @@ function App() {
   const connect = async (options: ConnectOptions): Promise<void> => {
     setConnectError(null);
     setConnectedHost(null);
-    setBlocks([]);
+    setUiSnapshot(null);
+    uiSnapshotRef.current = null;
     dispatch({ type: "reset" });
     let endedBeforeCommandReturned = false;
     const events = new Channel<SessionEvent>();
@@ -402,7 +523,8 @@ function App() {
         setSessionId(null);
         setConnectedHost(null);
         setSettingsOpen(false);
-        setBlocks([]);
+        setUiSnapshot(null);
+        uiSnapshotRef.current = null;
       }
     };
     try {
@@ -423,7 +545,8 @@ function App() {
 
   const disconnect = (): void => {
     if (sessionId === null) return;
-    setBlocks([]);
+    setUiSnapshot(null);
+    uiSnapshotRef.current = null;
     void invoke("session_disconnect", { sessionId }).catch((error) =>
       setConnectError(String(error)),
     );
@@ -516,24 +639,34 @@ function App() {
         </header>
       )}
 
-      {blocks.length > 0 && (
-        <div
-          ref={blocksScroll}
-          hidden={!showCompletedBlocks}
-          className="max-h-[45%] shrink-0 overflow-y-auto bg-zinc-950"
-        >
-          <CommandBlocks blocks={blocks} />
-        </div>
-      )}
-
-      <TerminalView
-        snapshot={snapshot}
-        hasCompletedBlocks={showCompletedBlocks}
-        onGridSize={onGridSize}
-        onFocusInput={() => terminalInput.current?.focus()}
-        onMouse={sendMouse}
-        onScroll={scrollTerminal}
-      />
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <TerminalView
+          snapshot={snapshot}
+          inactive={connected && feedPresented}
+          onGridSize={onGridSize}
+          onFocusInput={() => terminalInput.current?.focus()}
+          onMouse={sendMouse}
+          onScroll={scrollTerminal}
+        />
+        {connected && (
+          <div
+            className={
+              feedPresented ? "absolute inset-0" : "invisible absolute inset-0"
+            }
+            aria-hidden={!feedPresented}
+          >
+            <ConversationFeed
+              ref={feed}
+              snapshot={uiSnapshot}
+              onFocusInput={() => terminalInput.current?.focus()}
+              onReuseCommand={reuseCommand}
+              onInsertCompletion={insertCompletion}
+              onSubmitCommand={submitCommand}
+              onCopy={copy}
+            />
+          </div>
+        )}
+      </div>
 
       {connectError && (
         <div className="border-t border-red-900 bg-red-950 px-3 py-2 text-sm text-red-200">
@@ -545,7 +678,16 @@ function App() {
         <KeyBar
           onKey={(input) => {
             terminalInput.current?.reset();
-            sendKey(input);
+            const plainEnter =
+              input.code.kind === "enter" &&
+              !input.modifiers.control &&
+              !input.modifiers.alt &&
+              !input.modifiers.meta;
+            if (feedPresented && plainEnter) {
+              insertComposerNewline();
+            } else {
+              sendKey(input);
+            }
           }}
           onOpenSettings={() => setSettingsOpen(true)}
         />
@@ -575,6 +717,7 @@ function App() {
         disabled={!connected || settingsOpen}
         onKey={sendKey}
         onText={sendText}
+        onNewline={insertComposerNewline}
         onPaste={sendPaste}
       />
 

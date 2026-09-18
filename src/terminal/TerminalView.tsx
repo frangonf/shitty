@@ -7,7 +7,6 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 
-import { completedRowsToHide } from "./blockViewport";
 import { getRendererFlag } from "./rendererFlags";
 import {
   fitGrid,
@@ -35,7 +34,11 @@ import {
 
 interface TerminalViewProps {
   snapshot: Snapshot | null;
-  hasCompletedBlocks?: boolean;
+  /**
+   * Kept mounted and measured while the ShittyUI feed is presented, but
+   * hidden and non-interactive so the feed owns the content area.
+   */
+  inactive?: boolean;
   onGridSize?: (
     size: GridSize & { cellWidth: number; cellHeight: number },
   ) => void;
@@ -46,7 +49,7 @@ interface TerminalViewProps {
 
 export function TerminalView({
   snapshot,
-  hasCompletedBlocks = false,
+  inactive = false,
   onGridSize,
   onFocusInput,
   onMouse,
@@ -55,7 +58,6 @@ export function TerminalView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastGrid = useRef("");
-  const lastHiddenRows = useRef(0);
   const paintedFontRevision = useRef(0);
   const pendingMotion = useRef<MouseInput | null>(null);
   const motionFrame = useRef(0);
@@ -161,10 +163,7 @@ export function TerminalView({
     const backingHeight = Math.round(height * dpr);
     const resized =
       canvas.width !== backingWidth || canvas.height !== backingHeight;
-    const hiddenRows = completedRowsToHide(snapshot, hasCompletedBlocks);
-    const cropChanged = lastHiddenRows.current !== hiddenRows;
     const fontChanged = paintedFontRevision.current !== fontRevision;
-    lastHiddenRows.current = hiddenRows;
     paintedFontRevision.current = fontRevision;
     if (resized) {
       canvas.width = backingWidth;
@@ -174,13 +173,7 @@ export function TerminalView({
     }
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     const started = performance.now();
-    paintGrid(
-      context,
-      snapshot,
-      metrics,
-      resized || cropChanged || fontChanged,
-      hiddenRows,
-    );
+    paintGrid(context, snapshot, metrics, resized || fontChanged);
     if (debugPaint) {
       console.debug(
         `[shitty] painted ${snapshot.cols}x${snapshot.rows} in ${(
@@ -188,7 +181,7 @@ export function TerminalView({
         ).toFixed(1)}ms`,
       );
     }
-  }, [snapshot, hasCompletedBlocks, debugPaint, fontRevision]);
+  }, [snapshot, debugPaint, fontRevision]);
 
   const mouseInput = (
     event: ReactPointerEvent<HTMLCanvasElement>,
@@ -282,7 +275,9 @@ export function TerminalView({
   return (
     <div
       ref={containerRef}
-      className="min-h-0 flex-1 overflow-hidden bg-[#0a0a0a] p-2"
+      className={`min-h-0 flex-1 overflow-hidden bg-[#0a0a0a] p-2 ${
+        inactive ? "pointer-events-none opacity-0" : ""
+      }`}
     >
       <canvas
         ref={canvasRef}

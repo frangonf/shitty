@@ -12,7 +12,8 @@ export interface HostKeyPrompt {
 export type SessionEvent =
   | { type: "status"; status: SessionStatus }
   | { type: "frameReady" }
-  | { type: "blocksChanged" }
+  | { type: "uiRevision" }
+  | { type: "shittyUiAvailable"; available: boolean }
   | ({ type: "hostKeyPrompt" } & HostKeyPrompt)
   | { type: "bell" }
   | { type: "title"; title: string }
@@ -24,25 +25,28 @@ export type SessionEvent =
 export interface SessionUiState {
   status: SessionStatus;
   frameRevision: number;
-  blockRevision: number;
+  uiRevision: number;
   title: string;
   workingDirectory: string;
   hostKeyPrompt: HostKeyPrompt | null;
   error: string | null;
   exitStatus: number | null;
   bellCount: number;
+  /** null until the session reports whether integrated zsh launched. */
+  shittyUiAvailable: boolean | null;
 }
 
 export const initialSessionState: SessionUiState = {
   status: "disconnected",
   frameRevision: 0,
-  blockRevision: 0,
+  uiRevision: 0,
   title: "",
   workingDirectory: "",
   hostKeyPrompt: null,
   error: null,
   exitStatus: null,
   bellCount: 0,
+  shittyUiAvailable: null,
 };
 
 export type SessionAction = SessionEvent | { type: "reset" };
@@ -63,8 +67,10 @@ export function reduceSessionEvent(
       };
     case "frameReady":
       return { ...state, frameRevision: state.frameRevision + 1 };
-    case "blocksChanged":
-      return { ...state, blockRevision: state.blockRevision + 1 };
+    case "uiRevision":
+      return { ...state, uiRevision: state.uiRevision + 1 };
+    case "shittyUiAvailable":
+      return { ...state, shittyUiAvailable: event.available };
     case "hostKeyPrompt":
       return { ...state, hostKeyPrompt: event };
     case "bell":

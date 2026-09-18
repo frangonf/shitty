@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   modeAfterHeaderSwipe,
   presentedTerminalViewMode,
-  showsCompletedBlocks,
+  presentsShittyUiFeed,
+  shouldRevealLiveFeedForInput,
 } from "./terminalViewMode";
 
 describe("terminal presentation mode", () => {
@@ -13,11 +14,18 @@ describe("terminal presentation mode", () => {
     expect(presentedTerminalViewMode("terminal", false)).toBe("terminal");
   });
 
-  it("shows completed blocks only in primary-screen block mode", () => {
-    expect(showsCompletedBlocks("blocks", false, 2)).toBe(true);
-    expect(showsCompletedBlocks("terminal", false, 2)).toBe(false);
-    expect(showsCompletedBlocks("blocks", true, 2)).toBe(false);
-    expect(showsCompletedBlocks("blocks", false, 0)).toBe(false);
+  it("presents the feed only for established, available integration", () => {
+    expect(presentsShittyUiFeed("blocks", false, true, false)).toBe(true);
+    expect(presentsShittyUiFeed("blocks", false, null, false)).toBe(true);
+    expect(presentsShittyUiFeed("terminal", false, true, false)).toBe(false);
+    expect(presentsShittyUiFeed("blocks", true, true, false)).toBe(false);
+    expect(presentsShittyUiFeed("blocks", false, false, false)).toBe(false);
+    expect(presentsShittyUiFeed("blocks", false, true, true)).toBe(false);
+  });
+
+  it("returns input to live only while the feed is presented", () => {
+    expect(shouldRevealLiveFeedForInput(true)).toBe(true);
+    expect(shouldRevealLiveFeedForInput(false)).toBe(false);
   });
 
   it("switches modes only for deliberate horizontal header swipes", () => {

@@ -12,12 +12,28 @@ describe("session event state", () => {
     expect(state).toEqual(initialSessionState);
   });
 
-  it("increments completed-block demand without storing block payloads in events", () => {
+  it("increments semantic feed demand without storing item payloads in events", () => {
     const state = reduceSessionEvent(initialSessionState, {
-      type: "blocksChanged",
+      type: "uiRevision",
     });
 
-    expect(state.blockRevision).toBe(1);
+    expect(state.uiRevision).toBe(1);
+  });
+
+  it("records whether integrated zsh launched for presentation fallback", () => {
+    expect(initialSessionState.shittyUiAvailable).toBeNull();
+
+    const active = reduceSessionEvent(initialSessionState, {
+      type: "shittyUiAvailable",
+      available: true,
+    });
+    expect(active.shittyUiAvailable).toBe(true);
+
+    const unavailable = reduceSessionEvent(initialSessionState, {
+      type: "shittyUiAvailable",
+      available: false,
+    });
+    expect(unavailable.shittyUiAvailable).toBe(false);
   });
 
   it("surfaces host-key changes for explicit approval", () => {

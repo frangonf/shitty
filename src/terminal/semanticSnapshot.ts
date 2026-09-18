@@ -1,0 +1,208 @@
+/**
+ * Mirrors the ShittyUI semantic feed snapshot from
+ * `src-tauri/src/blocks/mod.rs`. Rust owns the semantic model; React only
+ * renders this projection and never parses terminal protocol bytes.
+ */
+
+export const UI_SNAPSHOT_VERSION = 2;
+
+export class SemanticSnapshotDecodeError extends Error {}
+
+export type IntegrationState = "pending" | "active" | "unavailable";
+
+export type CommandPhase = "editing" | "running" | "completed";
+
+export interface CommandItem {
+  kind: "command";
+  id: number;
+  phase: CommandPhase;
+  command: string;
+  /** Unicode code-point offset; present only while editing. */
+  cursorOffset: number | null;
+  output: string[];
+  workingDirectory: string | null;
+  exitStatus: number | null;
+  commandTruncated: boolean;
+  outputTruncated: boolean;
+}
+
+export interface ShellOutputItem {
+  kind: "shellOutput";
+  id: number;
+  output: string[];
+  outputTruncated: boolean;
+}
+
+export type FeedItem = CommandItem | ShellOutputItem;
+
+export interface ShittyUiSnapshot {
+  version: number;
+  revision: number;
+  integration: IntegrationState;
+  items: FeedItem[];
+}
+
+export function decodeShittyUiSnapshot(value: unknown): ShittyUiSnapshot {
+  if (typeof value !== "object" || value === null) {
+    throw new SemanticSnapshotDecodeError(
+      "semantic snapshot must be an object",
+    );
+  }
+  const snapshot = value as {
+    version?: unknown;
+    items?: unknown;
+    revision?: unknown;
+    integration?: unknown;
+  };
+  if (snapshot.version !== UI_SNAPSHOT_VERSION) {
+    throw new SemanticSnapshotDecodeError(
+      `unsupported semantic snapshot version ${String(snapshot.version)}`,
+    );
+  }
+  if (!Array.isArray(snapshot.items)) {
+    throw new SemanticSnapshotDecodeError(
+      "semantic snapshot items must be an array",
+    );
+  }
+  return snapshot as unknown as ShittyUiSnapshot;
+}
+
+export function isCommandItem(item: FeedItem): item is CommandItem {
+  return item.kind === "command";
+}
+
+export function isShellOutputItem(item: FeedItem): item is ShellOutputItem {
+  return item.kind === "shellOutput";
+}
+
+/** The active composer mirror, or an empty string while none exists. */
+export function liveEditingItem(
+  snapshot: ShittyUiSnapshot | null,
+): CommandItem | null {
+  if (!snapshot) return null;
+  for (let index = snapshot.items.length - 1; index >= 0; index -= 1) {
+    const item = snapshot.items[index];
+    if (!item) continue;
+    if (isCommandItem(item) && item.phase === "editing") return item;
+  }
+  return null;
+}
+
+export function liveEditingCommand(snapshot: ShittyUiSnapshot | null): string {
+  return liveEditingItem(snapshot)?.command ?? "";
+}
+
+const COMPLETION_TRUNCATION_LINE = "… completion list truncated …";
+
+/** Convert semantic completion columns into stable, individually tappable labels. */
+export function completionChoices(lines: string[]): string[] {
+  const choices = new Set<string>();
+  for (const line of lines) {
+    if (line === COMPLETION_TRUNCATION_LINE) continue;
+    for (const choice of line.split(/\s{2,}/u)) {
+      const label = choice.trim();
+      if (label !== "") choices.add(label);
+    }
+  }
+  return [...choices];
+}
+
+export interface CursorSplit {
+  beforeCursor: string;
+  afterCursor: string;
+}
+
+/** Split using Rust's Unicode code-point offset rather than UTF-16 indices. */
+export function splitCommandAtCursor(
+  command: string,
+  cursorOffset: number | null,
+): CursorSplit {
+  const codePoints = Array.from(command);
+  const offset = Math.min(
+    Math.max(cursorOffset ?? codePoints.length, 0),
+    codePoints.length,
+  );
+  return {
+    beforeCursor: codePoints.slice(0, offset).join(""),
+    afterCursor: codePoints.slice(offset).join(""),
+  };
+}
+
+/** Copy command text exactly as the remote shell received it. */
+export function formatCopyCommand(command: string): string {
+  return command;
+}
+
+/**
+ * Copy output as newline-terminated text. Blank lines and truncation markers
+ * are preserved verbatim so copies stay deterministic.
+ */
+export function formatCopyOutput(output: string[]): string {
+  return output.length === 0 ? "" : `${output.join("\n")}\n`;
+}
+
+/**
+ * Copy the complete result: command line(s), then the output block.
+ * With empty output this is the command followed by a single newline.
+ */
+export function formatCopyResult(command: string, output: string[]): string {
+  return `${command}\n${formatCopyOutput(output)}`;
+}
+
+export interface CommandReusePlan {
+  /**
+   * True when the live zsh buffer already holds a draft that must be cleared
+   * with kill-line before the reused command is pasted. Zsh keeps the killed
+   * draft in its kill ring, so `Ctrl-Y` can restore it.
+   */
+  clearDraft: boolean;
+  command: string;
+}
+
+export interface CompletionInsertionPlan {
+  clearWord: boolean;
+  text: string;
+}
+
+/** Plan a shell-native word replacement without submitting the command. */
+export function planCompletionInsertion(
+  editing: CommandItem | null,
+  candidate: string,
+): CompletionInsertionPlan | null {
+  if (
+    !editing ||
+    editing.phase !== "editing" ||
+    editing.cursorOffset === null ||
+    !completionChoices(editing.output).includes(candidate)
+  ) {
+    return null;
+  }
+
+  const beforeCursor = Array.from(editing.command).slice(
+    0,
+    editing.cursorOffset,
+  );
+  let tokenStart = beforeCursor.length;
+  while (tokenStart > 0 && !/\s/u.test(beforeCursor[tokenStart - 1] ?? "")) {
+    tokenStart -= 1;
+  }
+  const token = beforeCursor.slice(tokenStart).join("");
+  const slash = token.lastIndexOf("/");
+  const directory = slash < 0 ? "" : token.slice(0, slash + 1);
+  const label = candidate.replace(/[@*=>|]$/u, "");
+  const text = Array.from(`${directory}${label}`)
+    .map((character) =>
+      /^[\p{L}\p{N}._/+-]$/u.test(character) ? character : `\\${character}`,
+    )
+    .join("");
+  return { clearWord: token !== "", text };
+}
+
+/** Plan a non-executing reuse only while the remote shell is editing. */
+export function planCommandReuse(
+  editing: CommandItem | null,
+  command: string,
+): CommandReusePlan | null {
+  if (!editing) return null;
+  return { clearDraft: editing.command !== "", command };
+}

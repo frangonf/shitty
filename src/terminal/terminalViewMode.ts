@@ -1,21 +1,34 @@
 export type TerminalViewMode = "blocks" | "terminal";
 
-export function showsCompletedBlocks(
-  selected: TerminalViewMode,
-  alternateScreen: boolean,
-  blockCount: number,
-): boolean {
-  return (
-    blockCount > 0 &&
-    presentedTerminalViewMode(selected, alternateScreen) === "blocks"
-  );
-}
-
 export function presentedTerminalViewMode(
   selected: TerminalViewMode,
   alternateScreen: boolean,
 ): TerminalViewMode {
   return alternateScreen ? "terminal" : selected;
+}
+
+/**
+ * Whether the full-height ShittyUI feed is the presented primary-screen view.
+ * Alternate-screen applications, a known-missing shell integration, and a
+ * pending integration that never confirms all fall back to Terminal while the
+ * selected ShittyUI preference stays unchanged.
+ */
+export function presentsShittyUiFeed(
+  selected: TerminalViewMode,
+  alternateScreen: boolean,
+  shittyUiAvailable: boolean | null,
+  integrationTimedOut: boolean,
+): boolean {
+  return (
+    presentedTerminalViewMode(selected, alternateScreen) === "blocks" &&
+    shittyUiAvailable !== false &&
+    !integrationTimedOut
+  );
+}
+
+/** Input returns to live only when the conversation is the presented view. */
+export function shouldRevealLiveFeedForInput(feedPresented: boolean): boolean {
+  return feedPresented;
 }
 
 const MODE_SWIPE_MINIMUM_PX = 48;

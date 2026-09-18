@@ -1,0 +1,577 @@
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  formatCopyCommand,
+  formatCopyOutput,
+  formatCopyResult,
+  completionChoices,
+  isCommandItem,
+  isShellOutputItem,
+  splitCommandAtCursor,
+  type CommandItem,
+  type ShittyUiSnapshot,
+  type ShellOutputItem,
+} from "./semanticSnapshot";
+
+export interface ConversationFeedHandle {
+  /** Resume following and reveal the live block without stealing focus. */
+  revealLive: () => void;
+}
+
+interface ConversationFeedProps {
+  snapshot: ShittyUiSnapshot | null;
+  onFocusInput: () => void;
+  onReuseCommand: (command: string) => void;
+  onInsertCompletion: (candidate: string) => void;
+  onSubmitCommand: () => void;
+  onCopy: (text: string) => void;
+}
+
+/** Shell output longer than this starts collapsed; commands start expanded. */
+const SHELL_OUTPUT_COLLAPSE_LINES = 12;
+const FOLLOW_THRESHOLD_PX = 24;
+
+const ACTION_BUTTON =
+  "min-h-8 touch-manipulation rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 active:bg-zinc-800";
+
+export const ConversationFeed = forwardRef<
+  ConversationFeedHandle,
+  ConversationFeedProps
+>(function ConversationFeed(
+  {
+    snapshot,
+    onFocusInput,
+    onReuseCommand,
+    onInsertCompletion,
+    onSubmitCommand,
+    onCopy,
+  },
+  ref,
+) {
+  const container = useRef<HTMLDivElement | null>(null);
+  const [following, setFollowing] = useState(true);
+  const followingRef = useRef(true);
+  const [unread, setUnread] = useState(false);
+  const [collapsed, setCollapsed] = useState<ReadonlyMap<number, boolean>>(
+    new Map(),
+  );
+  const [copied, setCopied] = useState<string | null>(null);
+  const lastRevision = useRef<number | null>(null);
+  const copiedTimer = useRef<number | null>(null);
+
+  const revision = snapshot?.revision ?? null;
+  const items = useMemo(() => snapshot?.items ?? [], [snapshot]);
+  const integration = snapshot?.integration ?? "pending";
+  const canReuseCommand = items.some(
+    (item) => isCommandItem(item) && item.phase === "editing",
+  );
+
+  const setFollowingState = useCallback((next: boolean) => {
+    followingRef.current = next;
+    setFollowing(next);
+  }, []);
+
+  const scrollToLive = useCallback(() => {
+    const node = container.current;
+    if (!node) return;
+    const cursor = node.querySelector("[data-composer-cursor]");
+    if (cursor) {
+      const liveCard = cursor.closest("[data-feed-item]");
+      const hasCompletion = Boolean(
+        liveCard?.querySelector("[data-editing-completion]"),
+      );
+      if (hasCompletion) {
+        cursor.scrollIntoView({ block: "start", inline: "nearest" });
+      } else {
+        const viewport = node.getBoundingClientRect();
+        const caret = cursor.getBoundingClientRect();
+        const caretVisible =
+          caret.top >= viewport.top && caret.bottom <= viewport.bottom;
+        if (!caretVisible) {
+          liveCard?.scrollIntoView({ block: "end", inline: "nearest" });
+          cursor.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      }
+      return;
+    }
+    node.scrollTop = node.scrollHeight;
+  }, []);
+
+  const revealLive = useCallback(() => {
+    setFollowingState(true);
+    setUnread(false);
+    scrollToLive();
+  }, [scrollToLive, setFollowingState]);
+
+  useImperativeHandle(ref, () => ({ revealLive }), [revealLive]);
+
+  const focusLive = useCallback(() => {
+    revealLive();
+    onFocusInput();
+  }, [onFocusInput, revealLive]);
+
+  // Follow new output while the reader is at the live end of the feed.
+  useEffect(() => {
+    if (revision === null || !followingRef.current) return;
+    const frame = requestAnimationFrame(scrollToLive);
+    return () => cancelAnimationFrame(frame);
+  }, [revision, scrollToLive]);
+
+  // Keep the live composer anchored when Gboard changes the visual viewport.
+  useEffect(() => {
+    const node = container.current;
+    if (!node) return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (!followingRef.current) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(scrollToLive);
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [scrollToLive]);
+
+  // New output while inspecting becomes unread instead of stealing position.
+  useEffect(() => {
+    if (revision === null) return;
+    const previous = lastRevision.current;
+    lastRevision.current = revision;
+    if (previous !== null && previous !== revision && !followingRef.current) {
+      setUnread(true);
+    }
+  }, [revision]);
+
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== null) {
+        window.clearTimeout(copiedTimer.current);
+      }
+    },
+    [],
+  );
+
+  const handleScroll = useCallback(() => {
+    const node = container.current;
+    if (!node) return;
+    const cursor = node.querySelector("[data-composer-cursor]");
+    const atLivePosition = cursor
+      ? (() => {
+          const viewport = node.getBoundingClientRect();
+          const caret = cursor.getBoundingClientRect();
+          return caret.top >= viewport.top && caret.bottom <= viewport.bottom;
+        })()
+      : node.scrollHeight - node.scrollTop - node.clientHeight <=
+        FOLLOW_THRESHOLD_PX;
+    if (atLivePosition) {
+      setFollowingState(true);
+      setUnread(false);
+    } else {
+      setFollowingState(false);
+    }
+  }, [setFollowingState]);
+
+  const enterInspecting = useCallback(() => {
+    setFollowingState(false);
+  }, [setFollowingState]);
+
+  const copyItem = useCallback(
+    (key: string, text: string) => {
+      onCopy(text);
+      setCopied(key);
+      if (copiedTimer.current !== null) {
+        window.clearTimeout(copiedTimer.current);
+      }
+      copiedTimer.current = window.setTimeout(() => setCopied(null), 1500);
+    },
+    [onCopy],
+  );
+
+  const toggleCollapsed = useCallback((id: number, next: boolean) => {
+    setCollapsed((current) => {
+      const updated = new Map(current);
+      updated.set(id, next);
+      return updated;
+    });
+  }, []);
+
+  const isCollapsed = useCallback(
+    (item: CommandItem | ShellOutputItem) => {
+      const explicit = collapsed.get(item.id);
+      if (explicit !== undefined) return explicit;
+      return (
+        isShellOutputItem(item) &&
+        item.output.length > SHELL_OUTPUT_COLLAPSE_LINES
+      );
+    },
+    [collapsed],
+  );
+
+  const showConnecting = revision === null || integration === "pending";
+
+  return (
+    <div className="absolute inset-0">
+      <div
+        ref={container}
+        onScroll={handleScroll}
+        className="h-full overflow-y-auto overscroll-contain bg-zinc-950 p-2 pb-24"
+        aria-label="ShittyUI conversation"
+      >
+        <div className="grid gap-3">
+          {showConnecting && (
+            <p className="px-2 py-3 text-sm text-zinc-500">
+              Connecting to shell…
+            </p>
+          )}
+          {items.map((item) =>
+            isCommandItem(item) ? (
+              <CommandCard
+                key={item.id}
+                item={item}
+                collapsed={isCollapsed(item)}
+                copied={copied}
+                canReuseCommand={canReuseCommand}
+                onFocusInput={focusLive}
+                onEnterInspecting={enterInspecting}
+                onReuseCommand={onReuseCommand}
+                onInsertCompletion={onInsertCompletion}
+                onSubmitCommand={onSubmitCommand}
+                onCopy={copyItem}
+                onToggleCollapsed={toggleCollapsed}
+              />
+            ) : (
+              <ShellOutputCard
+                key={item.id}
+                item={item}
+                collapsed={isCollapsed(item)}
+                onToggleCollapsed={toggleCollapsed}
+                onEnterInspecting={enterInspecting}
+              />
+            ),
+          )}
+        </div>
+      </div>
+      {items.length > 0 && !following && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-end px-2">
+          <button
+            type="button"
+            className={`${ACTION_BUTTON} pointer-events-auto font-semibold ${
+              unread
+                ? "border-amber-600 bg-amber-700 text-white"
+                : "bg-zinc-900/90"
+            }`}
+            aria-label="Jump to latest"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={revealLive}
+          >
+            {unread ? "New output" : "Jump to latest"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
+
+function CommandCard({
+  item,
+  collapsed,
+  copied,
+  canReuseCommand,
+  onFocusInput,
+  onEnterInspecting,
+  onReuseCommand,
+  onInsertCompletion,
+  onSubmitCommand,
+  onCopy,
+  onToggleCollapsed,
+}: {
+  item: CommandItem;
+  collapsed: boolean;
+  copied: string | null;
+  canReuseCommand: boolean;
+  onFocusInput: () => void;
+  onEnterInspecting: () => void;
+  onReuseCommand: (command: string) => void;
+  onInsertCompletion: (candidate: string) => void;
+  onSubmitCommand: () => void;
+  onCopy: (key: string, text: string) => void;
+  onToggleCollapsed: (id: number, collapsed: boolean) => void;
+}) {
+  if (item.phase === "editing") {
+    const { beforeCursor, afterCursor } = splitCommandAtCursor(
+      item.command,
+      item.cursorOffset,
+    );
+    return (
+      <article
+        data-feed-item={item.id}
+        aria-label="Live shell prompt"
+        className="scroll-mb-16 rounded-lg border border-amber-800/60 bg-zinc-900/80"
+      >
+        <div className="flex items-end gap-1">
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 touch-manipulation items-baseline gap-2 px-3 py-3 text-left"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onFocusInput}
+            aria-label="Focus the live shell prompt"
+          >
+            <span className="font-mono text-sm text-amber-400">❯</span>
+            <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
+              <span data-composer-before-cursor>{beforeCursor}</span>
+              <span
+                data-composer-cursor
+                aria-hidden="true"
+                className="inline-block h-[1.05em] w-0.5 translate-y-[0.15em] bg-amber-300 motion-safe:animate-pulse"
+              />
+              <span data-composer-suggestion className="text-zinc-500">
+                {afterCursor}
+              </span>
+              {item.command === "" && (
+                <span className="text-zinc-500">type to run…</span>
+              )}
+            </code>
+          </button>
+          <button
+            type="button"
+            className="mr-2 mb-2 flex size-11 shrink-0 touch-manipulation items-center justify-center self-end rounded-full bg-amber-500 text-xl font-semibold text-zinc-950 active:bg-amber-400"
+            aria-label="Run command"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onSubmitCommand}
+          >
+            ↑
+          </button>
+        </div>
+        {item.output.length > 0 && (
+          <div
+            data-editing-completion
+            className="max-h-[40vh] overflow-y-auto border-t border-zinc-800 bg-zinc-950/70"
+            aria-label="Completion options"
+          >
+            <CompletionOptions
+              lines={item.output}
+              truncated={item.outputTruncated}
+              onInsert={onInsertCompletion}
+            />
+          </div>
+        )}
+      </article>
+    );
+  }
+
+  const status =
+    item.phase === "running" ? (
+      <span className="shrink-0 rounded bg-amber-950 px-1.5 py-0.5 text-xs text-amber-300">
+        running
+      </span>
+    ) : (
+      <span
+        className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
+          item.exitStatus === 0
+            ? "bg-emerald-950 text-emerald-300"
+            : item.exitStatus === null
+              ? "bg-zinc-800 text-zinc-300"
+              : "bg-red-950 text-red-300"
+        }`}
+      >
+        {item.exitStatus === null ? "exit unknown" : `exit ${item.exitStatus}`}
+      </span>
+    );
+
+  const copyKey = `command-${item.id}-command`;
+  const outputKey = `command-${item.id}-output`;
+  const resultKey = `command-${item.id}-result`;
+
+  return (
+    <article
+      data-feed-item={item.id}
+      aria-label={`Command ${item.command}`}
+      onPointerDown={onEnterInspecting}
+      className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 shadow-sm"
+    >
+      <header className="grid gap-1 border-b border-zinc-800 bg-zinc-900/70 px-3 py-2">
+        <div className="flex min-w-0 items-start gap-2">
+          <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
+            {item.command || "(command unavailable)"}
+          </code>
+          {status}
+        </div>
+        {item.workingDirectory && (
+          <p className="truncate text-xs text-zinc-500">
+            {item.workingDirectory}
+          </p>
+        )}
+      </header>
+
+      {item.phase === "completed" && (
+        <div className="flex flex-wrap gap-1 border-b border-zinc-900 px-2 py-1.5">
+          <button
+            type="button"
+            className={ACTION_BUTTON}
+            onClick={() => onCopy(copyKey, formatCopyCommand(item.command))}
+          >
+            {copied === copyKey ? "Copied" : "Copy command"}
+          </button>
+          <button
+            type="button"
+            className={ACTION_BUTTON}
+            onClick={() => onCopy(outputKey, formatCopyOutput(item.output))}
+          >
+            {copied === outputKey ? "Copied" : "Copy output"}
+          </button>
+          <button
+            type="button"
+            className={ACTION_BUTTON}
+            onClick={() =>
+              onCopy(resultKey, formatCopyResult(item.command, item.output))
+            }
+          >
+            {copied === resultKey ? "Copied" : "Copy result"}
+          </button>
+          {item.output.length > 0 && (
+            <button
+              type="button"
+              className={ACTION_BUTTON}
+              aria-label={collapsed ? "Expand output" : "Collapse output"}
+              aria-expanded={!collapsed}
+              onClick={() => onToggleCollapsed(item.id, !collapsed)}
+            >
+              {collapsed ? "Expand output" : "Collapse output"}
+            </button>
+          )}
+          {canReuseCommand && item.command !== "" && (
+            <button
+              type="button"
+              className={ACTION_BUTTON}
+              aria-label="Edit command at the live prompt"
+              onClick={() => onReuseCommand(item.command)}
+            >
+              Edit
+            </button>
+          )}
+        </div>
+      )}
+
+      {item.output.length > 0 &&
+        (collapsed ? (
+          <p className="px-3 py-2 text-xs text-zinc-500">
+            {item.output.length} output lines hidden
+          </p>
+        ) : (
+          <OutputLines lines={item.output} />
+        ))}
+
+      {item.phase === "running" && (
+        <p className="px-3 py-2 text-xs text-amber-400/80">
+          ▊ streaming output…
+        </p>
+      )}
+    </article>
+  );
+}
+
+function ShellOutputCard({
+  item,
+  collapsed,
+  onToggleCollapsed,
+  onEnterInspecting,
+}: {
+  item: ShellOutputItem;
+  collapsed: boolean;
+  onToggleCollapsed: (id: number, collapsed: boolean) => void;
+  onEnterInspecting: () => void;
+}) {
+  return (
+    <article
+      data-feed-item={item.id}
+      aria-label="Shell output"
+      onPointerDown={onEnterInspecting}
+      className="overflow-hidden rounded-lg border border-zinc-800/70 bg-zinc-950/60"
+    >
+      <header className="flex items-center justify-between gap-2 px-3 py-1.5">
+        <p className="text-xs tracking-wide text-zinc-500 uppercase">
+          Shell output
+        </p>
+        {item.output.length > 0 && (
+          <button
+            type="button"
+            className={ACTION_BUTTON}
+            aria-label={
+              collapsed ? "Expand shell output" : "Collapse shell output"
+            }
+            aria-expanded={!collapsed}
+            onClick={() => onToggleCollapsed(item.id, !collapsed)}
+          >
+            {collapsed ? "Expand" : "Collapse"}
+          </button>
+        )}
+      </header>
+      {!collapsed &&
+        (item.output.length > 0 ? <OutputLines lines={item.output} /> : null)}
+      {collapsed && (
+        <p className="px-3 pb-2 text-xs text-zinc-500">
+          {item.output.length} output lines hidden
+        </p>
+      )}
+    </article>
+  );
+}
+
+function CompletionOptions({
+  lines,
+  truncated,
+  onInsert,
+}: {
+  lines: string[];
+  truncated: boolean;
+  onInsert: (candidate: string) => void;
+}) {
+  const choices = completionChoices(lines);
+  return (
+    <div className="flex flex-wrap gap-2 px-3 py-2">
+      {choices.map((choice) => (
+        <button
+          key={choice}
+          type="button"
+          className="terminal-font min-h-9 touch-manipulation rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-left text-sm text-zinc-200 active:border-amber-600 active:bg-zinc-800"
+          aria-label={`Insert completion ${choice}`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onInsert(choice)}
+        >
+          {choice}
+        </button>
+      ))}
+      {truncated && (
+        <span className="self-center text-xs text-zinc-500">
+          More choices in Terminal mode…
+        </span>
+      )}
+    </div>
+  );
+}
+
+function OutputLines({ lines }: { lines: string[] }) {
+  return (
+    <div className="grid px-3 py-2 text-sm leading-relaxed text-zinc-300">
+      {lines.map((line, index) => (
+        <div
+          // Logical lines are immutable but may repeat, so ordinal is the stable identity.
+          key={index}
+          className="terminal-font min-w-0 break-words whitespace-pre-wrap"
+        >
+          {line || "\u00a0"}
+        </div>
+      ))}
+    </div>
+  );
+}

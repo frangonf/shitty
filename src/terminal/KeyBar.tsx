@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
   makeCharacterInput,
@@ -22,6 +22,10 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
     setAlt(false);
   };
 
+  const preserveInputFocus = (
+    event: ReactMouseEvent<HTMLButtonElement>,
+  ): void => event.preventDefault();
+
   const button =
     "min-w-11 shrink-0 rounded bg-zinc-800 px-2 py-2 font-mono text-sm text-zinc-200 active:bg-zinc-700 select-none";
 
@@ -36,6 +40,7 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
           type="button"
           className={`${button} ${control ? "bg-amber-600 text-white" : ""}`}
           aria-pressed={control}
+          onMouseDown={preserveInputFocus}
           onClick={() => setControl((value) => !value)}
         >
           Ctrl
@@ -44,14 +49,25 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
           type="button"
           className={`${button} ${alt ? "bg-amber-600 text-white" : ""}`}
           aria-pressed={alt}
+          onMouseDown={preserveInputFocus}
           onClick={() => setAlt((value) => !value)}
         >
           Alt
         </button>
-        <button type="button" className={button} onClick={() => send("escape")}>
+        <button
+          type="button"
+          className={button}
+          onMouseDown={preserveInputFocus}
+          onClick={() => send("escape")}
+        >
           Esc
         </button>
-        <button type="button" className={button} onClick={() => send("tab")}>
+        <button
+          type="button"
+          className={button}
+          onMouseDown={preserveInputFocus}
+          onClick={() => send("tab")}
+        >
           Tab
         </button>
         <div className="min-w-2 flex-1" />
@@ -67,6 +83,7 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
             key={kind}
             type="button"
             className={button}
+            onMouseDown={preserveInputFocus}
             onClick={() => send(kind)}
             aria-label={ariaLabel}
           >
@@ -76,6 +93,7 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
         <button
           type="button"
           className={button}
+          onMouseDown={preserveInputFocus}
           onClick={() => send("backspace")}
           aria-label="Backspace"
         >
@@ -84,6 +102,7 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
         <button
           type="button"
           className={button}
+          onMouseDown={preserveInputFocus}
           onClick={() => send("enter")}
           aria-label="Enter"
         >
@@ -92,6 +111,7 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
         <button
           type="button"
           className={button}
+          onMouseDown={preserveInputFocus}
           onClick={() => onKey(makeCharacterInput("c", { control: true }))}
           aria-label="Ctrl+C"
         >
