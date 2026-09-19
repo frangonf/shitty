@@ -483,6 +483,7 @@ function App() {
   );
 
   const sendInputNewline = useCallback((): void => {
+    setKeyModifiers(NO_MODIFIERS);
     sendKey(newlineInputForShittyUi(feedPresented, uiSnapshotRef.current));
   }, [feedPresented, sendKey]);
 
@@ -672,6 +673,7 @@ function App() {
 
   const connect = async (options: ConnectOptions): Promise<void> => {
     rendererMetrics.reset();
+    setKeyModifiers(NO_MODIFIERS);
     wantedFrame.current = 0;
     pulledFrame.current = 0;
     wantedUiRevision.current = 0;
@@ -719,6 +721,7 @@ function App() {
 
   const disconnect = (): void => {
     if (sessionId === null) return;
+    setKeyModifiers(NO_MODIFIERS);
     setUiSnapshot(null);
     uiSnapshotRef.current = null;
     void invoke("session_disconnect", { sessionId }).catch((error) =>

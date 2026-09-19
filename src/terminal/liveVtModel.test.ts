@@ -177,6 +177,27 @@ describe("live VT HTML model", () => {
     );
   });
 
+  it("does not count a blank cursor row as reflowable output", () => {
+    const model = trimLiveVtModelToCursor(deriveLiveVtModel(loadPiSnapshot()));
+    const blankCursor = {
+      ...model,
+      rows: [
+        {
+          sourceRow: model.rows[0]!.sourceRow,
+          wrapContinuation: false,
+          runs: [],
+        },
+        {
+          sourceRow: model.rows[0]!.sourceRow + 1,
+          wrapContinuation: false,
+          runs: [],
+        },
+      ],
+    };
+
+    expect(populatedLiveRowCount(blankCursor)).toBe(0);
+  });
+
   it("counts internal blank lines but ignores unused trailing rows", () => {
     const model = trimLiveVtModelToCursor(deriveLiveVtModel(loadPiSnapshot()));
     const internalBlank = {

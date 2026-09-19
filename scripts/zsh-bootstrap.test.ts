@@ -169,3 +169,40 @@ await test("zsh integration preserves special hooks, dynamic prompts, and exit s
     rmSync(root, { force: true, recursive: true });
   }
 });
+
+await test("zsh integration wraps the continuation prompt once", () => {
+  const root = mkdtempSync(join(tmpdir(), "shitty-zsh-ps2-"));
+  const home = join(root, "home");
+  const integration = join(root, "integration");
+  mkdirSync(home);
+  mkdirSync(integration);
+  try {
+    writeFileSync(
+      join(home, ".zshrc"),
+      ["PS1='PROMPT> '", "PS2='CONTINUE> '", ""].join("\n"),
+    );
+    copyFileSync(bootstrapPath, join(integration, ".zshrc"));
+
+    const result = spawnSync("zsh", ["-d", "-i"], {
+      input:
+        'print -r -- "PS2LEN:${#PS2}"\ntrue\nprint -r -- "PS2LEN:${#PS2}"\nexit\n',
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: home,
+        ZDOTDIR: integration,
+        SHITTY_USER_ZDOTDIR: home,
+        SHITTY_TEMP_ZDOTDIR: integration,
+        SHITTY_OSC133_TOKEN: "deadbeef",
+      },
+    });
+
+    const lengths = [...result.stdout.matchAll(/PS2LEN:(\d+)/g)].map((match) =>
+      Number(match[1]),
+    );
+    assert.equal(lengths.length, 2, result.stderr);
+    assert.equal(lengths[0], lengths[1], result.stderr);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});

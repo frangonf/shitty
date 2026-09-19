@@ -163,10 +163,10 @@ export function reflowLiveVtLines(model: LiveVtModel): ReflowLine[] {
 }
 
 export function populatedLiveRowCount(model: LiveVtModel): number {
-  let lastOccupiedRow = model.cursor?.row ?? -1;
+  let lastOccupiedRow = -1;
   for (let index = model.rows.length - 1; index >= 0; index -= 1) {
     if (model.rows[index]!.runs.length === 0) continue;
-    lastOccupiedRow = Math.max(lastOccupiedRow, index);
+    lastOccupiedRow = index;
     break;
   }
   if (lastOccupiedRow < 0) return 0;

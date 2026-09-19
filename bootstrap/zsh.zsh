@@ -72,7 +72,7 @@ if [[ ${__SHITTY_INTEGRATION_INSTALLED-} != 1 ]]; then
     if [[ ${PS1-} != *${__shitty_start}* || ${PS1-} != *${__shitty_input}* ]]; then
       PS1=$'%{\e]133;A'"${__SHITTY_OSC_TAG}"$'\a%}'"${PS1-'%m%# '}"$'%{\e]133;B'"${__SHITTY_OSC_TAG}"$'\a%}'
     fi
-    if [[ ${PS2-} != *$'\e]133;P'"${__SHITTY_OSC_TAG}"* || ${PS2-} != *${__shitty_input}* ]]; then
+    if [[ ${PS2-} != *$'\e]133;P;k=c'"${__SHITTY_OSC_TAG}"* || ${PS2-} != *${__shitty_input}* ]]; then
       PS2=$'%{\e]133;P;k=c'"${__SHITTY_OSC_TAG}"$'\a%}'"${PS2-'%_> '}"$'%{\e]133;B'"${__SHITTY_OSC_TAG}"$'\a%}'
     fi
     return ${__shitty_status}
