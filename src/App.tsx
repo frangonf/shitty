@@ -855,7 +855,6 @@ function App() {
               onFocusInput={() => terminalInput.current?.focus()}
               onReuseCommand={reuseCommand}
               onInsertCompletion={insertCompletion}
-              onSubmitCommand={submitCommand}
               onCopy={copy}
             />
           </div>

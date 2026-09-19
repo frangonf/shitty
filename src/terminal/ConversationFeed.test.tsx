@@ -76,7 +76,6 @@ interface Harness {
   onFocusInput: Mock<() => void>;
   onReuseCommand: Mock<(command: string) => void>;
   onInsertCompletion: Mock<(candidate: string) => void>;
-  onSubmitCommand: Mock<() => void>;
   onCopy: Mock<(text: string) => void>;
   liveVtFrame: LiveVtFrame | null;
   rendererMetrics: RendererMetrics;
@@ -99,7 +98,6 @@ function renderFeed(
   const onFocusInput = vi.fn<() => void>();
   const onReuseCommand = vi.fn<(command: string) => void>();
   const onInsertCompletion = vi.fn<(candidate: string) => void>();
-  const onSubmitCommand = vi.fn<() => void>();
   const onCopy = vi.fn<(text: string) => void>();
   const rendererMetrics = new RendererMetrics();
   const liveVtFrame = terminalSnapshot
@@ -125,7 +123,6 @@ function renderFeed(
         onFocusInput={onFocusInput}
         onReuseCommand={onReuseCommand}
         onInsertCompletion={onInsertCompletion}
-        onSubmitCommand={onSubmitCommand}
         onCopy={onCopy}
       />,
     );
@@ -137,7 +134,6 @@ function renderFeed(
     onFocusInput,
     onReuseCommand,
     onInsertCompletion,
-    onSubmitCommand,
     onCopy,
     liveVtFrame,
     rendererMetrics,
@@ -160,7 +156,6 @@ function rerender(snapshot: ShittyUiSnapshot | null): void {
         onFocusInput={current.onFocusInput}
         onReuseCommand={current.onReuseCommand}
         onInsertCompletion={current.onInsertCompletion}
-        onSubmitCommand={current.onSubmitCommand}
         onCopy={current.onCopy}
       />,
     );
@@ -495,7 +490,7 @@ describe("ShittyUI conversation feed", () => {
     expect(harness!.onFocusInput).toHaveBeenCalledTimes(1);
   });
 
-  it("submits only from a bottom-aligned send button as the composer grows", () => {
+  it("mirrors the live prompt without a second send control", () => {
     renderFeed(
       snapshotWith([
         commandItem({
@@ -507,23 +502,18 @@ describe("ShittyUI conversation feed", () => {
       ]),
     );
 
-    const send = buttonByLabel("Run command");
-    expect(send.className).toContain("self-end");
-    expect(send.closest("[data-feed-item]")?.className).toContain(
-      "scroll-mb-16",
-    );
-    const mouseDown = new MouseEvent("mousedown", {
-      bubbles: true,
-      cancelable: true,
-    });
+    // The docked composer owns the only Run action; the transcript keeps the
+    // buffer as a passive anchor for focus, scrolling and completions.
+    expect(
+      harness!.container.querySelector('button[aria-label="Run command"]'),
+    ).toBeNull();
+    const card = harness!.container.querySelector('[data-feed-item="7"]');
+    expect(card?.className).toContain("scroll-mb-16");
+    const prompt = buttonByLabel("Focus the live shell prompt");
     act(() => {
-      send.dispatchEvent(mouseDown);
-      send.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      prompt.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-
-    expect(mouseDown.defaultPrevented).toBe(true);
-    expect(harness!.onSubmitCommand).toHaveBeenCalledOnce();
-    expect(harness!.onFocusInput).not.toHaveBeenCalled();
+    expect(harness!.onFocusInput).toHaveBeenCalledOnce();
   });
 
   it("renders the editing caret before a dimmed suggestion suffix", () => {
@@ -651,7 +641,7 @@ describe("ShittyUI conversation feed", () => {
     expect(harness!.onFocusInput).toHaveBeenCalledOnce();
   });
 
-  it("submits the authored buffer without accepting a dimmed suggestion", () => {
+  it("keeps the authored buffer separate from a dimmed suggestion", () => {
     renderFeed(
       snapshotWith([
         commandItem({
@@ -663,10 +653,13 @@ describe("ShittyUI conversation feed", () => {
       ]),
     );
 
-    click(buttonByLabel("Run command"));
-
-    expect(harness!.onSubmitCommand).toHaveBeenCalledOnce();
-    expect(harness!.onFocusInput).not.toHaveBeenCalled();
+    const prompt = buttonByLabel("Focus the live shell prompt");
+    expect(
+      prompt.querySelector("[data-composer-before-cursor]")?.textContent,
+    ).toBe("p");
+    expect(
+      prompt.querySelector("[data-composer-suggestion]")?.textContent,
+    ).toBe("wd");
   });
 
   it("keeps the composer anchored when completion choices disappear", () => {

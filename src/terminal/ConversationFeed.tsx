@@ -40,7 +40,6 @@ interface ConversationFeedProps {
   onFocusInput: () => void;
   onReuseCommand: (command: string) => void;
   onInsertCompletion: (candidate: string) => void;
-  onSubmitCommand: () => void;
   onCopy: (text: string) => void;
 }
 
@@ -64,7 +63,6 @@ export const ConversationFeed = forwardRef<
     onFocusInput,
     onReuseCommand,
     onInsertCompletion,
-    onSubmitCommand,
     onCopy,
   },
   ref,
@@ -311,7 +309,6 @@ export const ConversationFeed = forwardRef<
                 onEnterInspecting={enterInspecting}
                 onReuseCommand={onReuseCommand}
                 onInsertCompletion={onInsertCompletion}
-                onSubmitCommand={onSubmitCommand}
                 onCopy={copyItem}
                 onToggleCollapsed={toggleCollapsed}
               />
@@ -364,7 +361,6 @@ function CommandCard({
   onEnterInspecting,
   onReuseCommand,
   onInsertCompletion,
-  onSubmitCommand,
   onCopy,
   onToggleCollapsed,
 }: {
@@ -382,7 +378,6 @@ function CommandCard({
   onEnterInspecting: () => void;
   onReuseCommand: (command: string) => void;
   onInsertCompletion: (candidate: string) => void;
-  onSubmitCommand: () => void;
   onCopy: (key: string, text: string) => void;
   onToggleCollapsed: (id: number, collapsed: boolean) => void;
 }) {
@@ -397,40 +392,29 @@ function CommandCard({
         aria-label="Live shell prompt"
         className="scroll-mb-16 rounded-lg border border-amber-800/60 bg-zinc-900/80"
       >
-        <div className="flex items-end gap-1">
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 touch-manipulation items-baseline gap-2 px-3 py-3 text-left"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onFocusComposer}
-            aria-label="Focus the live shell prompt"
-          >
-            <span className="font-mono text-sm text-amber-400">❯</span>
-            <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
-              <span data-composer-before-cursor>{beforeCursor}</span>
-              <span
-                data-composer-cursor
-                aria-hidden="true"
-                className="inline-block h-[1.05em] w-0.5 translate-y-[0.15em] bg-amber-300 motion-safe:animate-pulse"
-              />
-              <span data-composer-suggestion className="text-zinc-500">
-                {afterCursor}
-              </span>
-              {item.command === "" && (
-                <span className="text-zinc-500">type to run…</span>
-              )}
-            </code>
-          </button>
-          <button
-            type="button"
-            className="mr-2 mb-2 flex size-11 shrink-0 touch-manipulation items-center justify-center self-end rounded-full bg-amber-500 text-xl font-semibold text-zinc-950 active:bg-amber-400"
-            aria-label="Run command"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onSubmitCommand}
-          >
-            ↑
-          </button>
-        </div>
+        <button
+          type="button"
+          className="flex w-full min-w-0 touch-manipulation items-baseline gap-2 px-3 py-3 text-left"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onFocusComposer}
+          aria-label="Focus the live shell prompt"
+        >
+          <span className="font-mono text-sm text-amber-400">❯</span>
+          <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
+            <span data-composer-before-cursor>{beforeCursor}</span>
+            <span
+              data-composer-cursor
+              aria-hidden="true"
+              className="inline-block h-[1.05em] w-0.5 translate-y-[0.15em] bg-amber-300 motion-safe:animate-pulse"
+            />
+            <span data-composer-suggestion className="text-zinc-500">
+              {afterCursor}
+            </span>
+            {item.command === "" && (
+              <span className="text-zinc-500">type to run…</span>
+            )}
+          </code>
+        </button>
         {item.output.length > 0 && (
           <div
             data-editing-completion
