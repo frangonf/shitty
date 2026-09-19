@@ -287,7 +287,7 @@ export const ConversationFeed = forwardRef<
         className="h-full overflow-y-auto overscroll-contain bg-zinc-950 p-2 pb-24"
         aria-label="ShittyUI conversation"
       >
-        <div ref={content} className="grid gap-3">
+        <div ref={content} className="flex min-h-full flex-col gap-3">
           {showConnecting && (
             <p className="px-2 py-3 text-sm text-zinc-500">
               Connecting to shell…
@@ -501,10 +501,21 @@ function CommandCard({
     <article
       data-feed-item={item.id}
       aria-label={`Command ${item.command}`}
+      data-live-fill={item.phase === "running" ? "" : undefined}
       onPointerDown={onEnterInspecting}
-      className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 shadow-sm"
+      className={
+        item.phase === "running"
+          ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+          : "overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 shadow-sm"
+      }
     >
-      <header className="grid gap-1 border-b border-zinc-800 bg-zinc-900/70 px-3 py-2">
+      <header
+        className={
+          item.phase === "running"
+            ? "grid gap-1 px-3 pt-2 pb-1"
+            : "grid gap-1 border-b border-zinc-800 bg-zinc-900/70 px-3 py-2"
+        }
+      >
         <div className="flex min-w-0 items-start gap-2">
           <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
             {item.command || "(command unavailable)"}

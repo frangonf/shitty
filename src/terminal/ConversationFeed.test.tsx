@@ -419,6 +419,29 @@ describe("ShittyUI conversation feed", () => {
     }
   });
 
+  it("fills the feed viewport with the running command card", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+          output: ["streaming"],
+        }),
+      ]),
+      demoSnapshot(),
+    );
+
+    const article = harness!.container.querySelector('[data-feed-item="3"]');
+    expect(article?.getAttribute("data-live-fill")).toBe("");
+    expect(article?.className).toContain("flex-1");
+    expect(
+      harness!.container.querySelector(
+        '[aria-label="ShittyUI conversation"] > div',
+      )?.className,
+    ).toContain("min-h-full");
+  });
+
   it("keeps completed command output reflowable after the live surface closes", () => {
     renderFeed(
       snapshotWith([
