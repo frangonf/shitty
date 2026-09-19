@@ -388,6 +388,7 @@ describe("ShittyUI conversation feed", () => {
     ).toBeNull();
     const reflow = harness!.container.querySelector("[data-vt-reflow]");
     expect(reflow).not.toBeNull();
+    expect((reflow as HTMLElement).style.lineHeight).toBe("20px");
     expect(reflow?.textContent).toContain("Pi regular");
     expect(reflow?.textContent).toContain("tool: tests passed");
   });
@@ -435,6 +436,8 @@ describe("ShittyUI conversation feed", () => {
     const article = harness!.container.querySelector('[data-feed-item="3"]');
     expect(article?.getAttribute("data-live-fill")).toBe("");
     expect(article?.className).toContain("flex-1");
+    expect(article?.className).toContain("-mx-2");
+    expect(article?.className).toContain("-mb-2");
     expect(
       harness!.container.querySelector(
         '[aria-label="ShittyUI conversation"] > div',

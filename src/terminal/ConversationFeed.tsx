@@ -284,7 +284,7 @@ export const ConversationFeed = forwardRef<
         onPointerDownCapture={beginGesture}
         onPointerUpCapture={endGesture}
         onPointerCancelCapture={endGesture}
-        className="h-full overflow-y-auto overscroll-contain bg-zinc-950 p-2 pb-24"
+        className="h-full overflow-y-auto overscroll-contain bg-zinc-950 p-2"
         aria-label="ShittyUI conversation"
       >
         <div ref={content} className="flex min-h-full flex-col gap-3">
@@ -505,14 +505,14 @@ function CommandCard({
       onPointerDown={onEnterInspecting}
       className={
         item.phase === "running"
-          ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+          ? "-mx-2 -mb-2 flex min-h-0 flex-1 flex-col overflow-hidden"
           : "overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 shadow-sm"
       }
     >
       <header
         className={
           item.phase === "running"
-            ? "grid gap-1 px-3 pt-2 pb-1"
+            ? "flex items-center gap-2 px-3 py-1"
             : "grid gap-1 border-b border-zinc-800 bg-zinc-900/70 px-3 py-2"
         }
       >
@@ -522,7 +522,7 @@ function CommandCard({
           </code>
           {status}
         </div>
-        {item.workingDirectory && (
+        {item.workingDirectory && item.phase !== "running" && (
           <p className="truncate text-xs text-zinc-500">
             {item.workingDirectory}
           </p>
@@ -588,7 +588,11 @@ function CommandCard({
         ))}
 
       {reflowing && mutableLiveFrame && (
-        <ReflowedVtSurface frame={mutableLiveFrame} metrics={rendererMetrics} />
+        <ReflowedVtSurface
+          frame={mutableLiveFrame}
+          metrics={rendererMetrics}
+          lineHeight={cellHeight}
+        />
       )}
 
       {liveFrame && (

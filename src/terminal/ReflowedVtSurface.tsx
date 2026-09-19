@@ -8,6 +8,8 @@ import { runColoring } from "./vtStyles";
 interface ReflowedVtSurfaceProps {
   frame: LiveVtFrame;
   metrics: RendererMetrics;
+  /** Terminal cell height, so a full screen reflows into the same space. */
+  lineHeight: number;
 }
 
 /**
@@ -15,7 +17,11 @@ interface ReflowedVtSurfaceProps {
  * live model, so content is always the current screen; soft-wrapped rows join
  * into one logical line and styling survives per run.
  */
-export function ReflowedVtSurface({ frame, metrics }: ReflowedVtSurfaceProps) {
+export function ReflowedVtSurface({
+  frame,
+  metrics,
+  lineHeight,
+}: ReflowedVtSurfaceProps) {
   const { model } = frame;
   const committed = useRef<string | null>(null);
   const commitKey = `${model.sequence}:reflow`;
@@ -49,7 +55,8 @@ export function ReflowedVtSurface({ frame, metrics }: ReflowedVtSurfaceProps) {
   return (
     <div
       ref={observeCommit}
-      className="grid max-w-full px-3 py-2 text-sm leading-relaxed text-zinc-300"
+      className="grid max-w-full text-sm text-zinc-300"
+      style={{ lineHeight: `${lineHeight}px` }}
       aria-label="Live terminal output"
       data-vt-reflow=""
     >
