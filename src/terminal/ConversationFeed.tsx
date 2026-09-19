@@ -480,10 +480,14 @@ function CommandCard({
   // A hidden cursor means the whole frame is the application's canvas: keep the
   // logical output reflowable instead of a rigid grid that only mimics a
   // terminal. The legacy flag preserves the grid for comparison.
+  const reflowFrame =
+    item.phase === "running" && liveVtFrame && !liveVtFrame.model.altScreen
+      ? { ...liveVtFrame, model: liveVtFrame.fullModel }
+      : null;
   const reflowing =
     reflowCursorless &&
-    mutableLiveFrame?.model.cursor === null &&
-    mutableLiveFrame.model.rows.length > 0;
+    reflowFrame?.model.cursor === null &&
+    reflowFrame.model.rows.length > 0;
   const liveFrame = reflowing ? null : mutableLiveFrame;
   const reflowableOutput = reflowing
     ? []
@@ -587,11 +591,12 @@ function CommandCard({
           <OutputLines lines={reflowableOutput} />
         ))}
 
-      {reflowing && mutableLiveFrame && (
+      {reflowing && reflowFrame && (
         <ReflowedVtSurface
-          frame={mutableLiveFrame}
+          frame={reflowFrame}
           metrics={rendererMetrics}
           lineHeight={cellHeight}
+          cellWidth={cellWidth}
         />
       )}
 

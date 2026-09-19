@@ -36,7 +36,13 @@ function renderSurface(
   document.body.appendChild(container);
   root = createRoot(container);
   const model = metrics.measure("derive", () => deriveLiveVtModel(snapshot));
-  const frame = { model, readyAt: performance.now() };
+  const frame = {
+    model,
+    fullModel: metrics.measure("derive", () =>
+      deriveLiveVtModel(snapshot, { fullScreen: true }),
+    ),
+    readyAt: performance.now(),
+  };
   act(() => {
     root!.render(
       <LiveVtSurface
@@ -104,7 +110,7 @@ describe("live VT HTML surface", () => {
     expect(measured.framesCommitted).toBe(1);
     expect(measured.cellsCommitted).toBe(32 * 8);
     expect(measured.runsCommitted).toBeGreaterThan(0);
-    expect(measured.timings.derive.samples).toBe(1);
+    expect(measured.timings.derive.samples).toBe(2);
     expect(measured.timings.commit.samples).toBe(1);
   });
 

@@ -71,7 +71,13 @@ import {
   type CommandItem,
   type ShittyUiSnapshot,
 } from "./terminal/semanticSnapshot";
-import { makeCharacterInput, makeKeyInput } from "./terminal/terminalInput";
+import { splitModifiedText } from "./terminal/inputModifiers";
+import {
+  makeCharacterInput,
+  makeKeyInput,
+  NO_MODIFIERS,
+  type KeyModifiers,
+} from "./terminal/terminalInput";
 import {
   decodeSnapshot,
   demoSnapshot,
@@ -162,6 +168,7 @@ function App() {
   );
   const [connectError, setConnectError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [keyModifiers, setKeyModifiers] = useState<KeyModifiers>(NO_MODIFIERS);
   const [viewport, setViewport] = useState(() =>
     resolveTerminalViewport(window.visualViewport, window.innerHeight),
   );
@@ -322,9 +329,12 @@ function App() {
       const model = rendererMetrics.measure("derive", () =>
         deriveLiveVtModel(decoded),
       );
+      const fullModel = rendererMetrics.measure("derive", () =>
+        deriveLiveVtModel(decoded, { fullScreen: true }),
+      );
       return {
         snapshot: decoded,
-        liveFrame: { model, readyAt: performance.now() },
+        liveFrame: { model, fullModel, readyAt: performance.now() },
       };
     },
     [rendererMetrics],
@@ -348,7 +358,13 @@ function App() {
             deriveLiveVtModel(decoded),
           );
           setSnapshot(decoded);
-          setLiveVtFrame({ model, readyAt: performance.now() });
+          setLiveVtFrame({
+            model,
+            fullModel: rendererMetrics.measure("derive", () =>
+              deriveLiveVtModel(decoded, { fullScreen: true }),
+            ),
+            readyAt: performance.now(),
+          });
         }
       });
     return () => {
@@ -480,7 +496,7 @@ function App() {
     sendKey(makeCharacterInput("c", { control: true }));
   }, [sendKey]);
 
-  const sendText = useCallback(
+  const sendPlainText = useCallback(
     (text: string): void => {
       const activeSession = sessionIdRef.current;
       if (activeSession === null || text === "") return;
@@ -492,6 +508,44 @@ function App() {
       );
     },
     [feedPresented],
+  );
+
+  const toggleKeyModifier = useCallback(
+    (modifier: "control" | "alt" | "shift"): void => {
+      // Arming a modifier only makes sense with the IME open, and Android drops
+      // the keyboard when focus drifts: keep the sink focused so the next typed
+      // character can pick the modifier up.
+      if (!keyModifiers[modifier]) terminalInput.current?.focus();
+      setKeyModifiers((current) => ({
+        ...current,
+        [modifier]: !current[modifier],
+      }));
+    },
+    [keyModifiers],
+  );
+
+  const clearKeyModifiers = useCallback((): void => {
+    setKeyModifiers(NO_MODIFIERS);
+  }, []);
+
+  const sendText = useCallback(
+    (text: string): void => {
+      const activeSession = sessionIdRef.current;
+      if (activeSession === null || text === "") return;
+      const armed =
+        keyModifiers.control || keyModifiers.alt || keyModifiers.shift;
+      if (armed) {
+        setKeyModifiers(NO_MODIFIERS);
+        const { key, rest } = splitModifiedText(text, keyModifiers);
+        if (key !== null) {
+          sendKey(makeCharacterInput(key, keyModifiers));
+        }
+        if (rest !== "") sendPlainText(rest);
+        return;
+      }
+      sendPlainText(text);
+    },
+    [keyModifiers, sendKey, sendPlainText],
   );
 
   const sendPaste = useCallback(
@@ -834,6 +888,9 @@ function App() {
 
       {connected ? (
         <KeyBar
+          modifiers={keyModifiers}
+          onToggleModifier={toggleKeyModifier}
+          onClearModifiers={clearKeyModifiers}
           onKey={(input) => {
             terminalInput.current?.reset();
             const plainEnter =

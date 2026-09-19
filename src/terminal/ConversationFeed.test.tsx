@@ -107,6 +107,9 @@ function renderFeed(
         model: rendererMetrics.measure("derive", () =>
           deriveLiveVtModel(terminalSnapshot),
         ),
+        fullModel: rendererMetrics.measure("derive", () =>
+          deriveLiveVtModel(terminalSnapshot, { fullScreen: true }),
+        ),
         readyAt: performance.now(),
       }
     : null;

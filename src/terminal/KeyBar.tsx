@@ -1,27 +1,33 @@
-import { useState, type MouseEvent as ReactMouseEvent } from "react";
+import { type MouseEvent as ReactMouseEvent } from "react";
 
 import {
   makeCharacterInput,
   makeKeyInput,
   type KeyInput,
+  type KeyModifiers,
   type SpecialKeyKind,
 } from "./terminalInput";
 
 interface KeyBarProps {
+  modifiers: KeyModifiers;
+  onToggleModifier: (modifier: "control" | "alt" | "shift") => void;
+  onClearModifiers: () => void;
   onKey: (input: KeyInput) => void;
   onOpenSettings: () => void;
 }
 
-export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
-  const [control, setControl] = useState(false);
-  const [alt, setAlt] = useState(false);
-  const [shift, setShift] = useState(false);
+export function KeyBar({
+  modifiers,
+  onToggleModifier,
+  onClearModifiers,
+  onKey,
+  onOpenSettings,
+}: KeyBarProps) {
+  const { control, alt, shift } = modifiers;
 
   const send = (kind: SpecialKeyKind): void => {
-    onKey(makeKeyInput(kind, { control, alt, shift }));
-    setControl(false);
-    setAlt(false);
-    setShift(false);
+    onKey(makeKeyInput(kind, modifiers));
+    onClearModifiers();
   };
 
   const preserveInputFocus = (
@@ -43,7 +49,7 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
           className={`${button} ${control ? "bg-amber-600 text-white" : ""}`}
           aria-pressed={control}
           onMouseDown={preserveInputFocus}
-          onClick={() => setControl((value) => !value)}
+          onClick={() => onToggleModifier("control")}
         >
           Ctrl
         </button>
@@ -52,7 +58,7 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
           className={`${button} ${alt ? "bg-amber-600 text-white" : ""}`}
           aria-pressed={alt}
           onMouseDown={preserveInputFocus}
-          onClick={() => setAlt((value) => !value)}
+          onClick={() => onToggleModifier("alt")}
         >
           Alt
         </button>
@@ -61,7 +67,7 @@ export function KeyBar({ onKey, onOpenSettings }: KeyBarProps) {
           className={`${button} ${shift ? "bg-amber-600 text-white" : ""}`}
           aria-pressed={shift}
           onMouseDown={preserveInputFocus}
-          onClick={() => setShift((value) => !value)}
+          onClick={() => onToggleModifier("shift")}
         >
           Shift
         </button>

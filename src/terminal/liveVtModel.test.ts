@@ -102,6 +102,26 @@ describe("reflowed live lines", () => {
 });
 
 describe("live VT HTML model", () => {
+  it("keeps the whole screen when an agent TUI flags its editor row as a prompt", () => {
+    const snapshot = loadPiSnapshot();
+    const rowFlags = snapshot.rowFlags.bind(snapshot);
+    Object.defineProperty(snapshot, "rowFlags", {
+      value: (row: number) =>
+        row === 2 ? rowFlags(row) | ROW_PROMPT : rowFlags(row),
+    });
+
+    const cut = deriveLiveVtModel(snapshot);
+    expect(cut.startRow).toBe(3);
+    expect(cut.rows.length).toBeLessThan(8);
+
+    const full = deriveLiveVtModel(snapshot, { fullScreen: true });
+    expect(full.startRow).toBe(0);
+    expect(full.rows).toHaveLength(8);
+    expect(full.rows[0]?.runs.map((run) => run.text).join("")).toContain(
+      "Pi regular",
+    );
+  });
+
   it("groups the regular Pi fixture into styled terminal runs", () => {
     const model = deriveLiveVtModel(loadPiSnapshot());
 

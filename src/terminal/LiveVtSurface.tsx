@@ -18,6 +18,8 @@ import { cssColor, runColoring } from "./vtStyles";
 
 export interface LiveVtFrame {
   model: LiveVtModel;
+  /** Whole-screen model without the shell-prompt cut, used by the reflow. */
+  fullModel: LiveVtModel;
   /** Monotonic timestamp captured immediately after model derivation. */
   readyAt: number;
 }

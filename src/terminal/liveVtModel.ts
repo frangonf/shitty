@@ -204,8 +204,20 @@ export function trimLiveVtModelToCursor(model: LiveVtModel): LiveVtModel {
 }
 
 /** Convert Rust-decoded cells into grouped, coordinate-preserving HTML runs. */
-export function deriveLiveVtModel(snapshot: Snapshot): LiveVtModel {
-  const startRow = findLiveSurfaceStartRow(snapshot);
+export interface LiveVtModelOptions {
+  /**
+   * Start at the top of the screen instead of after the shell prompt. The
+   * cursorless reflow renders the whole current screen, so an agent TUI that
+   * flags its own editor row as a prompt must not cut everything above it.
+   */
+  fullScreen?: boolean;
+}
+
+export function deriveLiveVtModel(
+  snapshot: Snapshot,
+  options: LiveVtModelOptions = {},
+): LiveVtModel {
+  const startRow = options.fullScreen ? 0 : findLiveSurfaceStartRow(snapshot);
   const rows: LiveVtRow[] = [];
   let runCount = 0;
   for (let row = startRow; row < snapshot.rows; row += 1) {

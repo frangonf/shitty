@@ -1,8 +1,9 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 import type { LiveVtFrame } from "./LiveVtSurface";
 import { reflowLiveVtLines } from "./liveVtModel";
 import { RendererMetrics } from "./renderMetrics";
+import { TERMINAL_FONT_SIZE } from "./terminalFont";
 import { runColoring } from "./vtStyles";
 
 interface ReflowedVtSurfaceProps {
@@ -10,23 +11,46 @@ interface ReflowedVtSurfaceProps {
   metrics: RendererMetrics;
   /** Terminal cell height, so a full screen reflows into the same space. */
   lineHeight: number;
+  /** Terminal cell width, so reflowed rows keep the grid's column pitch. */
+  cellWidth: number;
 }
 
 /**
  * Prose projection of a cursorless primary-screen frame. Rows come from the
  * live model, so content is always the current screen; soft-wrapped rows join
- * into one logical line and styling survives per run.
+ * into one logical line and styling survives per run. The column pitch matches
+ * the terminal grid, so a full-width row of a TUI reaches the screen edge
+ * instead of shrinking into a narrow column.
  */
 export function ReflowedVtSurface({
   frame,
   metrics,
   lineHeight,
+  cellWidth,
 }: ReflowedVtSurfaceProps) {
   const { model } = frame;
+  const surface = useRef<HTMLDivElement | null>(null);
   const committed = useRef<string | null>(null);
+
+  // The DOM font advance is not exposed to CSS, so measure it once and pad the
+  // letter spacing until one character occupies exactly one terminal cell.
+  useLayoutEffect(() => {
+    const node = surface.current;
+    if (!node) return;
+    const probe = document.createElement("span");
+    probe.className = "terminal-font";
+    probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font-size:${TERMINAL_FONT_SIZE}px;`;
+    probe.textContent = "0".repeat(20);
+    document.body.appendChild(probe);
+    const advance = probe.getBoundingClientRect().width / 20;
+    probe.remove();
+    node.style.letterSpacing = advance > 0 ? `${cellWidth - advance}px` : "";
+  }, [cellWidth]);
+
   const commitKey = `${model.sequence}:reflow`;
   const observeCommit = useCallback(
     (node: HTMLDivElement | null): void => {
+      surface.current = node;
       if (!node || committed.current === commitKey) return;
       committed.current = commitKey;
       metrics.recordTiming(
@@ -55,8 +79,11 @@ export function ReflowedVtSurface({
   return (
     <div
       ref={observeCommit}
-      className="grid max-w-full text-sm text-zinc-300"
-      style={{ lineHeight: `${lineHeight}px` }}
+      className="grid max-w-full px-3 text-zinc-300"
+      style={{
+        fontSize: `${TERMINAL_FONT_SIZE}px`,
+        lineHeight: `${lineHeight}px`,
+      }}
       aria-label="Live terminal output"
       data-vt-reflow=""
     >
