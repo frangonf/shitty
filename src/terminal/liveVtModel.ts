@@ -145,28 +145,21 @@ export interface ReflowLine {
 }
 
 /**
- * Project the current screen as logical lines for prose rendering: soft-wrapped
- * rows join into one line, hard rows stay separate, and blank rows survive as
- * spacing. Content stays current because it comes from the live model, unlike
- * the semantic output selection which stops at zone boundaries.
+ * Project the current screen as one reflow line per terminal row. Rows are
+ * never joined: a TUI that paints full-width borders and tables writes its
+ * rows without newlines, and merging them would shred the frame into a wrap.
+ * Content stays current because it comes from the live model, unlike the
+ * semantic output selection which stops at zone boundaries.
  */
 export function reflowLiveVtLines(model: LiveVtModel): ReflowLine[] {
-  const lines: ReflowLine[] = [];
-  for (const row of model.rows) {
-    const segments = row.runs.map((run) => ({
+  return model.rows.map((row) => ({
+    segments: row.runs.map((run) => ({
       text: run.text,
       fg: run.fg,
       bg: run.bg,
       flags: run.flags,
-    }));
-    const previous = lines.at(-1);
-    if (row.wrapContinuation && previous) {
-      previous.segments.push(...segments);
-    } else {
-      lines.push({ segments });
-    }
-  }
-  return lines;
+    })),
+  }));
 }
 
 export function populatedLiveRowCount(model: LiveVtModel): number {

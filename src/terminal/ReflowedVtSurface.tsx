@@ -32,8 +32,9 @@ export function ReflowedVtSurface({
   const surface = useRef<HTMLDivElement | null>(null);
   const committed = useRef<string | null>(null);
 
-  // The DOM font advance is not exposed to CSS, so measure it once and pad the
-  // letter spacing until one character occupies exactly one terminal cell.
+  // The DOM font advance is not exposed to CSS, so measure it once and scale
+  // the font until one character occupies exactly one terminal cell. Letter
+  // spacing would open gaps between box-drawing glyphs and shatter TUI frames.
   useLayoutEffect(() => {
     const node = surface.current;
     if (!node) return;
@@ -44,7 +45,10 @@ export function ReflowedVtSurface({
     document.body.appendChild(probe);
     const advance = probe.getBoundingClientRect().width / 20;
     probe.remove();
-    node.style.letterSpacing = advance > 0 ? `${cellWidth - advance}px` : "";
+    if (advance > 0) {
+      node.style.fontSize = `${(TERMINAL_FONT_SIZE * cellWidth) / advance}px`;
+      node.style.letterSpacing = "0px";
+    }
   }, [cellWidth]);
 
   const commitKey = `${model.sequence}:reflow`;
@@ -79,7 +83,7 @@ export function ReflowedVtSurface({
   return (
     <div
       ref={observeCommit}
-      className="grid max-w-full px-3 text-zinc-300"
+      className="grid max-w-full px-2 text-zinc-300"
       style={{
         fontSize: `${TERMINAL_FONT_SIZE}px`,
         lineHeight: `${lineHeight}px`,

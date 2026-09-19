@@ -64,7 +64,7 @@ function modelWithRows(
 }
 
 describe("reflowed live lines", () => {
-  it("joins soft-wrapped rows into one logical line", () => {
+  it("keeps every terminal row on its own line", () => {
     const lines = reflowLiveVtLines(
       modelWithRows([
         { text: "hello " },
@@ -73,12 +73,12 @@ describe("reflowed live lines", () => {
       ]),
     );
 
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(3);
     expect(lines[0]?.segments.map((segment) => segment.text).join("")).toBe(
-      "hello world",
+      "hello ",
     );
     expect(lines[1]?.segments.map((segment) => segment.text).join("")).toBe(
-      "next",
+      "world",
     );
   });
 
