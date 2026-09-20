@@ -49,7 +49,7 @@ running 42 tests
                                                 running
 
 ┌ live shell ─────────────────────────┐
-│ /home/fran/project                  │
+│ ~/project                           │
 │ ❯                                   │
 └─────────────────────────────────────┘
 ```

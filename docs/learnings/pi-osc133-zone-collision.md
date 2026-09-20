@@ -7,7 +7,7 @@ surface?
 
 - Investigated: 2026-09-19, branch `feat/live-vt-html-renderer`, build
   `a08d718`, Motorola G85 5G (`malmo`), Android WebView DevTools over adb.
-- Pi source: `/home/fran/Documents/Projects/github.com/pi` at `36b60d2e`.
+- Pi source: a local clone of the `pi` repository at `36b60d2e`.
 - ShittyUI source references are relative to this repository.
 
 ## TL;DR

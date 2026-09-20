@@ -58,8 +58,8 @@ mise run deploy:android:test  # same, with local SSH form defaults
 For password-only test setup, create the ignored `.env.android-test` once:
 
 ```dotenv
-VITE_SHITTY_TEST_HOST=192.168.2.10
-VITE_SHITTY_TEST_USERNAME=fran
+VITE_SHITTY_TEST_HOST=192.168.0.10
+VITE_SHITTY_TEST_USERNAME=user
 VITE_SHITTY_TEST_PORT=22
 ```
 
