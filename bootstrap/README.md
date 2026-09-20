@@ -9,10 +9,19 @@ then installs:
 
 - OSC 133 `A`/`B` markers around `PS1`;
 - OSC 133 continuation/input markers around `PS2`;
+- OSC 133 `S;lines=<n>` from a ZLE hook, reporting the bounded multiline line
+  count without command text;
 - OSC 133 `C` from `preexec`, immediately before command execution;
 - a status-preserving `precmd` hook that emits OSC 133 `D` and OSC 7;
 - a final `precmd` hook that reapplies prompt wrappers after themes dynamically
   replace `PS1` or `PS2`.
+
+Every OSC 133 marker carries a `;shitty=<token>` field from
+`SHITTY_OSC133_TOKEN`. `src-tauri/src/ssh/session.rs` generates the token for
+the session, passes it to the temporary startup file and the Rust observer
+honors only markers with the matching token. Applications that emit their own
+untagged OSC 133 zones, such as regular-mode Pi messages, cannot change shell
+lifecycle state.
 
 The integration preserves existing special and array lifecycle hooks, command
 status, prompt configuration and multiline input. It only observes shell

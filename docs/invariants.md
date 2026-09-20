@@ -62,7 +62,9 @@ Rust; React never derives command lifecycle or parses VT from grid cells.
   interpreted as application-specific messages. Their decoded VT state is
   rendered generically inside the active block. Linear rows may reflow, while
   cursor-addressed mutable rows retain terminal coordinates until resize lets
-  the remote application repaint.
+  the remote application repaint. A cursor-hidden primary-screen frame reflows
+  one line per terminal row; the coordinate-preserving grid returns when the
+  cursor is visible.
 - Retain only real Ghostty scrollback and current terminal state. Erased rows,
   menus, spinners and intermediate redraw frames never become fabricated
   ShittyUI history.
@@ -84,7 +86,9 @@ Rust; React never derives command lifecycle or parses VT from grid cells.
 - Sending key, text or paste input returns classic scrollback to live output.
 - Rust, not React, owns OSC 133 lifecycle state, mutable active capture and
   immutable completed storage. Observation is byte-transparent: every original
-  host byte reaches Ghostty.
+  host byte reaches Ghostty. The observer honors only OSC 133 markers tagged
+  with the session's `;shitty=<token>` field, so zones written by full-screen
+  applications stay out of lifecycle state.
 - Integrated ShittyUI presents editing, running and completed primary-screen
   blocks as one conversation and does not visibly present Canvas underneath.
   A running block may contain a live HTML VT surface. Ghostty remains active and
@@ -114,10 +118,10 @@ Rust; React never derives command lifecycle or parses VT from grid cells.
 
 ## Practical guidance
 
-- Before implementing the live HTML VT renderer, land a sanitized regular-mode
-  Pi VT fixture that replays through `GhosttyEngine` and produces a versioned
-  decoded snapshot usable by Rust and TypeScript tests. Treat that fixture as
-  the renderer specification and add behavior through failing tests first.
+- The sanitized regular-mode Pi VT fixture in `test-fixtures/vt` replays
+  through `GhosttyEngine` and produces a versioned decoded snapshot for Rust
+  and TypeScript tests. Treat that fixture as the renderer specification and
+  add behavior through failing tests first.
 - Record frame/revision/run counts and decode, derive and DOM commit timings
   without logging cell text, command text, output, cwd or raw terminal bytes.
 - The snapshot format is versioned; bump `version` on any breaking change and

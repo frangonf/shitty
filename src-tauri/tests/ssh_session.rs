@@ -17,7 +17,7 @@ fn connection_options_require_a_host_user_and_nonzero_grid() {
     assert!(options.validate().is_err());
 
     options.host = "example.com".to_owned();
-    options.username = "fran".to_owned();
+    options.username = "user".to_owned();
     options.cols = 80;
     options.rows = 24;
     options.authentication = Authentication::Password {
@@ -31,7 +31,7 @@ fn accepts_camel_case_private_key_credentials_from_tauri() {
     let options: ConnectOptions = serde_json::from_value(serde_json::json!({
         "host": "example.com",
         "port": 22,
-        "username": "fran",
+        "username": "user",
         "authentication": {
             "type": "privateKey",
             "privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----",

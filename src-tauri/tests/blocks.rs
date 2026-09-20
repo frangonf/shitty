@@ -249,7 +249,7 @@ fn serializes_the_tagged_camel_case_snapshot_contract() {
     let mut store = BlockStore::default();
     let id = store.allocate_id();
     store.push_completed(CommandBlock {
-        working_directory: Some("/home/fran".to_owned()),
+        working_directory: Some("$HOME".to_owned()),
         ..command_block(id, "git status")
     });
     let _ = store.push_shell_output(vec!["motd".to_owned()]);
@@ -269,7 +269,7 @@ fn serializes_the_tagged_camel_case_snapshot_contract() {
     assert_eq!(value["items"][0]["phase"], "completed");
     assert_eq!(value["items"][0]["command"], "git status");
     assert_eq!(value["items"][0]["cursorOffset"], serde_json::Value::Null);
-    assert_eq!(value["items"][0]["workingDirectory"], "/home/fran");
+    assert_eq!(value["items"][0]["workingDirectory"], "$HOME");
     assert_eq!(value["items"][0]["exitStatus"], 0);
     assert_eq!(value["items"][0]["commandTruncated"], false);
     assert_eq!(value["items"][0]["outputTruncated"], false);

@@ -8,7 +8,8 @@ better in isolated cases, but did not correct the terminal or remote PTY size.
 
 ## Working model
 
-Chuchu (MIT) provided the useful behavioral reference:
+[Chuchu](https://github.com/jossephus/chuchu) (MIT) provided the useful
+behavioral reference:
 
 - keep the Android activity at its normal size with
   `windowSoftInputMode="adjustNothing"`;

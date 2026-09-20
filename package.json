@@ -1,6 +1,7 @@
 {
   "name": "shitty",
   "version": "0.1.0",
+  "description": "A hybrid SSH terminal: Rust core, Warp-style blocks, webbish UI",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.3.4",

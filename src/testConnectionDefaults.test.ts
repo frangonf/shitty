@@ -6,13 +6,13 @@ describe("Android test connection defaults", () => {
   it("uses build-time host, username, and port without accepting a password", () => {
     expect(
       resolveTestConnectionDefaults({
-        VITE_SHITTY_TEST_HOST: " 192.168.2.79 ",
-        VITE_SHITTY_TEST_USERNAME: " fran ",
+        VITE_SHITTY_TEST_HOST: " 192.168.0.10 ",
+        VITE_SHITTY_TEST_USERNAME: " user ",
         VITE_SHITTY_TEST_PORT: "2222",
       }),
     ).toEqual({
-      host: "192.168.2.79",
-      username: "fran",
+      host: "192.168.0.10",
+      username: "user",
       port: "2222",
       configured: true,
     });

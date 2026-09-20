@@ -10,16 +10,16 @@ describe("connection form test defaults", () => {
         disabled={false}
         onConnect={() => Promise.resolve()}
         defaults={{
-          host: "192.168.2.79",
-          username: "fran",
+          host: "192.168.0.10",
+          username: "user",
           port: "22",
           configured: true,
         }}
       />,
     );
 
-    expect(markup).toContain('value="192.168.2.79"');
-    expect(markup).toContain('value="fran"');
+    expect(markup).toContain('value="192.168.0.10"');
+    expect(markup).toContain('value="user"');
     expect(markup).toContain('type="password"');
     expect(markup).toContain('autofocus=""');
     expect(markup).toMatch(/type="password"[^>]*value=""/);

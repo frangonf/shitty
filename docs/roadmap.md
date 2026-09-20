@@ -1,15 +1,18 @@
 # Product roadmap
 
+**Updated:** 2026-09-20
+
 shitty is not trying to differentiate itself through another SSH connection
 stack. The secure `russh` session implemented in M1 is sufficient to support
 product work and is frozen except for regressions or security fixes.
 
 The product hypothesis is **ShittyUI**: a mobile VT-to-UI translation layer.
-Reliable touch and Gboard input combine with reflowable linear output and live,
-coordinate-preserving HTML terminal regions so primary-screen shell work and
-interactive applications remain readable, addressable and usable on a phone.
-Rust and Ghostty interpret terminal state; React renders decoded contracts.
-See [shitty-ui.md](shitty-ui.md).
+Reliable touch and Gboard input combine with reflowable linear output and live
+HTML terminal regions that keep coordinates for cursor-addressed state and
+reflow cursor-hidden frames, so primary-screen shell work and interactive
+applications remain readable, addressable and usable on a phone. Rust and
+Ghostty interpret terminal state; React renders decoded contracts. See
+[shitty-ui.md](shitty-ui.md).
 
 ## Current focus: differentiating mobile MVP
 
@@ -24,8 +27,10 @@ remaining proving slice:
    - a guarded MVP policy that launches integrated zsh from the first prompt
      when available, regardless of the configured login shell, with untouched
      login-shell fallback;
-   - byte-transparent OSC 133 observation and Ghostty-owned OSC 7 handling;
-   - tolerant command lifecycle recovery for incomplete or repeated markers;
+   - byte-transparent OSC 133 observation scoped to the session integration
+     token, plus Ghostty-owned OSC 7 handling;
+   - tolerant command lifecycle recovery for incomplete or repeated
+     session-tagged markers;
    - the existing Bash integration retained but inactive until shell selection
      or automatic configuration becomes an explicit product feature.
 3. **ShittyUI conversation workspace**
@@ -46,8 +51,9 @@ remaining proving slice:
    - Android edge-to-edge layout with a transiently revealable hidden status
      bar, while system navigation and Gboard remain untouched.
 5. **Live primary-screen VT blocks and final MVP proof**
-   - render a running cursor-addressed primary-screen application as a live HTML
-     surface inside its stable ShittyUI block;
+   - render a running primary-screen application as a live HTML surface inside
+     its stable ShittyUI block, keeping coordinates for cursor-addressed state
+     and reflowing a cursor-hidden frame one line per terminal row;
    - reflow ordinary linear output while preserving rows and columns for the
      mutable region until PTY resize lets the application repaint;
    - launch regular-mode Pi from the ShittyUI composer, complete a real coding
@@ -90,7 +96,8 @@ Scrolling has different owners depending on terminal mode:
 - A shell-integrated primary-screen session uses the full-height React
   ShittyUI feed for editing, running and completed commands. Rust supplies both
   lifecycle state and decoded terminal state. Linear output reflows; the
-  active cursor-addressed region remains a coordinate-preserving HTML surface.
+  active cursor-addressed region remains a coordinate-preserving HTML surface,
+  and a cursor-hidden frame reflows one line per terminal row.
   React never parses bytes or reconstructs history from old frames.
 - An alternate-screen application always remains a rigid Canvas2D grid for the
   MVP. Its gestures are either local terminal controls or remote mouse input;

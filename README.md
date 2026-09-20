@@ -1,116 +1,228 @@
 # shitty
 
-A mobile-first SSH terminal with a Rust core and web UI.
+A hybrid SSH terminal: Rust core, Warp-style blocks, webbish UI
 
-**Status:** M1 established the Ghostty terminal and secure SSH foundation. The
-M2 vertical slice now provides physically accepted mobile interaction,
-zsh-first shell semantics and a full-height **ShittyUI** conversation workspace.
-The remaining core MVP work is a live primary-screen HTML VT surface, proven by
-a real [regular-mode Pi coding journey](docs/pi-mvp-acceptance.md), followed by
-combined Motorola/Gboard acceptance. See
-[docs/shitty-ui-conversation.md](docs/shitty-ui-conversation.md),
-[docs/shitty-ui.md](docs/shitty-ui.md), [docs/roadmap.md](docs/roadmap.md) and
-[docs/ADR-0001-architecture.md](docs/ADR-0001-architecture.md).
+> [!WARNING]
+> Full vibe-coded slop with high-level supervision and human QA, made to
+> explore tauri mobile dev, libghostty and vt shenanigans.
+> Provided as-is, not for production, breaking changes, shitty-experiment.
 
-## Stack
+> [!NOTE]
+> Pinned tool versions live in [`mise.toml`](mise.toml). CI runs on Ubuntu, and Android testing targets the Pixel 9 API 36 emulator plus a Motorola Moto G85 5G with Gboard.
 
-- Tauri v2 for desktop and Android, with one Rust crate in `src-tauri`
-- pinned `libghostty-vt` on a dedicated thread per terminal session
-- pinned `russh` transport with TOFU known-host verification
-- versioned binary snapshots mirrored by Rust and TypeScript codecs
-- React 19 + Vite + Tailwind, with ShittyUI DOM for reflowable output and live
-  primary-screen VT surfaces, plus Canvas2D for Terminal, alternate-screen and
-  compatibility presentation
-- bundled CaskaydiaMono Nerd Font Mono faces for single-cell Neovim and shell icons
-- semantic keyboard, paste and hidden-textarea IME input encoded by Ghostty
-- mise + pnpm + hk + Dagger CI + Maestro on a pinned Pixel 9 AVD
+## Overview
 
-The secure SSH path is frozen except for correctness and security fixes while
-we prove the mobile block experience. Further SSH product work resumes in the
-later transport phase alongside mosh. Native agent integrations, Kitty images
-and multi-session UI also remain post-MVP.
+shitty is an SSH terminal built as a wrapper around pinned
+[`libghostty-vt`](https://github.com/ghostty-org/ghostty). It connects to a
+remote SSH host, renders the terminal with Ghostty and turns primary-screen
+shell work into a mobile conversation workspace called ShittyUI. The Rust core
+owns SSH transport, VT interpretation, shell lifecycle and input encoding.
+[React](https://react.dev) renders versioned snapshots and sends input back
+through the existing Ghostty encoders.
 
-## Quick start
+Two projects inform the design. [Warp](https://github.com/warpdotdev/warp) is
+the behavioral reference for command-block lifecycle edge cases and the
+Warp-style block model. [Chuchu](https://github.com/jossephus/chuchu), an
+Android SSH client also built on libghostty, is the behavioral reference for
+single-threaded Ghostty ownership, Unicode-aware snapshots, Android input and
+frame batching. Both are references only; the implementation imports neither
+terminal model.
+
+The project targets phone-first terminal work: shell commands, primary and
+alternate-screen TUIs and coding agents over SSH. The current implementation
+provides secure SSH transport, the Ghostty VT core, touch and Gboard
+interaction, zsh-first shell semantics and the full-height ShittyUI feed. A
+running primary-screen application such as the
+[Pi coding agent](https://github.com/earendil-works/pi) in regular mode renders
+from the decoded terminal snapshot inside its command block: cursor-addressed
+state keeps terminal coordinates as HTML, and a cursor-hidden frame reflows one
+line per terminal row. Alternate-screen applications and unintegrated shells
+keep the rigid Canvas presentation.
+
+Remaining MVP acceptance and deferred transport work are tracked in
+[the product roadmap](docs/roadmap.md).
+
+## Table of contents
+
+- [Overview](#overview)
+- [Prerequisites](#prerequisites)
+- [Install](#install)
+- [Quickstart](#quickstart)
+  - [Desktop](#desktop)
+  - [Android](#android)
+- [Configuration](#configuration)
+- [Architecture](#architecture)
+  - [Stack](#stack)
+  - [Layout](#layout)
+- [Notes and caveats](#notes-and-caveats)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Prerequisites
+
+- [mise](https://mise.jdx.dev) installs every pinned tool:
+  [Node.js](https://nodejs.org) 26.8.2, [pnpm](https://pnpm.io) 12.3.4,
+  [Rust](https://www.rust-lang.org) 1.98.1 with rustfmt and clippy,
+  [Zig](https://ziglang.org) 0.15.2, [Temurin JDK](https://adoptium.net) 17,
+  [Android SDK](https://developer.android.com/tools) 19,
+  [Dagger](https://dagger.io) 0.21.9, [hk](https://github.com/jdx/hk),
+  [Maestro](https://maestro.mobile.dev) and the workflow linters.
+- Linux desktop builds need GTK, WebKitGTK and related packages.
+  `mise run setup:linux` installs them on Debian and Ubuntu; macOS uses system
+  frameworks.
+- Android work needs an emulator or a USB device with debugging enabled.
+  `mise run android:doctor` checks Java, the Android SDK, adb and the Tauri
+  CLI. `mise run android:avd:doctor` checks the Pixel 9 AVD and host
+  acceleration.
+
+## Install
 
 ```bash
 mise install
-mise run setup:linux   # Linux only; desktop build + emulator packages
-mise run install
-mise run hooks:install
-mise run dev           # desktop shell
+mise run setup:linux   # Debian/Ubuntu packages for desktop builds and the emulator
+mise run install       # pnpm and cargo dependencies from lockfiles
+mise run hooks:install # repository git hooks
 ```
 
-The app icon source is `shitty_logo.png`. After changing it, run
-`pnpm tauri icon icon-manifest.json` and commit the regenerated
-`src-tauri/icons/` assets. Android init/build copies those icons into the
-generated native project and configures its launch splash.
+`mise run install` runs `pnpm install --frozen-lockfile` and
+`cargo fetch --locked`. Run `mise run setup:linux` once per machine; it exits
+early when every package is present.
 
-Android (device or emulator):
+## Quickstart
+
+### Desktop
 
 ```bash
-mise run android:init
-mise run android:avd:init
-mise run test:android:avd   # build, install, Pixel AVD Maestro smoke
-mise run deploy:android       # build, install and verify on the Moto G85 5G
-mise run deploy:android:test  # same, with local SSH form defaults
+mise run dev
 ```
 
-For password-only test setup, create the ignored `.env.android-test` once:
+Expected result: a native window opens on the SSH connection screen. Use
+`mise run dev:web` to serve the React UI in a browser for renderer work.
+
+### Android
+
+For the pinned Pixel 9 emulator:
+
+```bash
+mise run android:init     # SDK components, ARM64 Rust target and generated project
+mise run android:avd:init # Pixel 9 API 36 AVD
+mise run test:android:avd # build, install, launch and run the Maestro smoke
+```
+
+Expected result: the debug app installs and launches on the AVD, and the
+Maestro launch smoke passes.
+
+For a physical device:
+
+```bash
+mise run dev:android    # Tauri Android development build
+mise run deploy:android # ARM64 debug APK, install, cold launch and verify
+```
+
+`mise run deploy:android` ignores emulators and requires exactly one connected
+device with the recorded Motorola identity and an ARM64 ABI. It passes the
+serial only to the install and launch subprocesses and redacts it from command
+output.
+
+## Configuration
+
+`mise run deploy:android:test` pre-fills the debug connection form from the
+ignored `.env.android-test` file. Create it once:
 
 ```dotenv
-VITE_SHITTY_TEST_HOST=192.168.2.10
-VITE_SHITTY_TEST_USERNAME=fran
+VITE_SHITTY_TEST_HOST=192.168.0.10
+VITE_SHITTY_TEST_USERNAME=user
 VITE_SHITTY_TEST_PORT=22
 ```
 
-`deploy:android:test` bakes those non-secret values into the debug APK as
-editable form defaults, selects password authentication and focuses the empty
-password field. It never reads or stores a password. Host and username remain
-extractable from the test APK, so do not put credentials in this file.
+| Variable                    | Default | Purpose                                         |
+| --------------------------- | ------- | ----------------------------------------------- |
+| `VITE_SHITTY_TEST_HOST`     | none    | Host pre-filled in the test connection form     |
+| `VITE_SHITTY_TEST_USERNAME` | none    | Username pre-filled in the test connection form |
+| `VITE_SHITTY_TEST_PORT`     | `22`    | SSH port pre-filled in the test connection form |
 
-`deploy:android` ignores emulators, requires exactly one connected device with
-the recorded Motorola identity and ARM64 ABI, and passes its serial only to the
-install and launch subprocesses. The serial is redacted from command output.
+> [!WARNING]
+> `deploy:android:test` bakes these non-secret values into the debug APK as
+> editable form defaults, selects password authentication and focuses the
+> empty password field. It never reads or stores a password. The host and
+> username stay extractable from the test APK, so keep credentials out of
+> `.env.android-test`.
 
-Gboard is the MVP mobile-keyboard target. Tap the connected terminal to show
-it; drag vertically to navigate classic terminal scrollback without opening
-the keyboard. The current guarded zsh-first policy launches an instrumented
-zsh whenever the remote account has zsh available, regardless of its default
-login shell. Editing, running and completed primary-screen commands share one
-full-height ShittyUI DOM feed. Ordinary output reflows; the remaining MVP
-renderer work adds a coordinate-preserving HTML surface for cursor-addressed
-state inside the active block. Canvas remains the rigid presentation for
-classic Terminal, compatibility and alternate-screen TUIs. Use the header
-selector, its title-area swipe, or the settings button after `^C` in the
-horizontally scrolling terminal key row to switch presentations. While
-connected, the compact top bar defaults to visible in portrait and hidden in
-landscape; settings stores a separate preference for each orientation. The
-disconnected connection screen keeps the bar visible. Alternate-screen
-applications temporarily force Terminal presentation without changing that
-selection. The final MVP proof runs regular-mode Pi in one ShittyUI block;
-fullscreen Pi remains the Canvas fallback. zmx was the local VT-probing tool,
-while persistent sessions, reconnect UX, mosh and profiles remain later
-transport work. If zsh is unavailable, the account's untouched login shell
-retains classic Ghostty behavior. Sending terminal input returns the classic
-viewport to live output.
+## Architecture
 
-Android hides the status bar while leaving navigation and the IME alone. A
-system swipe can reveal the status bar transiently. Input uses the WebView's
-hidden textarea; a native Android `InputConnection` is reserved for
-reproducible Gboard composition or deletion failures that the WebView cannot
-represent correctly. The accepted IME sizing model and physical test are
-recorded in [docs/learnings/android-ime.md](docs/learnings/android-ime.md).
+### Stack
 
-## Why "shitty"?
+- [Tauri](https://tauri.app) v2 for desktop and Android, with one Rust crate
+  in `src-tauri`.
+- Pinned `libghostty-vt` on a dedicated actor thread per terminal session.
+- Pinned [russh](https://github.com/Eugeny/russh) transport with TOFU
+  known-host verification.
+- Versioned binary terminal snapshots and a versioned ShittyUI lifecycle
+  snapshot, mirrored by Rust and TypeScript codecs.
+- React 19, [Vite](https://vite.dev) and [Tailwind](https://tailwindcss.com)
+  for the ShittyUI DOM and live primary-screen HTML surfaces, plus Canvas2D for
+  Terminal, alternate-screen and compatibility presentation.
+- Bundled [CaskaydiaMono Nerd Font Mono](https://www.nerdfonts.com) faces for
+  single-cell icons in Neovim and shell prompts.
+- Keyboard, paste and hidden-textarea IME input encoded by Ghostty.
+- mise, pnpm, hk, Dagger CI and Maestro on a pinned Pixel 9 AVD.
 
-It rhymes with ghostty. The name was previously used by an AI-coding
-terminal experiment; that code lives on, archived, at
-[frangonf/shitty-experiment](https://github.com/frangonf/shitty-experiment).
+### Layout
+
+```text
+bootstrap/     zsh integration and the inactive bash integration
+ci/            Dagger module with the containerized quality gates
+docs/          specs, architecture decisions, learnings and the roadmap
+scripts/       Node tooling for Android deployment and bootstrap tests
+src/           React frontend: feed, live VT surfaces, Canvas, input and settings
+src-tauri/     Rust crate: SSH, Ghostty actor, snapshots, blocks and IPC
+test-fixtures/ deterministic VT fixtures shared by Rust and TypeScript tests
+.maestro/      Pixel 9 AVD smoke flows
+```
+
+## Notes and caveats
+
+- **Shell integration.** The MVP integration is zsh-first: shitty launches an
+  instrumented interactive zsh whenever the remote account has zsh,
+  independent of the configured login shell. The Bash integration stays in the
+  repository but inactive. When zsh is unavailable, shitty starts the
+  untouched login shell and presents the classic Terminal.
+- **Presentations.** ShittyUI and Terminal are reversible primary-screen
+  presentations. Alternate-screen applications temporarily force the rigid
+  Canvas. Editing, running and completed commands share the ShittyUI feed.
+- **Gboard.** Gboard is the MVP mobile keyboard target; Samsung Keyboard and
+  SwiftKey coverage is deferred. Input uses the WebView hidden textarea, and a
+  native Android `InputConnection` is reserved for reproducible composition or
+  deletion failures. The accepted IME model is recorded in
+  [Android IME layout learnings](docs/learnings/android-ime.md).
+- **Android system bars.** The app hides only the status bar and allows
+  transient system-swipe reveal. Navigation and the IME stay system-owned.
+- **Icons.** The app icon source is `shitty_logo.png`. After changing it, run
+  `pnpm tauri icon icon-manifest.json` and commit the regenerated
+  `src-tauri/icons/` assets. Android init and build copy those icons into the
+  generated native project.
+- **VT probing.** [zmx](https://github.com/neurosnap/zmx), a persistent
+  terminal session tool, was the local probe used to study Pi regular and
+  fullscreen terminal behavior. It is a development instrument only;
+  persistent sessions belong to the deferred transport work.
+
+## Contributing
+
+The development guide is [AGENTS.md](AGENTS.md), which lists the toolchain
+commands, repository boundaries and testing expectations. Run
+`mise run verify` before opening a pull request; it formats, lints,
+type-checks and tests the repository.
+
+Report bugs and ask questions in
+[GitHub Issues](https://github.com/frangonf/shitty/issues). Pull requests
+against `main` are accepted.
 
 ## License
 
-AGPL-3.0-only. This keeps Warp (same license) available as a behavioral
-reference for block lifecycle edge cases without importing its terminal model.
-The bundled CaskaydiaMono Nerd Font Mono faces remain under the SIL Open Font
-License 1.1; provenance and checksums are recorded in
-[`src/assets/fonts/README.md`](src/assets/fonts/README.md).
+[AGPL-3.0-only](LICENSE). The license keeps
+[Warp](https://github.com/warpdotdev/warp), which uses the same license,
+available as a behavioral reference for block lifecycle edge cases.
+[Chuchu](https://github.com/jossephus/chuchu) is MIT-licensed and serves only
+as a behavioral reference. The bundled CaskaydiaMono Nerd Font Mono faces are
+under the SIL Open Font License 1.1; provenance and checksums live in
+[the font README](src/assets/fonts/README.md).

@@ -273,7 +273,7 @@ describe("ShittyUI conversation feed", () => {
           command: "ls",
           output: ["file.txt"],
           exitStatus: 0,
-          workingDirectory: "/home/fran",
+          workingDirectory: "$HOME",
         }),
         commandItem({
           id: 3,

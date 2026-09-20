@@ -158,12 +158,12 @@ fn records_the_working_directory_where_the_command_started() {
     let mut engine = GhosttyEngine::new(40, 8, 100).unwrap();
 
     engine.feed(
-        b"\x1b]7;file://server/home/fran/My%20Project\x07\x1b]133;A\x07$ \x1b]133;B\x07pwd\x1b]133;C\x07\r\n/home/fran/My Project\r\n\x1b]133;D;0\x07",
+        b"\x1b]7;file://server/$HOME/My%20Project\x07\x1b]133;A\x07$ \x1b]133;B\x07pwd\x1b]133;C\x07\r\n/$HOME/My Project\r\n\x1b]133;D;0\x07",
     );
 
     assert_eq!(
         engine.completed_blocks()[0].working_directory.as_deref(),
-        Some("/home/fran/My Project")
+        Some("/$HOME/My Project")
     );
 }
 

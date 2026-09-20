@@ -28,8 +28,8 @@ await test("redacts a selected physical-device serial from deployment output", (
 
 await test("resolveAndroidAvdHome keeps command-line tools and the emulator on the XDG path", () => {
   assert.equal(
-    resolveAndroidAvdHome(undefined, "/home/fran/.config", "/home/fran"),
-    "/home/fran/.config/.android/avd",
+    resolveAndroidAvdHome(undefined, "$HOME/.config", "$HOME"),
+    "$HOME/.config/.android/avd",
   );
 });
 
@@ -39,8 +39,8 @@ await test("resolveAndroidDevHost keeps an explicitly configured TAURI_DEV_HOST"
   };
 
   assert.equal(
-    resolveAndroidDevHost("192.168.2.27", "linux", run),
-    "192.168.2.27",
+    resolveAndroidDevHost("192.168.0.27", "linux", run),
+    "192.168.0.27",
   );
 });
 
@@ -48,10 +48,10 @@ await test("resolveAndroidDevHost detects the default-route IPv4 on Linux", () =
   const calls: string[][] = [];
   const host = resolveAndroidDevHost(undefined, "linux", (command, args) => {
     calls.push([command, ...args]);
-    return "1.1.1.1 via 192.168.2.1 dev ens18 src 192.168.2.27 uid 1000\n";
+    return "1.1.1.1 via 192.168.0.1 dev ens18 src 192.168.0.27 uid 1000\n";
   });
 
-  assert.equal(host, "192.168.2.27");
+  assert.equal(host, "192.168.0.27");
   assert.deepEqual(calls, [["ip", "-4", "route", "get", "1.1.1.1"]]);
 });
 
@@ -61,7 +61,7 @@ await test("resolveAndroidDevHost rejects Linux route output without a source ad
       resolveAndroidDevHost(
         undefined,
         "linux",
-        () => "1.1.1.1 via 192.168.2.1 dev ens18\n",
+        () => "1.1.1.1 via 192.168.0.1 dev ens18\n",
       ),
     /Set TAURI_DEV_HOST/,
   );
@@ -70,8 +70,8 @@ await test("resolveAndroidDevHost rejects Linux route output without a source ad
 await test("resolveAndroidDevHost resolves the default interface IPv4 on macOS", () => {
   const calls: string[][] = [];
   const outputs = [
-    "   route to: 1.1.1.1\ndestination: default\n    gateway: 192.168.2.1\n  interface: en0\n",
-    "192.168.2.27\n",
+    "   route to: 1.1.1.1\ndestination: default\n    gateway: 192.168.0.1\n  interface: en0\n",
+    "192.168.0.27\n",
   ];
   const host = resolveAndroidDevHost(undefined, "darwin", (command, args) => {
     calls.push([command, ...args]);
@@ -80,7 +80,7 @@ await test("resolveAndroidDevHost resolves the default interface IPv4 on macOS",
     return output;
   });
 
-  assert.equal(host, "192.168.2.27");
+  assert.equal(host, "192.168.0.27");
   assert.deepEqual(calls, [
     ["route", "-n", "get", "1.1.1.1"],
     ["ipconfig", "getifaddr", "en0"],

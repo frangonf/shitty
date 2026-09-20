@@ -1,8 +1,8 @@
 # ShittyUI conversation workspace specification
 
-**Status:** Shell lifecycle implemented; live VT block and physical acceptance pending
+**Status:** Live VT block implemented; combined Motorola/Gboard acceptance pending
 **Date:** 2026-09-16
-**Updated:** 2026-09-18
+**Updated:** 2026-09-20
 **Scope:** Integrated zsh primary-screen sessions on mobile
 
 ## Summary
@@ -49,7 +49,7 @@ running 42 tests
                                                 running
 
 ┌ live shell ─────────────────────────┐
-│ /home/fran/project                  │
+│ ~/project                           │
 │ ❯                                   │
 └─────────────────────────────────────┘
 ```
@@ -128,10 +128,10 @@ The version-two semantic contract streams editing and running state, preserves
 text around the authoritative cursor, keeps the primary-screen Canvas hidden
 while integrated ShittyUI is presented and separates explicit Tab completion
 from zsh history suggestions. The binary terminal snapshot now supplies the
-live cursor-addressed HTML region: stable lines above it reflow, grouped runs
-retain cells, styles, wide characters and cursor geometry, and each new frame
-replaces overwritten state rather than creating history. The remaining MVP gap
-is combined regular-Pi input and Motorola/Gboard acceptance.
+live HTML region: grouped runs retain cells, styles, wide characters and
+cursor geometry, each new frame replaces overwritten state rather than creating
+history, and a cursor-hidden frame reflows one line per terminal row. The
+remaining MVP gap is combined regular-Pi input and Motorola/Gboard acceptance.
 
 ## Behavioral model
 
@@ -178,6 +178,12 @@ When a running application addresses the cursor, erases rows or repeatedly
 updates a bounded primary-screen region, Rust exposes the current decoded cells,
 styles, cursor and geometry for that mutable region. React groups adjacent
 cells into HTML runs and preserves terminal coordinates.
+
+A cursor-hidden primary-screen frame reflows one line per terminal row because
+the application owns the whole screen and no mutable region is defined. The
+coordinate-preserving grouped-run grid returns when the cursor is visible. The
+`legacyCursorlessGrid` renderer flag keeps the old rigid cursorless grid for
+comparison.
 
 This is terminal presentation, not semantic inference. OSC 133 still identifies
 only the outer shell command. The renderer does not need to know whether the
@@ -256,16 +262,18 @@ large state model.
 
 ## OSC 133 and shell integration contract
 
-The MVP zsh integration uses:
+The MVP zsh integration uses these sequences and appends a per-session
+`;shitty=<token>` field to every OSC 133 marker:
 
-| Sequence             | Meaning in ShittyUI                                  |
-| -------------------- | ---------------------------------------------------- |
-| `OSC 133;A`          | Initial prompt begins                                |
-| `OSC 133;B`          | Editable command input begins                        |
-| `OSC 133;P;k=c`      | Continuation prompt; input remains in the same block |
-| `OSC 133;C`          | Submitted command begins execution                   |
-| `OSC 133;D;<status>` | Executing command finishes                           |
-| `OSC 7`              | Working-directory evidence                           |
+| Sequence              | Meaning in ShittyUI                                  |
+| --------------------- | ---------------------------------------------------- |
+| `OSC 133;A`           | Initial prompt begins                                |
+| `OSC 133;B`           | Editable command input begins                        |
+| `OSC 133;P;k=c`       | Continuation prompt; input remains in the same block |
+| `OSC 133;S;lines=<n>` | Bounded multiline input line count                   |
+| `OSC 133;C`           | Submitted command begins execution                   |
+| `OSC 133;D;<status>`  | Executing command finishes                           |
+| `OSC 7`               | Working-directory evidence                           |
 
 Rules:
 
@@ -277,6 +285,9 @@ Rules:
 5. Unknown fields and malformed sequences do not mutate lifecycle state.
 6. Alternate-screen cells never enter the feed.
 7. OSC 7 is bounded, decoded defensively and attached at command start.
+8. Only OSC 133 markers carrying the session token are honored. Untagged zones
+   written by applications such as regular-mode Pi cannot mutate shell
+   lifecycle state.
 
 ### Canonical command text
 
