@@ -1,7 +1,7 @@
 [package]
 name = "shitty"
 version = "0.1.0"
-description = "A mobile-first SSH terminal with a Rust core and web UI"
+description = "A hybrid SSH terminal: Rust core, Warp-style blocks, webbish UI"
 authors = ["Fran Gonzalez"]
 edition = "2024"
 license = "AGPL-3.0-only"
