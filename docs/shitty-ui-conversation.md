@@ -117,16 +117,21 @@ The implementation now provides the required conversation foundation:
   shell output;
 - `src/terminal/ConversationFeed.tsx` renders the full semantic lifecycle as
   one DOM conversation;
+- `src/terminal/liveVtModel.ts` groups decoded cells into styled HTML runs and
+  separates reflowable output above the cursor from the mutable terminal
+  region;
+- `src/terminal/LiveVtSurface.tsx` renders that region at measured PTY cell
+  geometry inside the running block;
 - `src/terminal/TerminalView.tsx` remains the complete rigid fallback.
 
-The version-two contract streams editing and running state, preserves text
-around the authoritative cursor, keeps the primary-screen Canvas hidden while
-integrated ShittyUI is presented and separates explicit Tab completion from
-zsh history suggestions. That logical-output projection is insufficient for a
-cursor-addressed application such as Pi regular mode because it flattens the
-mutable grid. The remaining implementation gap is a decoded live HTML VT
-surface inside the active block, followed by combined Motorola/Gboard
-acceptance.
+The version-two semantic contract streams editing and running state, preserves
+text around the authoritative cursor, keeps the primary-screen Canvas hidden
+while integrated ShittyUI is presented and separates explicit Tab completion
+from zsh history suggestions. The binary terminal snapshot now supplies the
+live cursor-addressed HTML region: stable lines above it reflow, grouped runs
+retain cells, styles, wide characters and cursor geometry, and each new frame
+replaces overwritten state rather than creating history. The remaining MVP gap
+is combined regular-Pi input and Motorola/Gboard acceptance.
 
 ## Behavioral model
 

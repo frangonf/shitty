@@ -8,6 +8,11 @@ import {
   useState,
 } from "react";
 
+import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
+import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
+import { ReflowedVtSurface } from "./ReflowedVtSurface";
+import { getRendererFlag } from "./rendererFlags";
+import type { RendererMetrics } from "./renderMetrics";
 import {
   formatCopyCommand,
   formatCopyOutput,
@@ -28,10 +33,13 @@ export interface ConversationFeedHandle {
 
 interface ConversationFeedProps {
   snapshot: ShittyUiSnapshot | null;
+  liveVtFrame: LiveVtFrame | null;
+  cellWidth: number;
+  cellHeight: number;
+  rendererMetrics: RendererMetrics;
   onFocusInput: () => void;
   onReuseCommand: (command: string) => void;
   onInsertCompletion: (candidate: string) => void;
-  onSubmitCommand: () => void;
   onCopy: (text: string) => void;
 }
 
@@ -48,15 +56,19 @@ export const ConversationFeed = forwardRef<
 >(function ConversationFeed(
   {
     snapshot,
+    liveVtFrame,
+    cellWidth,
+    cellHeight,
+    rendererMetrics,
     onFocusInput,
     onReuseCommand,
     onInsertCompletion,
-    onSubmitCommand,
     onCopy,
   },
   ref,
 ) {
   const container = useRef<HTMLDivElement | null>(null);
+  const content = useRef<HTMLDivElement | null>(null);
   const [following, setFollowing] = useState(true);
   const followingRef = useRef(true);
   const [unread, setUnread] = useState(false);
@@ -77,6 +89,16 @@ export const ConversationFeed = forwardRef<
   const setFollowingState = useCallback((next: boolean) => {
     followingRef.current = next;
     setFollowing(next);
+  }, []);
+
+  const gestureRef = useRef(false);
+  const followingBeforeGestureRef = useRef(false);
+  const beginGesture = useCallback(() => {
+    gestureRef.current = true;
+    followingBeforeGestureRef.current = followingRef.current;
+  }, []);
+  const endGesture = useCallback(() => {
+    gestureRef.current = false;
   }, []);
 
   const scrollToLive = useCallback(() => {
@@ -113,6 +135,31 @@ export const ConversationFeed = forwardRef<
 
   useImperativeHandle(ref, () => ({ revealLive }), [revealLive]);
 
+  /**
+   * The live end of the feed is a bottom sentinel, not the scroll offsets: a
+   * running primary-screen surface repaints without a semantic revision, and
+   * the sentinel stays authoritative while the viewport changes. Tests without
+   * layout fall back to the bounded scroll metrics.
+   */
+  const atLiveEnd = useCallback((): boolean => {
+    const node = container.current;
+    if (!node) return true;
+    const end = node.querySelector<HTMLElement>("[data-live-end]");
+    if (end) {
+      const endRect = end.getBoundingClientRect();
+      if (endRect.width > 0 || endRect.height > 0) {
+        return (
+          endRect.bottom <=
+          node.getBoundingClientRect().bottom + FOLLOW_THRESHOLD_PX
+        );
+      }
+    }
+    return (
+      node.scrollHeight - node.scrollTop - node.clientHeight <=
+      FOLLOW_THRESHOLD_PX
+    );
+  }, []);
+
   const focusLive = useCallback(() => {
     revealLive();
     onFocusInput();
@@ -125,17 +172,22 @@ export const ConversationFeed = forwardRef<
     return () => cancelAnimationFrame(frame);
   }, [revision, scrollToLive]);
 
-  // Keep the live composer anchored when Gboard changes the visual viewport.
+  // Keep the live composer anchored when Gboard changes the visual viewport
+  // or the feed's content grows under it.
   useEffect(() => {
     const node = container.current;
     if (!node) return;
     let frame = 0;
     const observer = new ResizeObserver(() => {
       if (!followingRef.current) return;
+      // A viewport shrink (Gboard) that lands during an inspecting gesture must
+      // not steal the reader's anchor; re-anchor only once the touch ends.
+      if (gestureRef.current && !followingBeforeGestureRef.current) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(scrollToLive);
     });
     observer.observe(node);
+    if (content.current) observer.observe(content.current);
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
@@ -171,15 +223,14 @@ export const ConversationFeed = forwardRef<
           const caret = cursor.getBoundingClientRect();
           return caret.top >= viewport.top && caret.bottom <= viewport.bottom;
         })()
-      : node.scrollHeight - node.scrollTop - node.clientHeight <=
-        FOLLOW_THRESHOLD_PX;
+      : atLiveEnd();
     if (atLivePosition) {
       setFollowingState(true);
       setUnread(false);
     } else {
       setFollowingState(false);
     }
-  }, [setFollowingState]);
+  }, [atLiveEnd, setFollowingState]);
 
   const enterInspecting = useCallback(() => {
     setFollowingState(false);
@@ -218,16 +269,23 @@ export const ConversationFeed = forwardRef<
   );
 
   const showConnecting = revision === null || integration === "pending";
+  const reflowCursorless = useMemo(
+    () => !getRendererFlag("legacyCursorlessGrid"),
+    [],
+  );
 
   return (
     <div className="absolute inset-0">
       <div
         ref={container}
         onScroll={handleScroll}
-        className="h-full overflow-y-auto overscroll-contain bg-zinc-950 p-2 pb-24"
+        onPointerDownCapture={beginGesture}
+        onPointerUpCapture={endGesture}
+        onPointerCancelCapture={endGesture}
+        className="h-full overflow-y-auto overscroll-contain bg-zinc-950 p-2"
         aria-label="ShittyUI conversation"
       >
-        <div className="grid gap-3">
+        <div ref={content} className="flex min-h-full flex-col gap-3">
           {showConnecting && (
             <p className="px-2 py-3 text-sm text-zinc-500">
               Connecting to shell…
@@ -241,11 +299,16 @@ export const ConversationFeed = forwardRef<
                 collapsed={isCollapsed(item)}
                 copied={copied}
                 canReuseCommand={canReuseCommand}
-                onFocusInput={focusLive}
+                liveVtFrame={liveVtFrame}
+                cellWidth={cellWidth}
+                cellHeight={cellHeight}
+                rendererMetrics={rendererMetrics}
+                reflowCursorless={reflowCursorless}
+                onFocusComposer={focusLive}
+                onFocusLiveOutput={onFocusInput}
                 onEnterInspecting={enterInspecting}
                 onReuseCommand={onReuseCommand}
                 onInsertCompletion={onInsertCompletion}
-                onSubmitCommand={onSubmitCommand}
                 onCopy={copyItem}
                 onToggleCollapsed={toggleCollapsed}
               />
@@ -260,6 +323,7 @@ export const ConversationFeed = forwardRef<
             ),
           )}
         </div>
+        <div data-live-end aria-hidden="true" className="h-px" />
       </div>
       {items.length > 0 && !following && (
         <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-end px-2">
@@ -287,11 +351,16 @@ function CommandCard({
   collapsed,
   copied,
   canReuseCommand,
-  onFocusInput,
+  liveVtFrame,
+  cellWidth,
+  cellHeight,
+  rendererMetrics,
+  reflowCursorless,
+  onFocusComposer,
+  onFocusLiveOutput,
   onEnterInspecting,
   onReuseCommand,
   onInsertCompletion,
-  onSubmitCommand,
   onCopy,
   onToggleCollapsed,
 }: {
@@ -299,11 +368,16 @@ function CommandCard({
   collapsed: boolean;
   copied: string | null;
   canReuseCommand: boolean;
-  onFocusInput: () => void;
+  liveVtFrame: LiveVtFrame | null;
+  cellWidth: number;
+  cellHeight: number;
+  rendererMetrics: RendererMetrics;
+  reflowCursorless: boolean;
+  onFocusComposer: () => void;
+  onFocusLiveOutput: () => void;
   onEnterInspecting: () => void;
   onReuseCommand: (command: string) => void;
   onInsertCompletion: (candidate: string) => void;
-  onSubmitCommand: () => void;
   onCopy: (key: string, text: string) => void;
   onToggleCollapsed: (id: number, collapsed: boolean) => void;
 }) {
@@ -318,40 +392,29 @@ function CommandCard({
         aria-label="Live shell prompt"
         className="scroll-mb-16 rounded-lg border border-amber-800/60 bg-zinc-900/80"
       >
-        <div className="flex items-end gap-1">
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 touch-manipulation items-baseline gap-2 px-3 py-3 text-left"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onFocusInput}
-            aria-label="Focus the live shell prompt"
-          >
-            <span className="font-mono text-sm text-amber-400">❯</span>
-            <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
-              <span data-composer-before-cursor>{beforeCursor}</span>
-              <span
-                data-composer-cursor
-                aria-hidden="true"
-                className="inline-block h-[1.05em] w-0.5 translate-y-[0.15em] bg-amber-300 motion-safe:animate-pulse"
-              />
-              <span data-composer-suggestion className="text-zinc-500">
-                {afterCursor}
-              </span>
-              {item.command === "" && (
-                <span className="text-zinc-500">type to run…</span>
-              )}
-            </code>
-          </button>
-          <button
-            type="button"
-            className="mr-2 mb-2 flex size-11 shrink-0 touch-manipulation items-center justify-center self-end rounded-full bg-amber-500 text-xl font-semibold text-zinc-950 active:bg-amber-400"
-            aria-label="Run command"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onSubmitCommand}
-          >
-            ↑
-          </button>
-        </div>
+        <button
+          type="button"
+          className="flex w-full min-w-0 touch-manipulation items-baseline gap-2 px-3 py-3 text-left"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onFocusComposer}
+          aria-label="Focus the live shell prompt"
+        >
+          <span className="font-mono text-sm text-amber-400">❯</span>
+          <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
+            <span data-composer-before-cursor>{beforeCursor}</span>
+            <span
+              data-composer-cursor
+              aria-hidden="true"
+              className="inline-block h-[1.05em] w-0.5 translate-y-[0.15em] bg-amber-300 motion-safe:animate-pulse"
+            />
+            <span data-composer-suggestion className="text-zinc-500">
+              {afterCursor}
+            </span>
+            {item.command === "" && (
+              <span className="text-zinc-500">type to run…</span>
+            )}
+          </code>
+        </button>
         {item.output.length > 0 && (
           <div
             data-editing-completion
@@ -391,22 +454,63 @@ function CommandCard({
   const copyKey = `command-${item.id}-command`;
   const outputKey = `command-${item.id}-output`;
   const resultKey = `command-${item.id}-result`;
+  const mutableLiveFrame =
+    item.phase === "running" && liveVtFrame && !liveVtFrame.model.altScreen
+      ? {
+          ...liveVtFrame,
+          model: trimLiveVtModelToCursor(liveVtFrame.model),
+        }
+      : null;
+  // A hidden cursor means the whole frame is the application's canvas: keep the
+  // logical output reflowable instead of a rigid grid that only mimics a
+  // terminal. The legacy flag preserves the grid for comparison.
+  const reflowFrame =
+    item.phase === "running" && liveVtFrame && !liveVtFrame.model.altScreen
+      ? { ...liveVtFrame, model: liveVtFrame.fullModel }
+      : null;
+  const reflowing =
+    reflowCursorless &&
+    reflowFrame?.model.cursor === null &&
+    reflowFrame.model.rows.length > 0;
+  const liveFrame = reflowing ? null : mutableLiveFrame;
+  const reflowableOutput = reflowing
+    ? []
+    : liveFrame
+      ? item.output.slice(
+          0,
+          Math.max(
+            0,
+            item.output.length - populatedLiveRowCount(liveFrame.model),
+          ),
+        )
+      : item.output;
 
   return (
     <article
       data-feed-item={item.id}
       aria-label={`Command ${item.command}`}
+      data-live-fill={item.phase === "running" ? "" : undefined}
       onPointerDown={onEnterInspecting}
-      className="overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 shadow-sm"
+      className={
+        item.phase === "running"
+          ? "-mx-2 -mb-2 flex min-h-0 flex-1 flex-col overflow-hidden"
+          : "overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 shadow-sm"
+      }
     >
-      <header className="grid gap-1 border-b border-zinc-800 bg-zinc-900/70 px-3 py-2">
+      <header
+        className={
+          item.phase === "running"
+            ? "flex items-center gap-2 px-3 py-1"
+            : "grid gap-1 border-b border-zinc-800 bg-zinc-900/70 px-3 py-2"
+        }
+      >
         <div className="flex min-w-0 items-start gap-2">
           <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
             {item.command || "(command unavailable)"}
           </code>
           {status}
         </div>
-        {item.workingDirectory && (
+        {item.workingDirectory && item.phase !== "running" && (
           <p className="truncate text-xs text-zinc-500">
             {item.workingDirectory}
           </p>
@@ -462,19 +566,32 @@ function CommandCard({
         </div>
       )}
 
-      {item.output.length > 0 &&
+      {reflowableOutput.length > 0 &&
         (collapsed ? (
           <p className="px-3 py-2 text-xs text-zinc-500">
-            {item.output.length} output lines hidden
+            {reflowableOutput.length} output lines hidden
           </p>
         ) : (
-          <OutputLines lines={item.output} />
+          <OutputLines lines={reflowableOutput} />
         ))}
 
-      {item.phase === "running" && (
-        <p className="px-3 py-2 text-xs text-amber-400/80">
-          ▊ streaming output…
-        </p>
+      {reflowing && reflowFrame && (
+        <ReflowedVtSurface
+          frame={reflowFrame}
+          metrics={rendererMetrics}
+          lineHeight={cellHeight}
+          cellWidth={cellWidth}
+        />
+      )}
+
+      {liveFrame && (
+        <LiveVtSurface
+          frame={liveFrame}
+          cellWidth={cellWidth}
+          cellHeight={cellHeight}
+          metrics={rendererMetrics}
+          onFocusInput={onFocusLiveOutput}
+        />
       )}
     </article>
   );

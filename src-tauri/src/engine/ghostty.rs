@@ -220,6 +220,27 @@ impl std::fmt::Debug for GhosttyEngine {
 
 impl GhosttyEngine {
     pub fn new(cols: u16, rows: u16, max_scrollback: usize) -> Result<Self, Error> {
+        Self::create(cols, rows, max_scrollback, None)
+    }
+
+    /// Builds an engine whose semantic observer only trusts OSC 133 markers
+    /// tagged with the session's integration token. Untagged zones rendered by
+    /// programs on the primary screen (regular-mode agent TUIs) are ignored.
+    pub fn with_token(
+        cols: u16,
+        rows: u16,
+        max_scrollback: usize,
+        token: String,
+    ) -> Result<Self, Error> {
+        Self::create(cols, rows, max_scrollback, Some(token))
+    }
+
+    fn create(
+        cols: u16,
+        rows: u16,
+        max_scrollback: usize,
+        token: Option<String>,
+    ) -> Result<Self, Error> {
         let effects = Rc::new(EffectQueue::default());
         let size = Rc::new(ValueCell::new(SizeReportSize {
             rows,
@@ -309,7 +330,7 @@ impl GhosttyEngine {
             mouse_encoder: MouseEncoder::new()?,
             effects,
             size,
-            observer: OscObserver::new(),
+            observer: token.map_or_else(OscObserver::new, OscObserver::with_token),
             capture: SemanticCapture::Idle,
             completion_requested: false,
             active: None,
@@ -611,6 +632,9 @@ impl GhosttyEngine {
             output_truncated: false,
         });
         self.shell_anchor = self.track_cursor();
+        // A finished command lands on its prompt: if the reader drifted into
+        // scrollback while it ran, show the result instead of the middle of it.
+        let _ = self.scroll_viewport(ViewportScroll::Bottom);
     }
 
     /// Converts the unattributed primary region (anchor to cursor) into a
@@ -972,7 +996,9 @@ impl GhosttyEngine {
         output.full_damage = dirty == Dirty::Full;
         output.default_bg = pack_color(colors.background);
         output.default_fg = pack_color(colors.foreground);
-        output.scroll_y = self.terminal.scrollbar()?.offset.min(u64::from(u32::MAX)) as u32;
+        let scrollbar = self.terminal.scrollbar()?;
+        output.scroll_y = scrollbar.offset.min(u64::from(u32::MAX)) as u32;
+        output.scroll_total = scrollbar.total.min(u64::from(u32::MAX)) as u32;
 
         let mut row_index = 0usize;
         let mut row_iteration = self.rows.update(&render)?;

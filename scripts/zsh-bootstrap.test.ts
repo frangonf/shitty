@@ -24,6 +24,13 @@ await test("zsh integration installs a semantic multiline editor widget", () => 
   assert.match(source, /bindkey -M (emacs|viins)/);
 });
 
+await test("zsh integration scopes semantic markers to the session token", () => {
+  const source = readFileSync(bootstrapPath, "utf8");
+
+  assert.match(source, /SHITTY_OSC133_TOKEN/);
+  assert.match(source, /__SHITTY_OSC_TAG/);
+});
+
 await test("zsh integration marks the first prompt and command lifecycle", () => {
   assert.ok(existsSync(bootstrapPath), `${bootstrapPath} must exist`);
 
@@ -48,16 +55,25 @@ await test("zsh integration marks the first prompt and command lifecycle", () =>
         ZDOTDIR: integration,
         SHITTY_USER_ZDOTDIR: home,
         SHITTY_TEMP_ZDOTDIR: integration,
+        SHITTY_OSC133_TOKEN: "test-token",
       },
     });
     const output = `${result.stdout}${result.stderr}`;
 
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(output.split("\u001b]133;A\u0007").length - 1 >= 2);
-    assert.ok(output.split("\u001b]133;B\u0007").length - 1 >= 2);
-    assert.ok(output.includes("\u001b]133;C\u0007"));
-    assert.ok(output.includes("\u001b]133;P;k=c\u0007"));
-    assert.ok(output.includes("\u001b]133;D;1\u0007"));
+    assert.ok(
+      output.split("\u001b]133;A;shitty=test-token\u0007").length - 1 >= 2,
+    );
+    assert.ok(
+      output.split("\u001b]133;B;shitty=test-token\u0007").length - 1 >= 2,
+    );
+    assert.ok(output.includes("\u001b]133;C;shitty=test-token\u0007"));
+    assert.ok(output.includes("\u001b]133;P;k=c;shitty=test-token\u0007"));
+    assert.ok(output.includes("\u001b]133;D;1;shitty=test-token\u0007"));
+    assert.ok(!output.includes("\u001b]133;A\u0007"));
+    assert.ok(!output.includes("\u001b]133;B\u0007"));
+    assert.ok(!output.includes("\u001b]133;C\u0007"));
+    assert.ok(!output.includes("\u001b]133;D;1\u0007"));
     assert.ok(output.includes("\u001b]7;file://"));
     assert.ok(output.includes("/space%20%C3%A9\u0007"));
   } finally {
@@ -149,6 +165,43 @@ await test("zsh integration preserves special hooks, dynamic prompts, and exit s
     assert.match(result.stdout, /ARRAY_PREEXEC:false/);
     assert.ok(output.includes("\u001b]133;D;1\u0007"));
     assert.ok(output.includes("\u001b]133;A\u0007DYNAMIC> "));
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+await test("zsh integration wraps the continuation prompt once", () => {
+  const root = mkdtempSync(join(tmpdir(), "shitty-zsh-ps2-"));
+  const home = join(root, "home");
+  const integration = join(root, "integration");
+  mkdirSync(home);
+  mkdirSync(integration);
+  try {
+    writeFileSync(
+      join(home, ".zshrc"),
+      ["PS1='PROMPT> '", "PS2='CONTINUE> '", ""].join("\n"),
+    );
+    copyFileSync(bootstrapPath, join(integration, ".zshrc"));
+
+    const result = spawnSync("zsh", ["-d", "-i"], {
+      input:
+        'print -r -- "PS2LEN:${#PS2}"\ntrue\nprint -r -- "PS2LEN:${#PS2}"\nexit\n',
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: home,
+        ZDOTDIR: integration,
+        SHITTY_USER_ZDOTDIR: home,
+        SHITTY_TEMP_ZDOTDIR: integration,
+        SHITTY_OSC133_TOKEN: "deadbeef",
+      },
+    });
+
+    const lengths = [...result.stdout.matchAll(/PS2LEN:(\d+)/g)].map((match) =>
+      Number(match[1]),
+    );
+    assert.equal(lengths.length, 2, result.stderr);
+    assert.equal(lengths[0], lengths[1], result.stderr);
   } finally {
     rmSync(root, { force: true, recursive: true });
   }

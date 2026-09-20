@@ -197,8 +197,17 @@ pub async fn run_session(
     broker: HostKeyBroker,
     events: mpsc::Sender<SessionEvent>,
     mut cancel: watch::Receiver<bool>,
+    integration_token: String,
 ) -> Result<(), SessionError> {
-    let result = run_connected(&mut options, &mut terminal, broker, &events, &mut cancel).await;
+    let result = run_connected(
+        &mut options,
+        &mut terminal,
+        broker,
+        &events,
+        &mut cancel,
+        &integration_token,
+    )
+    .await;
     if let Err(error) = &result {
         let _ = events
             .send(SessionEvent::Error {
@@ -221,6 +230,7 @@ async fn run_connected(
     broker: HostKeyBroker,
     events: &mpsc::Sender<SessionEvent>,
     cancel: &mut watch::Receiver<bool>,
+    integration_token: &str,
 ) -> Result<(), SessionError> {
     options.validate()?;
     send_status(events, SessionStatus::Connecting).await?;
@@ -335,7 +345,10 @@ async fn run_connected(
         .map_err(display_error)?;
     if launch_zsh {
         channel
-            .exec(shell_start_wants_reply(), zsh_launch_command())
+            .exec(
+                shell_start_wants_reply(),
+                zsh_launch_command(integration_token),
+            )
             .await
             .map_err(display_error)?;
     } else {
@@ -473,7 +486,14 @@ async fn remote_has_zsh(client: &client::Handle<ClientHandler>) -> bool {
     available
 }
 
-fn zsh_launch_command() -> String {
+fn zsh_launch_command(integration_token: &str) -> String {
+    debug_assert!(
+        !integration_token.is_empty()
+            && integration_token
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric()),
+        "integration tokens must be shell-safe"
+    );
     const BOOTSTRAP: &str = include_str!("../../../bootstrap/zsh.zsh");
     let encoded = BOOTSTRAP.bytes().fold(String::new(), |mut encoded, byte| {
         use std::fmt::Write as _;
@@ -487,8 +507,9 @@ fn zsh_launch_command() -> String {
          printf %b \"$1\" >\"$d/.zshrc\" || {{ rm -rf -- \"$d\"; exec zsh -i; }}; \
          SHELL=$(command -v zsh); export SHELL; \
          SHITTY_USER_ZDOTDIR=$u; SHITTY_TEMP_ZDOTDIR=$d; \
-         export SHITTY_USER_ZDOTDIR SHITTY_TEMP_ZDOTDIR; \
-         ZDOTDIR=$d; export ZDOTDIR; exec zsh -d -i' shitty '{encoded}'"
+         SHITTY_OSC133_TOKEN=$2; \
+         export SHITTY_USER_ZDOTDIR SHITTY_TEMP_ZDOTDIR SHITTY_OSC133_TOKEN; \
+         ZDOTDIR=$d; export ZDOTDIR; exec zsh -d -i' shitty '{encoded}' '{integration_token}'"
     )
 }
 
@@ -512,9 +533,11 @@ mod tests {
 
     #[test]
     fn zsh_launch_installs_integration_before_the_first_prompt_and_falls_back() {
-        let command = zsh_launch_command();
+        let command = zsh_launch_command("0123abcd");
 
         assert!(command.starts_with("zsh -c '"));
+        assert!(command.contains("SHITTY_OSC133_TOKEN=$2"));
+        assert!(command.ends_with("'0123abcd'"));
         assert!(command.contains("mktemp -d"));
         assert!(command.contains("SHELL=$(command -v zsh)"));
         assert!(command.contains("SHITTY_USER_ZDOTDIR"));

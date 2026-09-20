@@ -23,6 +23,13 @@ export interface RendererMetricsSnapshot {
   timings: Record<RendererStage, RendererTimingSummary>;
 }
 
+export function skippedFrameCount(
+  previousRevision: number,
+  nextRevision: number,
+): number {
+  return Math.max(0, nextRevision - previousRevision - 1);
+}
+
 function emptyTiming(): RendererTimingSummary {
   return { samples: 0, totalMs: 0, maxMs: 0 };
 }
@@ -53,6 +60,21 @@ export class RendererMetrics {
     derive: emptyTiming(),
     commit: emptyTiming(),
   };
+
+  reset(): void {
+    this.#framesReceived = 0;
+    this.#framesCommitted = 0;
+    this.#framesSkipped = 0;
+    this.#lastReceivedRevision = null;
+    this.#lastCommittedRevision = null;
+    this.#cellsCommitted = 0;
+    this.#runsCommitted = 0;
+    for (const timing of Object.values(this.#timings)) {
+      timing.samples = 0;
+      timing.totalMs = 0;
+      timing.maxMs = 0;
+    }
+  }
 
   frameReceived(revision: number): void {
     requireCount("revision", revision);

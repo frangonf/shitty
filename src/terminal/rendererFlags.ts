@@ -22,6 +22,10 @@ export const RENDERER_FLAGS = {
     queryParam: "showFps",
     localStorageKey: "shitty:renderer:showFps",
   },
+  legacyCursorlessGrid: {
+    queryParam: "legacyCursorlessGrid",
+    localStorageKey: "shitty:renderer:legacyCursorlessGrid",
+  },
 } as const satisfies Record<string, FlagDef>;
 
 export type RendererFlagName = keyof typeof RENDERER_FLAGS;

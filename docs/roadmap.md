@@ -55,16 +55,15 @@ remaining proving slice:
    - retain fullscreen Pi and all alternate-screen applications as rigid Canvas
      fallback.
 
-Automated coverage for the existing full-height
-[ShittyUI conversation workspace](shitty-ui-conversation.md) is complete. The
-remaining MVP work is the live primary-screen VT renderer plus combined
-Motorola/Gboard acceptance: shell composition, stable follow/inspect scrolling,
-selection/copy, live Pi input and redraw, resize, exit restoration and
-alternate-screen fallback. The proving journey is
-[regular-mode Pi inside ShittyUI](pi-mvp-acceptance.md). A small deterministic
-Pi VT replay and safe measurement foundation lands before the HTML renderer;
-the renderer is then developed with TDD against those real terminal behaviors.
-Performance work must remain measurement-led rather than speculative.
+Automated coverage for the full-height
+[ShittyUI conversation workspace](shitty-ui-conversation.md), deterministic Pi
+VT replay and grouped HTML live surface is complete. The remaining MVP work is
+combined Motorola/Gboard acceptance: shell composition, stable follow/inspect
+scrolling, selection/copy, live Pi input and redraw, resize, exit restoration
+and alternate-screen fallback. The proving journey is
+[regular-mode Pi inside ShittyUI](pi-mvp-acceptance.md). Decode, derive and DOM
+commit measurements remain the basis for renderer optimization rather than
+speculation.
 
 ## Deferred
 

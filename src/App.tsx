@@ -24,8 +24,13 @@ import {
   ConversationFeed,
   type ConversationFeedHandle,
 } from "./terminal/ConversationFeed";
+import { ComposerBar } from "./terminal/ComposerBar";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import { KeyBar } from "./terminal/KeyBar";
+import type { LiveVtFrame } from "./terminal/LiveVtSurface";
+import { deriveLiveVtModel } from "./terminal/liveVtModel";
+import { RendererMetrics, skippedFrameCount } from "./terminal/renderMetrics";
+import { newlineInputForShittyUi } from "./terminal/shittyUiInput";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
 import { TerminalSettings } from "./terminal/TerminalSettings";
 import {
@@ -53,12 +58,21 @@ import {
 import { resolveTerminalViewport } from "./terminal/viewportLayout";
 import {
   decodeShittyUiSnapshot,
+  isCommandItem,
   liveEditingItem,
   planCommandReuse,
   planCompletionInsertion,
+  runningCommandOwnsTerminal,
+  type CommandItem,
   type ShittyUiSnapshot,
 } from "./terminal/semanticSnapshot";
-import { makeCharacterInput, makeKeyInput } from "./terminal/terminalInput";
+import { splitModifiedText } from "./terminal/inputModifiers";
+import {
+  makeCharacterInput,
+  makeKeyInput,
+  NO_MODIFIERS,
+  type KeyModifiers,
+} from "./terminal/terminalInput";
 import {
   decodeSnapshot,
   demoSnapshot,
@@ -116,8 +130,21 @@ function loadStoredHeaderVisibility(): HeaderVisibilityPreferences {
   }
 }
 
+/** The editing or running block the docked composer mirrors, if any. */
+function activeComposerItem(
+  snapshot: ShittyUiSnapshot | null,
+): CommandItem | null {
+  const items = snapshot?.items ?? [];
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item && isCommandItem(item) && item.phase !== "completed") return item;
+  }
+  return null;
+}
+
 function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [liveVtFrame, setLiveVtFrame] = useState<LiveVtFrame | null>(null);
   const [uiSnapshot, setUiSnapshot] = useState<ShittyUiSnapshot | null>(null);
   const [viewMode, setViewMode] = useState<TerminalViewMode>("blocks");
   const [connectedHost, setConnectedHost] = useState<string | null>(null);
@@ -135,10 +162,14 @@ function App() {
     initialSessionState,
   );
   const [connectError, setConnectError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [keyModifiers, setKeyModifiers] = useState<KeyModifiers>(NO_MODIFIERS);
   const [viewport, setViewport] = useState(() =>
     resolveTerminalViewport(window.visualViewport, window.innerHeight),
   );
   const grid = useRef<GridDimensions>(DEFAULT_GRID);
+  const [gridDimensions, setGridDimensions] =
+    useState<GridDimensions>(DEFAULT_GRID);
   const pendingResize = useRef<GridDimensions | null>(null);
   const resizeInFlight = useRef(false);
   const terminalInput = useRef<TerminalInputHandle | null>(null);
@@ -155,6 +186,7 @@ function App() {
   const wantedUiRevision = useRef(0);
   const pulledUiRevision = useRef(0);
   const uiPulling = useRef(false);
+  const [rendererMetrics] = useState(() => new RendererMetrics());
   const connected = sessionId !== null;
   const alternateScreen = snapshot?.altScreen === true;
   const selectedHeaderVisible = isHeaderVisible(
@@ -189,6 +221,20 @@ function App() {
     session.shittyUiAvailable,
     integrationTimedOut,
   );
+  const appendOnlyInput = runningCommandOwnsTerminal(uiSnapshot);
+  const composerItem = activeComposerItem(uiSnapshot);
+  const composerPhase =
+    composerItem === null
+      ? "idle"
+      : composerItem.phase === "running"
+        ? "running"
+        : "editing";
+
+  useEffect(() => {
+    if (toast === null) return;
+    const timer = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   useEffect(() => {
     const update = (): void => setLayoutOrientation(currentLayoutOrientation());
@@ -241,20 +287,56 @@ function App() {
     };
   }, []);
 
+  const decodeTerminalFrame = useCallback(
+    (bytes: ArrayBuffer): { snapshot: Snapshot; liveFrame: LiveVtFrame } => {
+      const decoded = rendererMetrics.measure("decode", () =>
+        decodeSnapshot(bytes),
+      );
+      const model = rendererMetrics.measure("derive", () =>
+        deriveLiveVtModel(decoded),
+      );
+      const fullModel = rendererMetrics.measure("derive", () =>
+        deriveLiveVtModel(decoded, { fullScreen: true }),
+      );
+      return {
+        snapshot: decoded,
+        liveFrame: { model, fullModel, readyAt: performance.now() },
+      };
+    },
+    [rendererMetrics],
+  );
+
   useEffect(() => {
     if (sessionId !== null) return;
     let active = true;
     void invoke<ArrayBuffer>("demo_snapshot")
       .then((bytes) => {
-        if (active) setSnapshot(decodeSnapshot(bytes));
+        if (active) {
+          const decoded = decodeTerminalFrame(bytes);
+          setSnapshot(decoded.snapshot);
+          setLiveVtFrame(decoded.liveFrame);
+        }
       })
       .catch(() => {
-        if (active) setSnapshot(demoSnapshot());
+        if (active) {
+          const decoded = demoSnapshot();
+          const model = rendererMetrics.measure("derive", () =>
+            deriveLiveVtModel(decoded),
+          );
+          setSnapshot(decoded);
+          setLiveVtFrame({
+            model,
+            fullModel: rendererMetrics.measure("derive", () =>
+              deriveLiveVtModel(decoded, { fullScreen: true }),
+            ),
+            readyAt: performance.now(),
+          });
+        }
       });
     return () => {
       active = false;
     };
-  }, [sessionId]);
+  }, [decodeTerminalFrame, rendererMetrics, sessionId]);
 
   useEffect(() => {
     wantedFrame.current = session.frameRevision;
@@ -270,7 +352,12 @@ function App() {
               sessionId,
             });
             if (sessionIdRef.current !== sessionId) return;
-            setSnapshot(decodeSnapshot(bytes));
+            const skipped = skippedFrameCount(pulledFrame.current, revision);
+            if (skipped > 0) rendererMetrics.frameSkipped(skipped);
+            const decoded = decodeTerminalFrame(bytes);
+            rendererMetrics.frameReceived(decoded.snapshot.sequence);
+            setSnapshot(decoded.snapshot);
+            setLiveVtFrame(decoded.liveFrame);
             pulledFrame.current = revision;
           } catch (error) {
             if (sessionIdRef.current === sessionId) {
@@ -287,7 +374,7 @@ function App() {
         framePulling.current = false;
       });
     });
-  }, [session.frameRevision, sessionId]);
+  }, [decodeTerminalFrame, rendererMetrics, session.frameRevision, sessionId]);
 
   useEffect(() => {
     wantedUiRevision.current = session.uiRevision;
@@ -361,12 +448,9 @@ function App() {
     [feedPresented],
   );
 
-  const insertComposerNewline = useCallback((): void => {
-    sendKey(
-      feedPresented
-        ? makeKeyInput("enter", { alt: true })
-        : makeKeyInput("enter"),
-    );
+  const sendInputNewline = useCallback((): void => {
+    setKeyModifiers(NO_MODIFIERS);
+    sendKey(newlineInputForShittyUi(feedPresented, uiSnapshotRef.current));
   }, [feedPresented, sendKey]);
 
   const submitCommand = useCallback((): void => {
@@ -374,7 +458,12 @@ function App() {
     sendKey(makeKeyInput("enter"));
   }, [sendKey]);
 
-  const sendText = useCallback(
+  const stopCommand = useCallback((): void => {
+    terminalInput.current?.reset();
+    sendKey(makeCharacterInput("c", { control: true }));
+  }, [sendKey]);
+
+  const sendPlainText = useCallback(
     (text: string): void => {
       const activeSession = sessionIdRef.current;
       if (activeSession === null || text === "") return;
@@ -386,6 +475,44 @@ function App() {
       );
     },
     [feedPresented],
+  );
+
+  const toggleKeyModifier = useCallback(
+    (modifier: "control" | "alt" | "shift"): void => {
+      // Arming a modifier only makes sense with the IME open, and Android drops
+      // the keyboard when focus drifts: keep the sink focused so the next typed
+      // character can pick the modifier up.
+      if (!keyModifiers[modifier]) terminalInput.current?.focus();
+      setKeyModifiers((current) => ({
+        ...current,
+        [modifier]: !current[modifier],
+      }));
+    },
+    [keyModifiers],
+  );
+
+  const clearKeyModifiers = useCallback((): void => {
+    setKeyModifiers(NO_MODIFIERS);
+  }, []);
+
+  const sendText = useCallback(
+    (text: string): void => {
+      const activeSession = sessionIdRef.current;
+      if (activeSession === null || text === "") return;
+      const armed =
+        keyModifiers.control || keyModifiers.alt || keyModifiers.shift;
+      if (armed) {
+        setKeyModifiers(NO_MODIFIERS);
+        const { key, rest } = splitModifiedText(text, keyModifiers);
+        if (key !== null) {
+          sendKey(makeCharacterInput(key, keyModifiers));
+        }
+        if (rest !== "") sendPlainText(rest);
+        return;
+      }
+      sendPlainText(text);
+    },
+    [keyModifiers, sendKey, sendPlainText],
   );
 
   const sendPaste = useCallback(
@@ -469,6 +596,14 @@ function App() {
     }).catch((error) => setConnectError(String(error)));
   }, []);
 
+  const scrollTerminalToBottom = useCallback((): void => {
+    const activeSession = sessionIdRef.current;
+    if (activeSession === null) return;
+    void invoke("session_scroll_bottom", { sessionId: activeSession }).catch(
+      (error) => setConnectError(String(error)),
+    );
+  }, []);
+
   const drainResize = useCallback(async (): Promise<void> => {
     if (resizeInFlight.current) return;
     resizeInFlight.current = true;
@@ -495,6 +630,14 @@ function App() {
   const onGridSize = useCallback(
     (dimensions: GridDimensions): void => {
       grid.current = dimensions;
+      setGridDimensions((current) =>
+        current.rows === dimensions.rows &&
+        current.cols === dimensions.cols &&
+        current.cellWidth === dimensions.cellWidth &&
+        current.cellHeight === dimensions.cellHeight
+          ? current
+          : dimensions,
+      );
       if (sessionIdRef.current === null) return;
       pendingResize.current = dimensions;
       void drainResize();
@@ -503,6 +646,12 @@ function App() {
   );
 
   const connect = async (options: ConnectOptions): Promise<void> => {
+    rendererMetrics.reset();
+    setKeyModifiers(NO_MODIFIERS);
+    wantedFrame.current = 0;
+    pulledFrame.current = 0;
+    wantedUiRevision.current = 0;
+    pulledUiRevision.current = 0;
     setConnectError(null);
     setConnectedHost(null);
     setUiSnapshot(null);
@@ -514,7 +663,7 @@ function App() {
       dispatch(event);
       if (event.type === "error") setConnectError(event.message);
       if (event.type === "clipboardDenied") {
-        setConnectError("Remote clipboard write blocked by policy.");
+        setToast("Remote clipboard write blocked by policy.");
       }
       if (event.type === "bell") navigator.vibrate?.(30);
       if (event.type === "status" && event.status === "disconnected") {
@@ -537,6 +686,7 @@ function App() {
       setSessionId(id);
       setConnectedHost(options.host);
       setSnapshot(null);
+      setLiveVtFrame(null);
       terminalInput.current?.focus();
     } catch (error) {
       setConnectError(String(error));
@@ -545,6 +695,7 @@ function App() {
 
   const disconnect = (): void => {
     if (sessionId === null) return;
+    setKeyModifiers(NO_MODIFIERS);
     setUiSnapshot(null);
     uiSnapshotRef.current = null;
     void invoke("session_disconnect", { sessionId }).catch((error) =>
@@ -639,7 +790,7 @@ function App() {
         </header>
       )}
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
         <TerminalView
           snapshot={snapshot}
           inactive={connected && feedPresented}
@@ -658,14 +809,41 @@ function App() {
             <ConversationFeed
               ref={feed}
               snapshot={uiSnapshot}
+              liveVtFrame={liveVtFrame}
+              cellWidth={gridDimensions.cellWidth}
+              cellHeight={gridDimensions.cellHeight}
+              rendererMetrics={rendererMetrics}
               onFocusInput={() => terminalInput.current?.focus()}
               onReuseCommand={reuseCommand}
               onInsertCompletion={insertCompletion}
-              onSubmitCommand={submitCommand}
               onCopy={copy}
             />
           </div>
         )}
+        {toast && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center px-3">
+            <p className="rounded-full bg-zinc-800/95 px-4 py-2 text-xs text-zinc-200 shadow-lg">
+              {toast}
+            </p>
+          </div>
+        )}
+        {connected &&
+          !feedPresented &&
+          !alternateScreen &&
+          snapshot !== null &&
+          !snapshot.atBottom && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-end px-2">
+              <button
+                type="button"
+                className="pointer-events-auto min-h-8 touch-manipulation rounded border border-zinc-700 bg-zinc-900/90 px-2 py-1 text-xs font-semibold text-zinc-200 active:bg-zinc-800"
+                aria-label="Jump to latest"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={scrollTerminalToBottom}
+              >
+                Jump to latest
+              </button>
+            </div>
+          )}
       </div>
 
       {connectError && (
@@ -674,8 +852,22 @@ function App() {
         </div>
       )}
 
+      {connected && feedPresented && (
+        <ComposerBar
+          phase={composerPhase}
+          command={composerItem?.command ?? ""}
+          cursorOffset={composerItem?.cursorOffset ?? 0}
+          onFocus={() => terminalInput.current?.focus()}
+          onRun={submitCommand}
+          onStop={stopCommand}
+        />
+      )}
+
       {connected ? (
         <KeyBar
+          modifiers={keyModifiers}
+          onToggleModifier={toggleKeyModifier}
+          onClearModifiers={clearKeyModifiers}
           onKey={(input) => {
             terminalInput.current?.reset();
             const plainEnter =
@@ -684,7 +876,7 @@ function App() {
               !input.modifiers.alt &&
               !input.modifiers.meta;
             if (feedPresented && plainEnter) {
-              insertComposerNewline();
+              sendInputNewline();
             } else {
               sendKey(input);
             }
@@ -715,9 +907,10 @@ function App() {
       <TerminalInput
         ref={terminalInput}
         disabled={!connected || settingsOpen}
+        appendOnly={appendOnlyInput}
         onKey={sendKey}
         onText={sendText}
-        onNewline={insertComposerNewline}
+        onNewline={sendInputNewline}
         onPaste={sendPaste}
       />
 

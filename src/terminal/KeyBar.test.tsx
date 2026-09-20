@@ -1,25 +1,73 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 
 import { KeyBar } from "./KeyBar";
+import {
+  NO_MODIFIERS,
+  type KeyInput,
+  type KeyModifiers,
+} from "./terminalInput";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+interface KeyBarHarness {
+  host: HTMLDivElement;
+  onKey: ReturnType<typeof vi.fn<(input: KeyInput) => void>>;
+  onOpenSettings: ReturnType<typeof vi.fn>;
+  mount: () => void;
+  unmount: () => void;
+}
+
+function renderKeyBar(): KeyBarHarness {
+  const onKey = vi.fn<(input: KeyInput) => void>();
+  const onOpenSettings = vi.fn();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+
+  function Harness() {
+    const [modifiers, setModifiers] = useState<KeyModifiers>(NO_MODIFIERS);
+    return (
+      <KeyBar
+        modifiers={modifiers}
+        onToggleModifier={(modifier) =>
+          setModifiers((current) => ({
+            ...current,
+            [modifier]: !current[modifier],
+          }))
+        }
+        onClearModifiers={() => setModifiers(NO_MODIFIERS)}
+        onKey={onKey}
+        onOpenSettings={onOpenSettings}
+      />
+    );
+  }
+
+  return {
+    host,
+    onKey,
+    onOpenSettings,
+    mount: () => {
+      act(() => {
+        root.render(<Harness />);
+      });
+    },
+    unmount: () => {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
+}
+
 describe("terminal key bar", () => {
   it("keeps mouse focus on the terminal input without suppressing the key action", () => {
-    const onKey = vi.fn();
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
+    const harness = renderKeyBar();
+    harness.mount();
 
-    act(() => {
-      root.render(<KeyBar onKey={onKey} onOpenSettings={vi.fn()} />);
-    });
-
-    const tab = Array.from(host.querySelectorAll("button")).find(
+    const tab = Array.from(harness.host.querySelectorAll("button")).find(
       (button) => button.textContent === "Tab",
     );
     const mouseDown = new MouseEvent("mousedown", {
@@ -32,26 +80,43 @@ describe("terminal key bar", () => {
     });
 
     expect(mouseDown.defaultPrevented).toBe(true);
-    expect(onKey).toHaveBeenCalledOnce();
-    expect(onKey.mock.calls[0]?.[0]).toMatchObject({
+    expect(harness.onKey).toHaveBeenCalledOnce();
+    expect(harness.onKey.mock.calls[0]?.[0]).toMatchObject({
       code: { kind: "tab" },
     });
 
-    act(() => root.unmount());
-    host.remove();
+    harness.unmount();
+  });
+
+  it("sends Shift+Enter for multiline input and clears the modifier", () => {
+    const harness = renderKeyBar();
+    harness.mount();
+
+    const shift = Array.from(harness.host.querySelectorAll("button")).find(
+      (button) => button.textContent === "Shift",
+    );
+    const enter = harness.host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Enter"]',
+    );
+    act(() => shift?.click());
+    expect(shift?.getAttribute("aria-pressed")).toBe("true");
+    act(() => enter?.click());
+
+    expect(harness.onKey).toHaveBeenCalledOnce();
+    expect(harness.onKey.mock.calls[0]?.[0]).toMatchObject({
+      code: { kind: "enter" },
+    });
+    expect(harness.onKey.mock.calls[0]?.[0].modifiers.shift).toBe(true);
+    expect(shift?.getAttribute("aria-pressed")).toBe("false");
+
+    harness.unmount();
   });
 
   it("places settings in the horizontally scrolling key strip after Ctrl+C", () => {
-    const onOpenSettings = vi.fn();
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
+    const harness = renderKeyBar();
+    harness.mount();
 
-    act(() => {
-      root.render(<KeyBar onKey={vi.fn()} onOpenSettings={onOpenSettings} />);
-    });
-
-    const settings = host.querySelector<HTMLButtonElement>(
+    const settings = harness.host.querySelector<HTMLButtonElement>(
       'button[aria-label="Settings"]',
     );
     expect(settings).not.toBeNull();
@@ -60,9 +125,8 @@ describe("terminal key bar", () => {
       "Ctrl+C",
     );
     act(() => settings?.click());
-    expect(onOpenSettings).toHaveBeenCalledOnce();
+    expect(harness.onOpenSettings).toHaveBeenCalledOnce();
 
-    act(() => root.unmount());
-    host.remove();
+    harness.unmount();
   });
 });

@@ -1,3 +1,7 @@
+/// <reference types="node" />
+
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
@@ -14,15 +18,28 @@ import {
   ConversationFeed,
   type ConversationFeedHandle,
 } from "./ConversationFeed";
+import type { LiveVtFrame } from "./LiveVtSurface";
+import { deriveLiveVtModel } from "./liveVtModel";
+import { RendererMetrics } from "./renderMetrics";
 import {
   UI_SNAPSHOT_VERSION,
   type CommandItem,
   type ShittyUiSnapshot,
 } from "./semanticSnapshot";
+import { decodeSnapshot, demoSnapshot, type Snapshot } from "./snapshot";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
+
+function loadPiSnapshot(): Snapshot {
+  const bytes = readFileSync(
+    resolve(process.cwd(), "test-fixtures/vt/pi-regular.snapshot-v1.bin"),
+  );
+  return decodeSnapshot(
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+  );
+}
 
 function commandItem(
   overrides: Partial<CommandItem> & Pick<CommandItem, "id" | "phase">,
@@ -59,8 +76,9 @@ interface Harness {
   onFocusInput: Mock<() => void>;
   onReuseCommand: Mock<(command: string) => void>;
   onInsertCompletion: Mock<(candidate: string) => void>;
-  onSubmitCommand: Mock<() => void>;
   onCopy: Mock<(text: string) => void>;
+  liveVtFrame: LiveVtFrame | null;
+  rendererMetrics: RendererMetrics;
 }
 
 let harness: Harness | null = null;
@@ -69,7 +87,10 @@ let scrollIntoView: Mock<
 > | null = null;
 let resizeFeed: (() => void) | null = null;
 
-function renderFeed(snapshot: ShittyUiSnapshot | null): Harness {
+function renderFeed(
+  snapshot: ShittyUiSnapshot | null,
+  terminalSnapshot: Snapshot | null = null,
+): Harness {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -77,17 +98,31 @@ function renderFeed(snapshot: ShittyUiSnapshot | null): Harness {
   const onFocusInput = vi.fn<() => void>();
   const onReuseCommand = vi.fn<(command: string) => void>();
   const onInsertCompletion = vi.fn<(candidate: string) => void>();
-  const onSubmitCommand = vi.fn<() => void>();
   const onCopy = vi.fn<(text: string) => void>();
+  const rendererMetrics = new RendererMetrics();
+  const liveVtFrame = terminalSnapshot
+    ? {
+        model: rendererMetrics.measure("derive", () =>
+          deriveLiveVtModel(terminalSnapshot),
+        ),
+        fullModel: rendererMetrics.measure("derive", () =>
+          deriveLiveVtModel(terminalSnapshot, { fullScreen: true }),
+        ),
+        readyAt: performance.now(),
+      }
+    : null;
   act(() => {
     root.render(
       <ConversationFeed
         ref={feed}
         snapshot={snapshot}
+        liveVtFrame={liveVtFrame}
+        cellWidth={10}
+        cellHeight={20}
+        rendererMetrics={rendererMetrics}
         onFocusInput={onFocusInput}
         onReuseCommand={onReuseCommand}
         onInsertCompletion={onInsertCompletion}
-        onSubmitCommand={onSubmitCommand}
         onCopy={onCopy}
       />,
     );
@@ -99,8 +134,9 @@ function renderFeed(snapshot: ShittyUiSnapshot | null): Harness {
     onFocusInput,
     onReuseCommand,
     onInsertCompletion,
-    onSubmitCommand,
     onCopy,
+    liveVtFrame,
+    rendererMetrics,
   };
   return harness;
 }
@@ -113,13 +149,36 @@ function rerender(snapshot: ShittyUiSnapshot | null): void {
       <ConversationFeed
         ref={current.feed}
         snapshot={snapshot}
+        liveVtFrame={current.liveVtFrame}
+        cellWidth={10}
+        cellHeight={20}
+        rendererMetrics={current.rendererMetrics}
         onFocusInput={current.onFocusInput}
         onReuseCommand={current.onReuseCommand}
         onInsertCompletion={current.onInsertCompletion}
-        onSubmitCommand={current.onSubmitCommand}
         onCopy={current.onCopy}
       />,
     );
+  });
+}
+
+function touchEvent(
+  type: string,
+  init: { x?: number; y?: number; at?: number } = {},
+): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "pointerType", { value: "touch" });
+  Object.defineProperty(event, "clientX", { value: init.x ?? 0 });
+  Object.defineProperty(event, "clientY", { value: init.y ?? 0 });
+  Object.defineProperty(event, "timeStamp", { value: init.at ?? 0 });
+  return event;
+}
+
+function tap(node: Element | null): void {
+  act(() => {
+    node?.dispatchEvent(touchEvent("pointerdown", { x: 10, y: 10, at: 100 }));
+    node?.dispatchEvent(touchEvent("pointerup", { x: 11, y: 11, at: 160 }));
+    node?.dispatchEvent(touchEvent("click", { x: 11, y: 11, at: 160 }));
   });
 }
 
@@ -168,6 +227,7 @@ function click(button: HTMLElement): void {
 
 describe("ShittyUI conversation feed", () => {
   beforeEach(() => {
+    window.localStorage.removeItem("shitty:renderer:legacyCursorlessGrid");
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
       callback(0);
       return 0;
@@ -233,8 +293,176 @@ describe("ShittyUI conversation feed", () => {
     expect(markup).toContain("Welcome to Ubuntu");
     expect(markup).toContain("exit 0");
     expect(markup).toContain("running");
-    expect(markup).toContain("streaming output");
     expect(markup).toContain("git status");
+  });
+
+  it("reflows stable Pi output while preserving its mutable cursor region", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+          output: [
+            "Pi regular",
+            "assistant: ready",
+            "tool: tests passed",
+            "wide: 界",
+            "> draft text",
+            "status: working",
+            "earlier-7",
+          ],
+        }),
+      ]),
+      loadPiSnapshot(),
+    );
+
+    const live = harness!.container.querySelector(
+      '[aria-label="Live primary-screen terminal"]',
+    );
+    expect(live).not.toBeNull();
+    expect(live?.textContent).not.toContain("Pi regular");
+    expect(live?.textContent).toContain("> draft text");
+    expect(live?.textContent).toContain("status: working");
+    expect(harness!.container.textContent).toContain("Pi regular");
+    expect(harness!.container.textContent).toContain("assistant: ready");
+    expect(harness!.container.textContent).not.toContain("obsolete");
+
+    tap(live);
+    expect(harness!.onFocusInput).toHaveBeenCalledOnce();
+  });
+
+  it("pauses following when the live terminal grid is touched", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+          output: ["Pi regular"],
+        }),
+      ]),
+      loadPiSnapshot(),
+    );
+    const node = scrollContainer();
+    setScrollMetrics(node, { scrollHeight: 1000, clientHeight: 300 });
+    const surface = harness!.container.querySelector(
+      '[aria-label="Live terminal output"]',
+    );
+
+    act(() => {
+      surface?.dispatchEvent(
+        touchEvent("pointerdown", { x: 10, y: 10, at: 100 }),
+      );
+    });
+
+    expect(buttonByLabel("Jump to latest")).toBeTruthy();
+  });
+
+  it("reflows a cursor-hidden running frame instead of the rigid grid", () => {
+    const snapshot = loadPiSnapshot();
+    Object.defineProperty(snapshot, "cursorVisible", { value: false });
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+          output: [
+            "Pi regular",
+            "assistant: ready",
+            "tool: tests passed",
+            "earlier-7",
+          ],
+        }),
+      ]),
+      snapshot,
+    );
+
+    expect(
+      harness!.container.querySelector(
+        '[aria-label="Live primary-screen terminal"]',
+      ),
+    ).toBeNull();
+    const reflow = harness!.container.querySelector("[data-vt-reflow]");
+    expect(reflow).not.toBeNull();
+    expect((reflow as HTMLElement).style.lineHeight).toBe("20px");
+    expect(reflow?.textContent).toContain("Pi regular");
+    expect(reflow?.textContent).toContain("tool: tests passed");
+  });
+
+  it("keeps the rigid cursorless grid when the legacy flag is set", () => {
+    const snapshot = loadPiSnapshot();
+    Object.defineProperty(snapshot, "cursorVisible", { value: false });
+    window.localStorage.setItem("shitty:renderer:legacyCursorlessGrid", "1");
+    try {
+      renderFeed(
+        snapshotWith([
+          commandItem({
+            id: 3,
+            phase: "running",
+            command: "pi --tui-mode regular",
+            output: ["Pi regular", "assistant: ready"],
+          }),
+        ]),
+        snapshot,
+      );
+
+      expect(
+        harness!.container.querySelector(
+          '[aria-label="Live primary-screen terminal"]',
+        ),
+      ).not.toBeNull();
+    } finally {
+      window.localStorage.removeItem("shitty:renderer:legacyCursorlessGrid");
+    }
+  });
+
+  it("fills the feed viewport with the running command card", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+          output: ["streaming"],
+        }),
+      ]),
+      demoSnapshot(),
+    );
+
+    const article = harness!.container.querySelector('[data-feed-item="3"]');
+    expect(article?.getAttribute("data-live-fill")).toBe("");
+    expect(article?.className).toContain("flex-1");
+    expect(article?.className).toContain("-mx-2");
+    expect(article?.className).toContain("-mb-2");
+    expect(
+      harness!.container.querySelector(
+        '[aria-label="ShittyUI conversation"] > div',
+      )?.className,
+    ).toContain("min-h-full");
+  });
+
+  it("keeps completed command output reflowable after the live surface closes", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "completed",
+          command: "pi --tui-mode regular",
+          output: ["completed result"],
+          exitStatus: 0,
+        }),
+      ]),
+      demoSnapshot(),
+    );
+
+    expect(
+      harness!.container.querySelector(
+        '[aria-label="Live primary-screen terminal"]',
+      ),
+    ).toBeNull();
+    expect(harness!.container.textContent).toContain("completed result");
   });
 
   it("shows a connecting placeholder until the first integrated prompt", () => {
@@ -262,7 +490,7 @@ describe("ShittyUI conversation feed", () => {
     expect(harness!.onFocusInput).toHaveBeenCalledTimes(1);
   });
 
-  it("submits only from a bottom-aligned send button as the composer grows", () => {
+  it("mirrors the live prompt without a second send control", () => {
     renderFeed(
       snapshotWith([
         commandItem({
@@ -274,23 +502,18 @@ describe("ShittyUI conversation feed", () => {
       ]),
     );
 
-    const send = buttonByLabel("Run command");
-    expect(send.className).toContain("self-end");
-    expect(send.closest("[data-feed-item]")?.className).toContain(
-      "scroll-mb-16",
-    );
-    const mouseDown = new MouseEvent("mousedown", {
-      bubbles: true,
-      cancelable: true,
-    });
+    // The docked composer owns the only Run action; the transcript keeps the
+    // buffer as a passive anchor for focus, scrolling and completions.
+    expect(
+      harness!.container.querySelector('button[aria-label="Run command"]'),
+    ).toBeNull();
+    const card = harness!.container.querySelector('[data-feed-item="7"]');
+    expect(card?.className).toContain("scroll-mb-16");
+    const prompt = buttonByLabel("Focus the live shell prompt");
     act(() => {
-      send.dispatchEvent(mouseDown);
-      send.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      prompt.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-
-    expect(mouseDown.defaultPrevented).toBe(true);
-    expect(harness!.onSubmitCommand).toHaveBeenCalledOnce();
-    expect(harness!.onFocusInput).not.toHaveBeenCalled();
+    expect(harness!.onFocusInput).toHaveBeenCalledOnce();
   });
 
   it("renders the editing caret before a dimmed suggestion suffix", () => {
@@ -418,7 +641,7 @@ describe("ShittyUI conversation feed", () => {
     expect(harness!.onFocusInput).toHaveBeenCalledOnce();
   });
 
-  it("submits the authored buffer without accepting a dimmed suggestion", () => {
+  it("keeps the authored buffer separate from a dimmed suggestion", () => {
     renderFeed(
       snapshotWith([
         commandItem({
@@ -430,10 +653,13 @@ describe("ShittyUI conversation feed", () => {
       ]),
     );
 
-    click(buttonByLabel("Run command"));
-
-    expect(harness!.onSubmitCommand).toHaveBeenCalledOnce();
-    expect(harness!.onFocusInput).not.toHaveBeenCalled();
+    const prompt = buttonByLabel("Focus the live shell prompt");
+    expect(
+      prompt.querySelector("[data-composer-before-cursor]")?.textContent,
+    ).toBe("p");
+    expect(
+      prompt.querySelector("[data-composer-suggestion]")?.textContent,
+    ).toBe("wd");
   });
 
   it("keeps the composer anchored when completion choices disappear", () => {
@@ -663,6 +889,51 @@ describe("ShittyUI conversation feed", () => {
     expect(node.scrollTop).toBe(100);
   });
 
+  it("keeps the anchor stable when a viewport resize lands mid-gesture", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 7,
+          phase: "editing",
+          command: "cat",
+          cursorOffset: 3,
+        }),
+      ]),
+    );
+    const node = scrollContainer();
+    setScrollMetrics(node, { scrollHeight: 1000, clientHeight: 300 });
+    vi.spyOn(node, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 300,
+    } as DOMRect);
+    const cursor = harness!.container.querySelector("[data-composer-cursor]");
+    vi.spyOn(cursor!, "getBoundingClientRect").mockReturnValue({
+      top: 320,
+      bottom: 335,
+    } as DOMRect);
+    scrollTo(node, 0);
+
+    act(() => {
+      node.dispatchEvent(touchEvent("pointerdown", { x: 10, y: 10, at: 100 }));
+    });
+    act(() => harness!.feed.current?.revealLive());
+    scrollIntoView?.mockClear();
+
+    act(() => resizeFeed?.());
+
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    act(() => {
+      node.dispatchEvent(touchEvent("pointerup", { x: 10, y: 10, at: 200 }));
+    });
+    act(() => resizeFeed?.());
+
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      block: "end",
+      inline: "nearest",
+    });
+  });
+
   it("stops following on manual scroll and marks new output unread", () => {
     renderFeed(
       snapshotWith([
@@ -710,6 +981,39 @@ describe("ShittyUI conversation feed", () => {
     click(jump);
 
     expect(harness!.onFocusInput).not.toHaveBeenCalled();
+    expect(
+      harness!.container.querySelector('button[aria-label="Jump to latest"]'),
+    ).toBeNull();
+  });
+
+  it("stays live while the bottom sentinel is visible even if scroll metrics lag", () => {
+    renderFeed(
+      snapshotWith([
+        commandItem({ id: 2, phase: "completed", command: "first" }),
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+        }),
+      ]),
+    );
+    const node = scrollContainer();
+    setScrollMetrics(node, { scrollHeight: 1000, clientHeight: 300 });
+    vi.spyOn(node, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 300,
+    } as DOMRect);
+    const end = harness!.container.querySelector("[data-live-end]");
+    if (!end) throw new Error("live end sentinel missing");
+    vi.spyOn(end, "getBoundingClientRect").mockReturnValue({
+      top: 280,
+      bottom: 281,
+      width: 200,
+      height: 1,
+    } as DOMRect);
+
+    scrollTo(node, 0);
+
     expect(
       harness!.container.querySelector('button[aria-label="Jump to latest"]'),
     ).toBeNull();

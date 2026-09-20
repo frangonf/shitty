@@ -15,6 +15,19 @@ describe("grid render model", () => {
       }),
     ).toEqual({ cols: 43, rows: 30 });
   });
+  it("derives fewer rows from the canvas height exposed above the IME", () => {
+    const metrics = {
+      cellWidth: 9,
+      cellHeight: 20,
+      baseline: 15,
+      fontSize: 16,
+      fontFamily: "monospace",
+    };
+
+    expect(fitGrid(390, 600, metrics).rows).toBe(30);
+    expect(fitGrid(390, 400, metrics).rows).toBe(20);
+  });
+
   it("keeps grapheme clusters in one terminal column", () => {
     const snapshot = demoSnapshot();
 

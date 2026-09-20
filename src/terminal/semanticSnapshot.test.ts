@@ -10,6 +10,7 @@ import {
   liveEditingCommand,
   planCommandReuse,
   planCompletionInsertion,
+  runningCommandOwnsTerminal,
   splitCommandAtCursor,
   UI_SNAPSHOT_VERSION,
   type ShittyUiSnapshot,
@@ -90,6 +91,48 @@ describe("editing cursor presentation", () => {
       beforeCursor: "héllo",
       afterCursor: "",
     });
+  });
+});
+
+describe("running application ownership", () => {
+  it("detects a foreground command that owns the terminal", () => {
+    expect(runningCommandOwnsTerminal(null)).toBe(false);
+    expect(
+      runningCommandOwnsTerminal(
+        snapshotWith([
+          {
+            kind: "command",
+            id: 1,
+            phase: "editing",
+            command: "pi",
+            cursorOffset: 2,
+            output: [],
+            workingDirectory: null,
+            exitStatus: null,
+            commandTruncated: false,
+            outputTruncated: false,
+          },
+        ]),
+      ),
+    ).toBe(false);
+    expect(
+      runningCommandOwnsTerminal(
+        snapshotWith([
+          {
+            kind: "command",
+            id: 1,
+            phase: "running",
+            command: "pi",
+            cursorOffset: null,
+            output: [],
+            workingDirectory: null,
+            exitStatus: null,
+            commandTruncated: false,
+            outputTruncated: false,
+          },
+        ]),
+      ),
+    ).toBe(true);
   });
 });
 

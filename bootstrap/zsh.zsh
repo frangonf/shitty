@@ -22,6 +22,14 @@ fi
 if [[ ${__SHITTY_INTEGRATION_INSTALLED-} != 1 ]]; then
   typeset -g __SHITTY_INTEGRATION_INSTALLED=1
 
+  # Programs such as regular-mode Pi render their own OSC 133 zones. Tagging
+  # our shell lifecycle markers with this session's token lets the terminal
+  # trust only the integration it launched.
+  typeset -g __SHITTY_OSC_TAG=
+  if [[ -n ${SHITTY_OSC133_TOKEN-} ]]; then
+    __SHITTY_OSC_TAG=";shitty=${SHITTY_OSC133_TOKEN}"
+  fi
+
   __shitty_uri_path() {
     local __shitty_status=$?
     emulate -L zsh
@@ -48,22 +56,24 @@ if [[ ${__SHITTY_INTEGRATION_INSTALLED-} != 1 ]]; then
   __shitty_precmd_start() {
     local __shitty_status=$?
     __shitty_uri_path
-    printf '\e]133;D;%d\a\e]7;file://%s%s\a' \
-      ${__shitty_status} "${HOST:-localhost}" "${REPLY}"
+    printf '\e]133;D;%d%s\a\e]7;file://%s%s\a' \
+      ${__shitty_status} "${__SHITTY_OSC_TAG}" "${HOST:-localhost}" "${REPLY}"
     return ${__shitty_status}
   }
 
   __shitty_preexec() {
-    printf '\e]133;C\a'
+    printf '\e]133;C%s\a' "${__SHITTY_OSC_TAG}"
   }
 
   __shitty_wrap_prompts() {
     local __shitty_status=$?
-    if [[ ${PS1-} != *$'\e]133;A\a'* || ${PS1-} != *$'\e]133;B\a'* ]]; then
-      PS1=$'%{\e]133;A\a%}'"${PS1-'%m%# '}"$'%{\e]133;B\a%}'
+    local __shitty_start=$'\e]133;A'"${__SHITTY_OSC_TAG}"
+    local __shitty_input=$'\e]133;B'"${__SHITTY_OSC_TAG}"
+    if [[ ${PS1-} != *${__shitty_start}* || ${PS1-} != *${__shitty_input}* ]]; then
+      PS1=$'%{\e]133;A'"${__SHITTY_OSC_TAG}"$'\a%}'"${PS1-'%m%# '}"$'%{\e]133;B'"${__SHITTY_OSC_TAG}"$'\a%}'
     fi
-    if [[ ${PS2-} != *$'\e]133;P;k=c\a'* || ${PS2-} != *$'\e]133;B\a'* ]]; then
-      PS2=$'%{\e]133;P;k=c\a%}'"${PS2-'%_> '}"$'%{\e]133;B\a%}'
+    if [[ ${PS2-} != *$'\e]133;P;k=c'"${__SHITTY_OSC_TAG}"* || ${PS2-} != *${__shitty_input}* ]]; then
+      PS2=$'%{\e]133;P;k=c'"${__SHITTY_OSC_TAG}"$'\a%}'"${PS2-'%_> '}"$'%{\e]133;B'"${__SHITTY_OSC_TAG}"$'\a%}'
     fi
     return ${__shitty_status}
   }
@@ -79,7 +89,7 @@ if [[ ${__SHITTY_INTEGRATION_INSTALLED-} != 1 ]]; then
   __shitty_report_zle_state() {
     local __shitty_without_newlines=${BUFFER//$'\n'/}
     local -i __shitty_lines=$(( ${#BUFFER} - ${#__shitty_without_newlines} + 1 ))
-    printf '\e]133;S;lines=%d\a' ${__shitty_lines}
+    printf '\e]133;S;lines=%d%s\a' ${__shitty_lines} "${__SHITTY_OSC_TAG}"
   }
 
   autoload -Uz add-zle-hook-widget
