@@ -2,7 +2,7 @@
 
 **Status:** Accepted (supersedes the Alacritty-first draft)
 **Date:** 2026-09-15
-**Updated:** 2026-09-18
+**Updated:** 2026-09-20
 
 ## Context
 
@@ -12,11 +12,13 @@ The useful reference implementations are:
 
 - **Ghostty/libghostty-vt:** the terminal parser, state machine and mode-aware
   input encoders used by the MVP.
-- **Chuchu** (MIT): a behavioral reference for single-threaded Ghostty
-  ownership, grapheme-aware snapshots, Android input and frame coalescing.
-- **Warp** (AGPL-3.0-only): a behavioral reference for semantic lifecycle
-  edge cases. Warp's production block/grid model is substantially larger than
-  this MVP and is intentionally not transplanted.
+- **[Chuchu](https://github.com/jossephus/chuchu)** (MIT): a behavioral
+  reference for single-threaded Ghostty ownership, grapheme-aware snapshots,
+  Android input and frame coalescing.
+- **[Warp](https://github.com/warpdotdev/warp)** (AGPL-3.0-only): a behavioral
+  reference for semantic lifecycle edge cases. Warp's production block/grid
+  model is substantially larger than this MVP and is intentionally not
+  transplanted.
 - **huevish** and **shitty-experiment** (ours): renderer invariants,
   dirty-row rendering and high-frequency UI lessons.
 
@@ -49,8 +51,10 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    133 observer reports marker terminator offsets so the actor can apply shell
    lifecycle events between exact Ghostty writes; it never removes or rewrites
    bytes. Ghostty remains the sole VT authority and its callbacks surface
-   terminal effects. OSC 52 clipboard writes are denied by default and size
-   bounded.
+   terminal effects. The observer honors only markers tagged with the session's
+   `;shitty=<token>` field, so OSC 133 zones emitted by applications cannot
+   mutate shell lifecycle state. OSC 52 clipboard writes are denied by default
+   and size bounded.
 6. **Use snapshot format v1 as the Rust/TypeScript contract.** It represents
    grapheme extras, wide/spacer cells, resolved colors and decorations,
    cursor shape, alternate-screen and input modes, wrap semantics, row damage

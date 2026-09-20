@@ -1,7 +1,8 @@
 # Pi regular-mode MVP acceptance
 
-**Status:** Proposed core MVP proof
+**Status:** Implementation landed; physical acceptance pending
 **Date:** 2026-09-18
+**Updated:** 2026-09-20
 **Evaluated versions:** shitty `b0d5a00`, Pi `0.85.1`
 
 ## Goal
@@ -135,10 +136,9 @@ While Pi regular mode is running:
 - linear output and real scrollback remain navigable without preserving erased
   animation or editor frames.
 
-The current logical-line running output is not sufficient for this path because
-it flattens cursor-addressed redraws. The implementation needs a decoded live
-surface sourced from Rust-owned terminal state while retaining the lifecycle
-block as its container.
+The decoded live surface satisfies this path: Rust owns the terminal cells,
+styles and cursor for the active region, and React renders grouped runs inside
+the lifecycle block without flattening cursor-addressed redraws.
 
 ### Input routing
 
@@ -159,12 +159,13 @@ position.
 
 ## Delivery workstreams and order
 
-The MVP is delivered as three PRs, but the renderer does not begin from an
-untested blank slate.
+The MVP was delivered as three workstreams. The first two have landed and the
+third ends in physical acceptance.
 
 ### 1. OSC testing and observability foundation
 
-Land a deliberately small foundation first:
+Status: complete. The fixture, replay path, decoded snapshot contract and
+timing hooks landed first:
 
 - a sanitized, deterministic regular-mode Pi VT fixture;
 - byte-backed replay through the real `GhosttyEngine` path;
@@ -179,18 +180,22 @@ session. Use a synthetic home and harmless deterministic content.
 
 ### 2. Live VT renderer
 
-Build grouped HTML runs incrementally with TDD against that fixture. Add one
-failing assertion for each behavior—styles, wide cells, cursor, erase, resize,
-synchronized redraw and skipped stale frames—then implement the smallest
-passing renderer change. Performance changes require the foundation's
-measurements rather than intuition.
+Status: complete. Grouped HTML runs and the cursorless reflow are implemented
+in `src/terminal/liveVtModel.ts`, `LiveVtSurface.tsx` and
+`ReflowedVtSurface.tsx` with fixture-backed tests.
+
+Grouped HTML runs were built incrementally with TDD against that fixture: one
+failing assertion for each behavior (styles, wide cells, cursor, erase, resize,
+synchronized redraw and skipped stale frames), then the smallest passing
+renderer change. Performance changes use the foundation's measurements rather
+than intuition.
 
 ### 3. Pi regular-mode MVP
 
-Complete lifecycle-aware input routing, `Shift+Enter`, documentation and
-Motorola validation against the integrated renderer. This work may begin in
-parallel where it does not depend on the renderer, but final acceptance follows
-the testing foundation and live surface.
+Status: implemented; physical acceptance pending. Lifecycle-aware input
+routing, `Shift+Enter` and documentation are in place. The remaining work is
+the Motorola validation against the integrated renderer described in the
+physical acceptance checklist.
 
 Broader lifecycle diagnostics should be added only when the replay or renderer
 exposes a concrete need. Neither React nor its renderer parses raw VT, and none
@@ -215,9 +220,9 @@ scrolling safer than fullscreen mode.
 
 ### Essential mobile controls
 
-The current key bar lacks convenient `Shift+Enter` and Page Up/Down.
-Shift+Enter is required. Add Page Up/Down only if physical testing shows that
-touch scrolling is insufficient.
+The key bar exposes a Shift modifier, so `Shift+Enter` is available. Page
+Up/Down remain unbound. Add them only if physical testing shows that touch
+scrolling is insufficient.
 
 ### Accepted limitations
 
@@ -263,8 +268,9 @@ touch scrolling is insufficient.
 The MVP passes when:
 
 1. Regular-mode Pi works as one live HTML VT block without Pi-specific parsing.
-2. Ordinary linear output reflows while cursor-addressed live state preserves
-   terminal geometry.
+2. Ordinary linear output reflows, cursor-addressed live state preserves
+   terminal geometry, and a cursor-hidden frame reflows one line per terminal
+   row.
 3. Only actual scrollback and current state are retained.
 4. Gboard input, `Shift+Enter`, exit and resize work on the Motorola.
 5. Exiting Pi restores the exact feed position in the same SSH session.

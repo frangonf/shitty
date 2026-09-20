@@ -10,6 +10,11 @@ surface?
 - Pi source: a local clone of the `pi` repository at `36b60d2e`.
 - ShittyUI source references are relative to this repository.
 
+**Status (2026-09-20):** The primary fixes landed on the
+`feat/live-vt-html-renderer` branch and merged with PR #13. See
+[Fix plan and landing status](#fix-plan-and-landing-status) for the landing
+commits and the items that remain open.
+
 ## TL;DR
 
 1. The churn has a single, confirmed root cause: **Pi emits OSC 133 `A`/`B`/`C`
@@ -63,14 +68,14 @@ state and dispatching trusted key/text events.
    revisions; `src/App.tsx` pulls them, `deriveLiveVtModel` groups cells into
    runs, and `LiveVtSurface` re-renders the current grid. This is the one live
    surface and it needs no block boundary.
-2. Semantic pipeline (the failure): `src-tauri/src/osc/observer.rs:131` maps
-   `OSC 133;C` to `SemanticEvent::CommandStart`.
-   `GhosttyEngine::handle_command_start` (`src-tauri/src/engine/ghostty.rs:534`)
-   treats a repeated `C` while executing as "finish the previous block with
-   unknown status, then start a new block", and `finish_execution`
-   (`ghostty.rs:597`) snapshots the region from the stored output anchor to the
-   current cursor into the completed block. `OSC 133;A`/`B` map to prompt
-   start/input (`ghostty.rs:445-447`).
+2. Semantic pipeline (the failure): `parse_semantic_event` in
+   `src-tauri/src/osc/observer.rs` maps `OSC 133;C` to
+   `SemanticEvent::CommandStart`. `GhosttyEngine::handle_command_start` in
+   `src-tauri/src/engine/ghostty.rs` treats a repeated `C` while executing as
+   "finish the previous block with unknown status, then start a new block", and
+   `GhosttyEngine::finish_execution` snapshots the region from the stored
+   output anchor to the current cursor into the completed block. `OSC 133;A`
+   and `B` map to prompt start and input.
 
 So each marker burst from Pi produces: finish-with-unknown → new block;
 repeated bursts produce alternating empty and full-screen blocks.
@@ -119,17 +124,20 @@ transparently, so the markers passed through unexamined.
    sent backspaces that could not delete the remote text (Pi's cursor was at
    column 0), and the next insertion was prepended (`say pong Sayp ong`). The
    `diffImeText` backspace/insert model assumes the app owns the buffer and the
-   remote cursor trails the text — false for a cursor-addressed TUI.
+   remote cursor trails the text — false for a cursor-addressed TUI. Addressed
+   by append-only TUI input (`59105fb`).
 2. **Trim-to-cursor is inert for Pi.** Pi hides the hardware cursor and paints
    its own block, so `LiveVtSurface` renders the full grid forever. The
    mutable-region boundary needs to come from the engine, not from a visible
-   cursor.
+   cursor. Addressed by the cursorless primary-screen reflow (`fe2b979`,
+   `4aceb40`), with the old grid behind the `legacyCursorlessGrid` flag.
 3. **Follow mode flaps.** "New output" appeared while the feed was effectively
    at the bottom; follow anchors on `[data-composer-cursor]`, which only exists
-   for editing blocks.
+   for editing blocks. Addressed by the live-end sentinel anchor (`9792aba`).
 4. **Completion snapshots duplicate the surface** and capture shell artifacts
    (zsh's `%` partial-line marker). The retention rule for a finished TUI
-   session is undefined today.
+   session is undefined today. Token scoping stopped the per-message churn;
+   the bounded record for a finished TUI remains open.
 5. **41-column PTY truncates Pi's status line** (`… (auto)  deepse`). Pi clips
    to its own width; this is a sizing/product consideration, not a renderer
    bug.
@@ -169,7 +177,7 @@ Recommendation: **B, phased, with A as the guaranteed fallback.** Non-goals for
 the first phase: message-level navigation inside Pi, multi-session app tabs,
 and bidirectional scrollback sharing between Pi and the feed.
 
-## Recommended fix plan
+## Fix plan and landing status
 
 1. **Scope OSC 133 to the outer shell.** Extend the shipped integration to tag
    its markers with a per-session token (for example
@@ -177,22 +185,31 @@ and bidirectional scrollback sharing between Pi and the feed.
    Pi emits untagged `133;A/B/C`, so it can never enter the semantic pipeline.
    Defense in depth: also gate on foreground process-group ownership of the PTY
    where libghostty exposes it. Remove the current repeated-`C` recovery
-   behavior for untrusted sources.
+   behavior for untrusted sources. Landed in `e87e6af`
+   (`fix(osc): scope shell lifecycle markers to the session token`).
 2. **One surface per running TUI.** Do not snapshot a running primary-screen
    application into completed blocks. Define the retention rule for a finished
    session explicitly (bounded final lines, or a collapsed entry with exit
-   status only).
+   status only). Partially addressed: token scoping removed repeated completion
+   snapshots while the application runs, and the finished-TUI retention rule
+   remains open.
 3. **App-focus presentation.** Add an expanded layout for the active
-   primary-screen surface; keep the session as a single feed entry.
+   primary-screen surface; keep the session as a single feed entry. Landed as
+   full-height live rendering (`dccaafa`, `ae93ae0`); the session stays one
+   feed entry.
 4. **TUI input mode.** While a primary-screen application is presented, make
    text input append-only: never emit mirror-diff backspaces; reset the mirror
-   aggressively; keep special keys and paste as direct encodings.
+   aggressively; keep special keys and paste as direct encodings. Landed in
+   `59105fb` (append-only TUI text input).
 5. **Follow mode.** Anchor "following" on the live surface container (or a
-   bottom sentinel) rather than the composer cursor.
+   bottom sentinel) rather than the composer cursor. Landed in `9792aba`
+   (`fix(feed): anchor follow mode on the live-end sentinel`).
 
 ## Verification for the fix
 
-Re-run the device journey and assert:
+Automated coverage exists for token gating, append-only input and the follow
+sentinel. The device re-run remains part of the pending Motorola/Gboard
+acceptance. Re-run the device journey and assert:
 
 - one `pi` session produces exactly one feed entry (plus later shell commands);
 - no `(command unavailable) | exit unknown` entries appear while Pi runs;
