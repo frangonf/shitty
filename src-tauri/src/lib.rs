@@ -161,6 +161,17 @@ async fn session_scroll(
 }
 
 #[tauri::command]
+async fn session_scroll_bottom(
+    session_id: u64,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .scroll_to_bottom(session_id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn session_mouse(
     session_id: u64,
     input: MouseInput,
@@ -230,6 +241,7 @@ pub fn run() {
             session_paste,
             session_focus,
             session_scroll,
+            session_scroll_bottom,
             session_mouse,
             session_resize,
             session_host_key_decision,

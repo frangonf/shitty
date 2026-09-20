@@ -2,7 +2,6 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -57,10 +56,6 @@ import {
   type TerminalViewMode,
 } from "./terminal/terminalViewMode";
 import { resolveTerminalViewport } from "./terminal/viewportLayout";
-import {
-  resolveTerminalPanel,
-  type TerminalPanelState,
-} from "./terminal/viewportLayout";
 import {
   decodeShittyUiSnapshot,
   isCommandItem,
@@ -171,11 +166,6 @@ function App() {
   const [keyModifiers, setKeyModifiers] = useState<KeyModifiers>(NO_MODIFIERS);
   const [viewport, setViewport] = useState(() =>
     resolveTerminalViewport(window.visualViewport, window.innerHeight),
-  );
-  const terminalPanelRef = useRef<HTMLDivElement | null>(null);
-  const terminalPanelState = useRef<TerminalPanelState | null>(null);
-  const [terminalPanelHeight, setTerminalPanelHeight] = useState<number | null>(
-    null,
   );
   const grid = useRef<GridDimensions>(DEFAULT_GRID);
   const [gridDimensions, setGridDimensions] =
@@ -295,30 +285,6 @@ function App() {
       window.removeEventListener("resize", update);
       cancelAnimationFrame(animationFrame);
     };
-  }, []);
-
-  // The remote terminal keeps its keyboard-closed size: a PTY resize on every
-  // IME toggle makes full-screen applications repaint and move the reader.
-  // Only the canvas panel is frozen; the conversation feed still shrinks so
-  // its own scrolling, follow and jump affordances stay visible above Gboard.
-  useLayoutEffect(() => {
-    const node = terminalPanelRef.current;
-    if (!node) return;
-    const publish = (): void => {
-      const visual = window.visualViewport;
-      const next = resolveTerminalPanel(terminalPanelState.current, {
-        width: window.innerWidth,
-        height: Math.round(visual?.height ?? window.innerHeight),
-        panelHeight: node.clientHeight,
-        keyboardCapable: /Android/i.test(navigator.userAgent),
-      });
-      terminalPanelState.current = next;
-      setTerminalPanelHeight(next.panelHeight);
-    };
-    const observer = new ResizeObserver(publish);
-    observer.observe(node);
-    publish();
-    return () => observer.disconnect();
   }, []);
 
   const decodeTerminalFrame = useCallback(
@@ -630,6 +596,14 @@ function App() {
     }).catch((error) => setConnectError(String(error)));
   }, []);
 
+  const scrollTerminalToBottom = useCallback((): void => {
+    const activeSession = sessionIdRef.current;
+    if (activeSession === null) return;
+    void invoke("session_scroll_bottom", { sessionId: activeSession }).catch(
+      (error) => setConnectError(String(error)),
+    );
+  }, []);
+
   const drainResize = useCallback(async (): Promise<void> => {
     if (resizeInFlight.current) return;
     resizeInFlight.current = true;
@@ -816,31 +790,15 @@ function App() {
         </header>
       )}
 
-      <div
-        ref={terminalPanelRef}
-        className="relative min-h-0 flex-1 overflow-hidden"
-      >
-        <div
-          className={
-            terminalPanelHeight === null
-              ? "absolute inset-0 flex flex-col"
-              : "absolute inset-x-0 bottom-0 flex flex-col"
-          }
-          style={
-            terminalPanelHeight === null
-              ? undefined
-              : { height: `${terminalPanelHeight}px` }
-          }
-        >
-          <TerminalView
-            snapshot={snapshot}
-            inactive={connected && feedPresented}
-            onGridSize={onGridSize}
-            onFocusInput={() => terminalInput.current?.focus()}
-            onMouse={sendMouse}
-            onScroll={scrollTerminal}
-          />
-        </div>
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
+        <TerminalView
+          snapshot={snapshot}
+          inactive={connected && feedPresented}
+          onGridSize={onGridSize}
+          onFocusInput={() => terminalInput.current?.focus()}
+          onMouse={sendMouse}
+          onScroll={scrollTerminal}
+        />
         {connected && (
           <div
             className={
@@ -869,6 +827,23 @@ function App() {
             </p>
           </div>
         )}
+        {connected &&
+          !feedPresented &&
+          !alternateScreen &&
+          snapshot !== null &&
+          !snapshot.atBottom && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-end px-2">
+              <button
+                type="button"
+                className="pointer-events-auto min-h-8 touch-manipulation rounded border border-zinc-700 bg-zinc-900/90 px-2 py-1 text-xs font-semibold text-zinc-200 active:bg-zinc-800"
+                aria-label="Jump to latest"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={scrollTerminalToBottom}
+              >
+                Jump to latest
+              </button>
+            </div>
+          )}
       </div>
 
       {connectError && (

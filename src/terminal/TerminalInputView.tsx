@@ -123,6 +123,9 @@ export const TerminalInput = forwardRef<
   return (
     <textarea
       ref={textarea}
+      // Keep the IME target inside the visible app shell. The shell follows the
+      // visual viewport, so this remains above Gboard without moving the canvas
+      // independently from the terminal grid.
       className="pointer-events-none absolute bottom-0 left-0 h-px w-px resize-none opacity-0"
       aria-label="Terminal input"
       disabled={disabled}

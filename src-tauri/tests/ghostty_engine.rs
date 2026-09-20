@@ -298,6 +298,46 @@ fn scrolls_the_primary_viewport_through_retained_history() {
 }
 
 #[test]
+fn command_completion_returns_the_viewport_to_the_prompt() {
+    let mut engine = GhosttyEngine::new(8, 2, 100).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;C\x07one\r\ntwo\r\nthree\r\nfour\r\n");
+
+    assert!(engine.scroll_viewport(ViewportScroll::Delta(-2)).unwrap());
+    let scrolled = engine.snapshot().unwrap();
+    assert!(scrolled.scroll_y + u32::from(scrolled.rows) < scrolled.scroll_total);
+
+    engine.feed(b"\x1b]133;D;0\x07");
+    let finished = engine.snapshot().unwrap();
+    assert_eq!(
+        finished.scroll_y + u32::from(finished.rows),
+        finished.scroll_total,
+        "a completed command brings the prompt back into view"
+    );
+}
+
+#[test]
+fn snapshot_reports_scroll_bounds_for_bottom_detection() {
+    let mut engine = GhosttyEngine::new(8, 2, 100).unwrap();
+    engine.feed(b"one\r\ntwo\r\nthree\r\nfour");
+    let live = engine.snapshot().unwrap();
+
+    assert!(live.scroll_total > u32::from(live.rows));
+    assert_eq!(
+        live.scroll_y + u32::from(live.rows),
+        live.scroll_total,
+        "the live viewport ends at the bottom of the scrollable area"
+    );
+
+    engine.scroll_viewport(ViewportScroll::Delta(-1)).unwrap();
+    let history = engine.snapshot().unwrap();
+    assert_eq!(history.scroll_total, live.scroll_total);
+    assert!(
+        history.scroll_y + u32::from(history.rows) < history.scroll_total,
+        "a scrolled viewport is above the bottom"
+    );
+}
+
+#[test]
 fn alternate_screen_resize_preserves_cells_for_incremental_tui_repaints() {
     let mut engine = GhosttyEngine::new(8, 4, 100).unwrap();
     engine.feed(b"\x1b[?1049hkeep");

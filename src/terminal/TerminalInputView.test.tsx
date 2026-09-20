@@ -62,6 +62,13 @@ function renderInput({ appendOnly = false }: { appendOnly?: boolean } = {}) {
 }
 
 describe("terminal input view", () => {
+  it("keeps the IME sink at the bottom of the visible terminal shell", () => {
+    const { textarea } = renderInput();
+
+    expect(textarea.className).toContain("bottom-0");
+    expect(textarea.className).not.toContain("top-0");
+  });
+
   it("turns a keyboard Enter press into a composer newline rather than shell Enter", () => {
     const { textarea, onKey, onNewline } = renderInput();
 

@@ -120,6 +120,8 @@ pub struct Snapshot {
     pub default_bg: u32,
     pub default_fg: u32,
     pub scroll_y: u32,
+    /// Total rows in the scrollable area (scrollback plus the screen).
+    pub scroll_total: u32,
     pub cells: Vec<Cell>,
     pub row_meta: Vec<RowMeta>,
     pub grapheme_extras: Vec<GraphemeExtra>,
@@ -178,6 +180,7 @@ impl Snapshot {
             default_bg: 0x000A_0A0A,
             default_fg: 0x00E7_E0D2,
             scroll_y: 0,
+            scroll_total: u32::from(rows),
             cells: vec![Cell::BLANK; usize::from(cols) * usize::from(rows)],
             row_meta: vec![RowMeta { flags: ROW_DIRTY }; usize::from(rows)],
             grapheme_extras: Vec::new(),
@@ -305,7 +308,7 @@ impl Snapshot {
             extras_len as u32,
             CELL_LEN as u32,
             ROW_LEN as u32,
-            0,
+            self.scroll_total,
             0,
             0,
             0,
@@ -451,6 +454,7 @@ impl Snapshot {
             default_bg: read_u32(44),
             default_fg: read_u32(48),
             scroll_y: read_u32(52),
+            scroll_total: read_u32(80),
             cells,
             row_meta,
             grapheme_extras,
@@ -519,6 +523,7 @@ mod tests {
         snapshot.alt_screen = true;
         snapshot.mouse_tracking = true;
         snapshot.scroll_y = 41;
+        snapshot.scroll_total = 99;
         let decoded = Snapshot::decode(&snapshot.encode()).unwrap();
         assert_eq!(decoded, snapshot);
     }

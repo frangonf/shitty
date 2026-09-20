@@ -57,6 +57,8 @@ export class Snapshot {
   readonly defaultBg: number;
   readonly defaultFg: number;
   readonly scrollY: number;
+  /** Total rows in the scrollable area; 0 on frames from older producers. */
+  readonly scrollTotal: number;
 
   readonly #view: DataView;
   readonly #cellsOffset: number;
@@ -88,6 +90,17 @@ export class Snapshot {
     this.defaultBg = view.getUint32(44, true);
     this.defaultFg = view.getUint32(48, true);
     this.scrollY = view.getUint32(52, true);
+    this.scrollTotal = view.getUint32(80, true);
+  }
+
+  /**
+   * True when the viewport shows the live end of the scrollback. The total is
+   * absent on older frames, where the viewport could only be a rigid screen.
+   */
+  get atBottom(): boolean {
+    return (
+      this.scrollTotal === 0 || this.scrollY + this.rows >= this.scrollTotal
+    );
   }
 
   cellCodepoint(index: number): number {
@@ -250,7 +263,7 @@ export function demoSnapshot(): Snapshot {
     extrasLength,
     CELL_LEN,
     ROW_LEN,
-    0,
+    rows,
     0,
     0,
     0,

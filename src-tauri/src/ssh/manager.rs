@@ -200,6 +200,15 @@ impl SessionManager {
             .map_err(Into::into)
     }
 
+    pub async fn scroll_to_bottom(&self, session_id: u64) -> Result<(), ManagerError> {
+        self.entry(session_id)
+            .await?
+            .terminal
+            .scroll(ViewportScroll::Bottom)
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn mouse(&self, session_id: u64, input: MouseInput) -> Result<(), ManagerError> {
         self.entry(session_id)
             .await?
