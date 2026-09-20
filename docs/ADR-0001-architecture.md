@@ -2,7 +2,7 @@
 
 **Status:** Accepted (supersedes the Alacritty-first draft)
 **Date:** 2026-09-15
-**Updated:** 2026-09-16
+**Updated:** 2026-09-18
 
 ## Context
 
@@ -28,9 +28,10 @@ pinned x86_64 Android emulator and the physical ARM64 target.
 ## Decision
 
 1. **Keep Tauri v2, React and a Rust-heavy core.** Rust owns SSH transport,
-   terminal state, effects and input encoding. React decodes snapshots and
-   paints a rigid canvas grid; it never parses escape bytes or talks directly
-   to the network.
+   terminal state, effects and input encoding. React decodes versioned
+   snapshots and renders reflowable lines, live primary-screen HTML VT surfaces
+   or the rigid Canvas grid; it never parses escape bytes or talks directly to
+   the network.
 2. **Use pinned `libghostty-vt` for the MVP.** Ghostty receives remote bytes
    unchanged and produces render state, PTY replies, title/cwd/bell effects
    and mode-aware key/paste encodings. Kitty graphics remain disabled.
@@ -59,12 +60,16 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    payload. React pulls the latest frame through `tauri::ipc::Response` at
    most once per animation frame. Actor-side latest-state-wins coalescing
    bounds work under sustained output.
-8. **Keep Canvas2D for the rigid terminal grid.** Rendering handles DPR,
-   grapheme clusters, wide-cell spacers, styles, cursor forms and dirty rows.
-   Resizing updates both Ghostty and the remote PTY. Alternate-screen content
-   never reflows. The app bundles all four CaskaydiaMono Nerd Font Mono faces
-   so private-use icons remain single-cell on Android and desktop. Font loading
-   settles before the first grid measurement, with a bounded fallback wait.
+8. **Keep Canvas2D for the rigid terminal grid.** Canvas remains the MVP
+   renderer for explicit Terminal, compatibility and alternate-screen content.
+   It handles DPR, grapheme clusters, wide-cell spacers, styles, cursor forms
+   and dirty rows. Resizing updates both Ghostty and the remote PTY.
+   Alternate-screen content never reflows. A separate grouped-run HTML renderer
+   may present a live primary-screen VT region inside ShittyUI without replacing
+   Ghostty as the emulator. The app bundles all four CaskaydiaMono Nerd Font
+   Mono faces so private-use icons remain single-cell on Android and desktop.
+   Font loading settles before the first grid measurement, with a bounded
+   fallback wait.
 9. **Send semantic input to Rust.** The web layer reports keys, committed
    text, paste and dimensions. Ghostty performs mode-aware byte encoding. A
    hidden textarea provides the Android IME implementation, with Gboard as the
@@ -80,15 +85,18 @@ pinned x86_64 Android emulator and the physical ARM64 target.
     independent of the account's configured login shell, and emits OSC 133 and
     OSC 7 from the first prompt. Rust tracks command/input/output boundaries
     with Ghostty grid references, exposes one stable editing/running command,
-    freezes unwrapped logical output on completion, and serves bounded semantic
+    freezes unwrapped logical output on completion, and serves bounded lifecycle
     history. React presents integrated primary-screen shell state as a
-    full-height, reflowable conversation; it does not own shell editing or parse
-    terminal bytes. Canvas remains visible for explicit Terminal mode,
-    alternate-screen applications and compatibility fallback. Missing zsh
-    starts the untouched login shell in Terminal presentation. The existing
-    Bash integration remains inactive for future shell selection. Shell start
-    requests remain reply-free for compatibility with servers that close
-    channels on reply-requested starts. The detailed contract is specified in
+    full-height conversation. Linear output reflows; a running cursor-addressed
+    application may use a coordinate-preserving HTML surface sourced from
+    decoded Ghostty state inside the same block. React does not infer
+    application messages, own terminal editing or parse terminal bytes. Canvas
+    remains visible for explicit Terminal mode, alternate-screen applications
+    and compatibility fallback. Missing zsh starts the untouched login shell in
+    Terminal presentation. The existing Bash integration remains inactive for
+    future shell selection. Shell start requests remain reply-free for
+    compatibility with servers that close channels on reply-requested starts.
+    The detailed contract is specified in
     [shitty-ui-conversation.md](shitty-ui-conversation.md).
 11. **Keep ShittyUI and Terminal presentation reversible.** The React header,
     its title-area swipe and the scrollable key-row settings control switch only
@@ -104,8 +112,9 @@ pinned x86_64 Android emulator and the physical ARM64 target.
     bar, permit transient system-swipe reveal and reapply the policy after focus
     changes. Navigation bars and the IME remain system-owned.
 13. **Keep one frontend and one Rust crate.** Split only after measured need.
-    Agent features, Kitty images, mosh, further SSH product work and
-    multi-session UI remain post-MVP.
+    Native agent semantics, Kitty images, mosh, further SSH product work and
+    multi-session UI remain post-MVP. Generic VT rendering of an agent TUI is
+    terminal compatibility, not native agent integration.
 
 ## Security boundaries
 
@@ -134,8 +143,9 @@ pinned x86_64 Android emulator and the physical ARM64 target.
   limited to correctness or security fixes; broader SSH work resumes alongside
   mosh.
 - ShittyUI's internal block layer cannot distort the terminal model.
-  Primary-screen command objects must coexist with a classic Ghostty scrollback
-  fallback, while alternate screens remain a rigid grid.
+  Primary-screen command objects and live VT surfaces must coexist with real
+  Ghostty scrollback, while alternate screens remain a rigid Canvas grid. Old
+  redraw frames are not fabricated into history.
 
 ## Milestones
 
@@ -144,7 +154,8 @@ pinned x86_64 Android emulator and the physical ARM64 target.
 - **M1 (complete):** Ghostty actor, snapshot v1, Canvas renderer, semantic
   keyboard/IME path, secure russh lifecycle and Android deployment.
 - **M2 (current MVP):** touch interaction, Gboard activation, classic Ghostty
-  scrollback, shell bootstrap, OSC 133 semantics and the full-height ShittyUI
-  conversation workspace for integrated primary-screen shell work.
-- **Post-MVP:** widgets, agent integration, Kitty images, mosh, further SSH
-  connection work and multi-session UX.
+  scrollback, shell bootstrap, OSC 133 lifecycle, the full-height ShittyUI
+  conversation workspace and a live primary-screen HTML VT surface proven with
+  regular-mode Pi.
+- **Post-MVP:** widgets, native agent semantics, Kitty images, persistent zmx
+  session UX, mosh, profiles, further SSH connection work and multi-session UX.

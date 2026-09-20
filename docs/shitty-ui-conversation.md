@@ -1,25 +1,28 @@
 # ShittyUI conversation workspace specification
 
-**Status:** Proposed
+**Status:** Shell lifecycle implemented; live VT block and physical acceptance pending
 **Date:** 2026-09-16
+**Updated:** 2026-09-18
 **Scope:** Integrated zsh primary-screen sessions on mobile
 
 ## Summary
 
-ShittyUI will present an integrated primary-screen shell as a full-height,
+ShittyUI presents an integrated primary-screen shell as a full-height,
 conversation-style workspace. Commands are user messages, command output is a
 streaming response, and the current shell prompt is the composer at the end of
-the feed. The user should not see the terminal Canvas while ShittyUI is the
+the feed. The user does not see the terminal Canvas while ShittyUI is the
 presented primary-screen mode.
 
 Ghostty remains the terminal authority. Rust continues to receive every host
-byte, interpret terminal state, encode input and derive shell semantics. React
-renders a bounded semantic projection supplied by Rust; it never parses escape
-sequences and never becomes a second shell editor.
+byte, interpret terminal state, encode input and derive shell lifecycle. React
+renders bounded lifecycle and decoded VT projections supplied by Rust; it never
+parses escape sequences and never becomes a second shell or TUI editor.
 
-Canvas remains the visible presentation for classic Terminal mode,
-alternate-screen applications and compatibility fallback. ShittyUI therefore
-changes presentation, not terminal ownership.
+Ordinary linear output becomes reflowable HTML. A running primary-screen
+application may instead expose a live, coordinate-preserving HTML VT surface
+inside its block. Canvas remains the visible presentation for classic Terminal
+mode, alternate-screen applications and compatibility fallback. ShittyUI
+therefore changes presentation, not terminal ownership.
 
 ## Goal
 
@@ -51,46 +54,54 @@ running 42 tests
 └─────────────────────────────────────┘
 ```
 
-The feed must support streaming, inspection, selection, copy, semantic
-navigation, collapsing and command reuse. It must preserve a correct Terminal
-fallback and rigid TUI behavior.
+The feed must support streaming, inspection, selection, copy, navigation,
+collapsing and command reuse. It must also host one live primary-screen VT
+surface without requiring application-specific semantics, while preserving a
+correct Terminal fallback and rigid alternate-screen behavior.
 
 ## Product decisions
 
 1. **ShittyUI is a conversation, not a terminal with cards above it.** The
-   integrated primary-screen feed owns the available content area. The current
-   45%-height completed-command panel plus visible Canvas is transitional and
-   will be removed.
+   integrated primary-screen feed owns the available content area. The previous
+   45%-height completed-command panel plus visible Canvas was transitional and
+   has been removed.
 2. **The active command is a block.** A block exists while the user edits, keeps
    the same identity while it runs, and becomes immutable when it completes.
 3. **The composer mirrors the remote shell.** React does not own an editable
    command buffer. Gboard and key input still travel through the hidden input,
    Rust and Ghostty to remote zsh. The composer displays the resulting semantic
    terminal state.
-4. **Output streams into the active block.** ShittyUI does not wait for command
-   completion before showing output.
+4. **Terminal state streams into the active block.** Linear output reflows as
+   logical lines. Cursor-addressed mutable state preserves terminal geometry in
+   a live HTML surface; responsiveness comes from PTY resize and remote repaint.
 5. **Canvas is a compatibility surface.** Terminal mode, alternate screen and
-   unintegrated shells remain complete Ghostty grids.
+   unintegrated shells remain complete Ghostty grids. A primary-screen TUI does
+   not require Canvas merely because it redraws in place.
 6. **No host output is silently lost.** Startup output and primary-screen
    output that occurs outside an executing command must become bounded shell
    output items or remain available through an explicit compatibility
    presentation while that support is being introduced.
-7. **Terminal correctness wins.** If semantic state cannot be established,
-   shitty presents Terminal rather than fabricating a conversation.
+7. **Terminal correctness wins.** If trustworthy lifecycle or decoded terminal
+   state cannot be established, shitty presents Terminal rather than
+   fabricating a conversation or terminal surface.
 
 ## Non-goals
 
 This milestone does not:
 
-- replace Ghostty with a DOM terminal;
+- replace Ghostty with a browser terminal emulator;
 - make React parse OSC, ANSI, VT or shell output;
-- make a browser `textarea` or `contenteditable` authoritative for zsh input;
-- reflow alternate-screen applications;
+- infer Pi messages, tool calls or other application-specific meaning from
+  terminal cells;
+- retain erased rows or intermediate redraw frames as fabricated history;
+- make a browser `textarea` or `contenteditable` authoritative for terminal
+  input;
+- reflow cursor-addressed live regions or alternate-screen applications;
 - support every shell or keyboard;
-- import Warp's per-block terminal grids, sum-tree layout or custom input
-  editor;
-- add persistence, session restoration, profiles, mosh, agents or new SSH
-  features;
+- create an independent terminal emulator or retained grid for every completed
+  block, or import Warp's sum-tree layout and custom input editor;
+- add persistence, session restoration, persistent zmx sessions, profiles,
+  mosh, native agent semantics or new SSH features;
 - optimize based on synthetic benchmarks before a measured bottleneck exists.
 
 ## Current state and gaps
@@ -111,8 +122,11 @@ The implementation now provides the required conversation foundation:
 The version-two contract streams editing and running state, preserves text
 around the authoritative cursor, keeps the primary-screen Canvas hidden while
 integrated ShittyUI is presented and separates explicit Tab completion from
-zsh history suggestions. Automated acceptance is complete. The remaining gap
-is final physical Motorola/Gboard acceptance of the combined interactions.
+zsh history suggestions. That logical-output projection is insufficient for a
+cursor-addressed application such as Pi regular mode because it flattens the
+mutable grid. The remaining implementation gap is a decoded live HTML VT
+surface inside the active block, followed by combined Motorola/Gboard
+acceptance.
 
 ## Behavioral model
 
@@ -133,12 +147,14 @@ A command block includes:
 - stable session-local ID;
 - phase;
 - command text;
-- logical output lines;
+- logical output lines and, while active, an optional live VT surface;
 - working directory captured for the command;
 - exit status when known;
 - truncation state when bounded limits were reached.
 
-Exactly one command block may be mutable. A completed block never changes.
+Exactly one command block may be mutable. A completed block never changes. The
+live surface is not a second block type or application adapter; it is decoded
+terminal state rendered inside the running lifecycle container.
 
 #### Shell output block
 
@@ -149,6 +165,23 @@ command or exit status.
 
 This is the small concept we take from Warp's early/background output handling;
 we do not take its full background block implementation.
+
+### Live primary-screen VT surface
+
+Ordinary newline-driven output remains a sequence of reflowable logical lines.
+When a running application addresses the cursor, erases rows or repeatedly
+updates a bounded primary-screen region, Rust exposes the current decoded cells,
+styles, cursor and geometry for that mutable region. React groups adjacent
+cells into HTML runs and preserves terminal coordinates.
+
+This is terminal presentation, not semantic inference. OSC 133 still identifies
+only the outer shell command. The renderer does not need to know whether the
+application is Pi, a progress display or another primary-screen TUI.
+
+History follows terminal truth: retain actual Ghostty scrollback and current
+state, but never archive overwritten menus, spinners, editor rows or animation
+frames. On resize, change the PTY geometry and let the remote application
+repaint rather than browser-reflowing cursor-addressed rows.
 
 ### Stable identity
 
@@ -177,7 +210,8 @@ OSC 133 C / preexec
     → change phase to running
 
 primary-screen output
-    → update bounded running output
+    → update bounded logical output
+    → update the live VT surface when the application mutates terminal rows
 
 OSC 133 D;status
     → freeze output
@@ -285,14 +319,17 @@ item = Command {
 phase = editing | running | completed
 ```
 
-The semantic snapshot is separate from binary terminal snapshot v1. Adding it
-does not require changing the terminal snapshot version unless the binary grid
-format itself changes.
+The semantic snapshot is separate from binary terminal snapshot v1. The live
+surface combines the sole active running block with decoded terminal state; it
+does not copy mutable grid frames into completed semantic history. The exact
+projection may reuse the binary snapshot or add a versioned bounded surface
+contract. Any breaking Rust/TypeScript codec change bumps its version in the
+same commit. React never receives raw VT bytes.
 
 ### Ownership
 
-- `GhosttyEngine` owns mutable semantic capture because only its actor thread
-  may access Ghostty handles.
+- `GhosttyEngine` owns mutable lifecycle capture and live terminal state because
+  only its actor thread may access Ghostty handles.
 - The block store owns bounded completed items and stable ID allocation.
 - The actor exposes a request for the latest semantic snapshot.
 - The SSH/session manager forwards only typed requests and revision events.
@@ -301,17 +338,18 @@ format itself changes.
 
 ### Updates and backpressure
 
-Semantic updates use the existing latest-state-wins pattern:
+Lifecycle and live-surface updates use the existing latest-state-wins pattern:
 
-1. Host data mutates Ghostty and semantic capture on the actor thread.
-2. The actor publishes a payload-free ShittyUI revision event at most once
-   until the frontend pulls the latest state.
+1. Host data mutates Ghostty and lifecycle capture on the actor thread.
+2. The actor publishes payload-free revision events at most once until the
+   frontend pulls the latest state.
 3. React pulls at most once per animation frame and may skip stale revisions.
-4. Commands, output, item count, total bytes and event queues remain bounded.
+4. Commands, output, live cells, item count, total bytes and event queues remain
+   bounded.
 
-The implementation may initially derive the bounded active output on pull.
-Incremental output deltas are deferred until measurement proves they are
-needed.
+The implementation may initially derive bounded active output and the live
+surface on pull. Incremental damage or output deltas are deferred until
+measurement proves they are needed.
 
 ## Presentation contract
 
@@ -321,9 +359,15 @@ The content area is one vertically scrollable DOM feed. It renders shell output
 items, completed commands, the running command and the editing composer in
 chronological order. The old 45% height limit is removed.
 
+Ordinary running output uses reflowable logical lines. A cursor-addressed
+primary-screen application uses a live HTML VT surface inside the same running
+block. That surface preserves cell geometry, styles and cursor placement while
+the remote application owns its mutable region. It does not turn overwritten
+frames into feed items.
+
 The primary-screen Canvas is not visible and does not receive pointer events.
-It may remain mounted or be replaced by a dedicated measurement surface so the
-remote PTY retains valid rows, columns and pixel dimensions.
+It remains mounted or has an equivalent measurement surface so the remote PTY
+retains valid rows, columns and pixel dimensions.
 
 ### Terminal and compatibility presentation
 
@@ -369,6 +413,12 @@ The composer is a read-only semantic mirror of the remote zsh line editor:
 - keyboard Enter inserts a literal newline through a private zsh ZLE widget;
 - the bottom-right Send button always submits zsh's current buffer with shell
   Enter and never accepts dimmed text implicitly.
+
+Those composer rules apply only while the active block is editing. During a
+running interactive block, text and keys target the remote application. Plain
+Enter stays plain Enter, modified keys use Ghostty's negotiated encoding and
+the live surface exposes the application cursor without becoming an editable
+React model.
 
 Rust exposes the editing cursor as a Unicode code-point offset relative to the
 complete mirrored command. The composer renders a caret at that offset and dims
@@ -505,7 +555,23 @@ background output, clear and alternate-screen exclusion.
 - Add selection, copy and collapse actions.
 - Add non-executing command reuse after copy/navigation is accepted.
 
-### Phase 5: physical acceptance
+### Phase 5: live primary-screen VT block
+
+- First land a sanitized regular-mode Pi VT replay through `GhosttyEngine`, a
+  shared decoded snapshot fixture and privacy-safe renderer timing counters.
+- Build each renderer behavior with a failing fixture-backed test before the
+  production change.
+- Keep OSC 133 as the outer shell lifecycle boundary.
+- Project Rust-owned terminal cells, style runs, cursor and geometry into the
+  sole active running block without exposing raw VT to React.
+- Reflow newline-driven output while preserving coordinates for mutable rows.
+- Retain only real scrollback and current state, never overwritten frames.
+- Route plain Enter and negotiated modified keys to the running application.
+- Prove regular-mode Pi works without application-specific parsing as specified
+  in [Pi regular-mode MVP acceptance](pi-mvp-acceptance.md).
+- Keep fullscreen Pi and all alternate-screen applications on rigid Canvas.
+
+### Phase 6: physical acceptance
 
 On the Motorola with Gboard, verify:
 
@@ -515,12 +581,16 @@ On the Motorola with Gboard, verify:
 - keyboard Enter inserts composer newlines while Send executes exactly zsh's
   current buffer and never accepts dimmed suggestions implicitly;
 - Right Arrow preserves native zsh autosuggestion acceptance;
-- output streams into the running response;
-- history inspection is not disturbed by new output;
+- ordinary output streams into the running response;
+- regular-mode Pi runs as one live HTML VT block, accepts Gboard input and
+  repaints correctly after resize;
+- history inspection is not disturbed by new output or mutable redraws;
 - selection and copy work without opening Gboard accidentally;
 - jump to latest restores the composer without opening Gboard;
-- Neovim, tmux and similar alternate-screen programs temporarily show Canvas
-  and restore the exact feed position afterward;
+- exiting regular-mode Pi restores the exact feed position in the same SSH
+  session;
+- fullscreen Pi, Neovim and similar alternate-screen programs temporarily show
+  Canvas and restore the current session's feed position afterward;
 - Terminal mode remains a complete fallback;
 - missing zsh starts the untouched login shell in Terminal presentation.
 
@@ -532,12 +602,16 @@ The milestone is complete when:
 2. Editing, running and completed commands appear in one chronological feed.
 3. A block keeps stable identity through its complete lifecycle.
 4. Running output streams without waiting for completion.
-5. Completed blocks are immutable and bounded.
-6. Startup/background primary output is not silently discarded.
-7. Historical inspection is stable while new output arrives.
-8. Alternate-screen and compatibility sessions retain the rigid terminal.
-9. React parses no terminal protocol and owns no shell-editing truth.
-10. Automated quality gates and physical Motorola/Gboard acceptance pass.
+5. A primary-screen interactive command can expose one live HTML VT surface
+   while retaining its block identity.
+6. Linear output reflows; cursor-addressed rows preserve geometry; overwritten
+   frames do not become history.
+7. Completed blocks are immutable and bounded.
+8. Startup/background primary output is not silently discarded.
+9. Historical inspection is stable while new output arrives.
+10. Alternate-screen and compatibility sessions retain the rigid terminal.
+11. React parses no terminal protocol and owns no shell or TUI editing truth.
+12. Automated quality gates and physical Motorola/Gboard acceptance pass.
 
 ## Warp review: lessons and boundaries
 

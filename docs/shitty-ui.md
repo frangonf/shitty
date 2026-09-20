@@ -1,33 +1,39 @@
 # ShittyUI product definition
 
-ShittyUI is the user-facing name of shitty's command-oriented primary-screen
-experience. “Command block” remains an internal implementation term; product
-controls and user documentation call the experience **ShittyUI**.
+ShittyUI is the user-facing name of shitty's mobile VT-to-UI translation
+layer. “Command block” remains an internal lifecycle term; product controls and
+user documentation call the experience **ShittyUI**.
 
 ## Goal
 
-ShittyUI should make remote shell work understandable and manipulable on a
-phone. A command, its working directory, completion status and logical output
-form one durable object instead of becoming anonymous rows in terminal
-scrollback. Users should be able to inspect old work and return to the live
-prompt without losing terminal correctness.
+ShittyUI should translate trustworthy terminal state into a mobile interface.
+Ordinary shell commands become durable, reflowable objects instead of anonymous
+scrollback rows. A primary-screen interactive application remains one live
+command object whose cursor-addressed VT state is rendered faithfully as HTML.
+Users can inspect old work and return to the live terminal without losing
+correctness.
 
-The differentiator is not decorative cards around terminal text. It is a
-mobile command workspace built on trustworthy shell and terminal semantics.
+The differentiator is not decorative cards or application-specific parsing. It
+is a generic mobile presentation layer over terminal state: Rust and Ghostty
+interpret VT, while React renders decoded logical output and live grid regions.
 
 ## Product principles
 
-1. **Commands are objects.** Editing, running and completed commands keep
-   stable identity with clear command, output, directory and status boundaries.
-2. **Output is useful material.** ShittyUI output must become easy to select,
-   copy, navigate, collapse and reuse instead of remaining a passive picture.
-3. **The live shell stays live.** The active command remains a real terminal;
-   ShittyUI must not introduce a second editable shell model.
+1. **Commands are lifecycle containers.** Editing, running and completed
+   commands keep stable identity, while a running command may contain either
+   reflowable output or a live terminal surface.
+2. **Terminal state is useful material.** Linear output must be easy to select,
+   copy, navigate, collapse and reuse. Cursor-addressed state must remain
+   interactive and faithful instead of being flattened into misleading text.
+3. **The live terminal stays live.** Input continues to the remote application;
+   ShittyUI must not introduce a second shell or TUI editor.
 4. **Terminal correctness wins.** Host bytes still reach Ghostty unchanged.
-   Rust owns shell semantics, mutable active capture and immutable history;
-   React only presents them.
-5. **TUIs stay terminals.** Alternate-screen applications always use the rigid
-   Canvas grid and never become ShittyUI history.
+   Rust owns VT interpretation, shell lifecycle, mutable state and bounded
+   history; React only presents decoded contracts.
+5. **Geometry follows terminal behavior.** Linear primary-screen output may
+   reflow. Live cursor-addressed regions preserve rows and columns until PTY
+   resize lets the application repaint. Alternate-screen applications remain
+   rigid Canvas grids for the MVP.
 6. **Compatibility is explicit.** Terminal presentation and untouched-shell
    startup remain available when ShittyUI integration cannot be established.
 7. **Mobile interaction is primary.** Every interaction must work with touch,
@@ -67,13 +73,23 @@ inspecting. The complete contract and remaining physical Motorola/Gboard
 acceptance checklist are specified in
 [shitty-ui-conversation.md](shitty-ui-conversation.md).
 
-Synthetic performance work and broad SSH expansion remain deferred until
-physical acceptance proves the ShittyUI MVP or measured usage identifies a
-bottleneck.
+The remaining renderer milestone is a generic live primary-screen VT surface
+inside the active block. The combined MVP proof runs
+[regular-mode Pi inside ShittyUI](pi-mvp-acceptance.md) without Pi-specific
+semantics. Ordinary output reflows, Pi's cursor-addressed region preserves
+terminal geometry as HTML, and fullscreen Pi remains the alternate-screen
+Canvas fallback. The journey validates Gboard input, resize and exact feed
+restoration after Pi exits. zmx remains the documented local VT-probing tool;
+persistent sessions and reconnect UX belong to the later transport milestone
+with mosh and profiles.
+
+Renderer optimization remains measurement-led, and broad SSH expansion stays
+deferred until physical acceptance proves the ShittyUI MVP.
 
 ## Non-goals
 
-ShittyUI does not parse escape bytes in React, replace Ghostty scrollback,
-reflow alternate-screen applications, persist credentials, or make every shell
-look integrated. It should fail transparently to a correct terminal rather
-than fabricate command boundaries.
+ShittyUI does not parse escape bytes in React, replace Ghostty as the terminal
+emulator, retain erased frames as fabricated history, reflow cursor-addressed
+or alternate-screen regions, infer application semantics, persist credentials,
+or make every shell look integrated. It should fail transparently to a correct
+terminal rather than fabricate command boundaries or content meaning.
