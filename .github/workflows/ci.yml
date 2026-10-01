@@ -132,13 +132,14 @@ jobs:
       - name: Restore mbx closure
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/mbx-export
+          path: ~/.cache/mbx-closure.tar
           key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}
 
+      # mbx 1.11.0 exports tar archives only (--format directory arrived later)
       - name: Import mbx closure
         run: |
-          if [ -d "$HOME/.cache/mbx-export" ] && [ -n "$(ls -A "$HOME/.cache/mbx-export" 2>/dev/null)" ]; then
-            mise exec -- mbx cache import "$HOME/.cache/mbx-export"
+          if [ -s "$HOME/.cache/mbx-closure.tar" ]; then
+            mise exec -- mbx cache import "$HOME/.cache/mbx-closure.tar"
           else
             echo "no mbx closure cached yet; building cold"
           fi
@@ -156,12 +157,12 @@ jobs:
         run: mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked
 
       - name: Export mbx closure
-        run: mise exec -- mbx cache export --group ci --format directory "$HOME/.cache/mbx-export"
+        run: mise exec -- mbx cache export --group ci "$HOME/.cache/mbx-closure.tar"
 
       - name: Save mbx closure
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/mbx-export
+          path: ~/.cache/mbx-closure.tar
           key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}
 
   project:
