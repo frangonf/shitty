@@ -106,6 +106,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghc /opt/hostedtoolcache/CodeQL
+
       - name: Install Linux desktop dependencies
         run: |
           sudo apt-get update -qq
@@ -145,6 +148,7 @@ jobs:
         run: |
           if [ -s "$HOME/.cache/mbx-closure.tar" ]; then
             mise exec -- mbx cache import "$HOME/.cache/mbx-closure.tar"
+            rm -f "$HOME/.cache/mbx-closure.tar"
           else
             echo "no mbx closure cached yet; building cold"
           fi
