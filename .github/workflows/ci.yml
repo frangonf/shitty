@@ -42,6 +42,104 @@ jobs:
       - name: Audit workflows
         run: mise run actions:audit
 
+  web:
+    name: Web checks (native mise)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MISE_AUTO_INSTALL: "false"
+    permissions:
+      contents: read # checkout reads the source tree and mise lockfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
+        with:
+          install: false
+          cache: true
+
+      - name: Install locked web tools
+        run: mise install --locked node pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Web tests
+        run: pnpm test:web
+
+      - name: Tooling tests
+        run: pnpm test:tooling
+
+      - name: Web build
+        run: pnpm build:web
+
+  rust:
+    name: Rust checks (native mise)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MISE_AUTO_INSTALL: "false"
+    permissions:
+      contents: read # checkout reads the source tree and mise lockfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            patchelf \
+            pkg-config
+
+      - name: Set up mise
+        uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
+        with:
+          install: false
+          cache: true
+
+      # rustfmt/clippy come from the pinned components in mise.toml; mr-boxington
+      # wraps cargo via the rust tool option so builds hit the local mbx store.
+      - name: Install locked Rust toolchain
+        run: mise install --locked rust mr-boxington
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: src-tauri
+
+      - name: Format check
+        run: mise exec -- cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Clippy
+        run: mise exec -- cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+      - name: Build
+        run: mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked
+
   project:
     name: Project checks
     runs-on: ubuntu-latest
@@ -54,7 +152,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Run Dagger checks
+      - name: Run Dagger checks (baseline)
         uses: dagger/dagger-for-github@27b130bf0f79a7f6fbbbe0fbca6760dc9bb40a77 # v8.4.1
         with:
           version: "v0.21.9"
