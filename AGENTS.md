@@ -11,7 +11,7 @@ mise run install
 mise run hooks:install
 ```
 
-The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. The Dagger module in `ci/` runs the same quality gates in containers.
+The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. CI runs native mise-driven jobs in GitHub Actions; the Dagger module in `ci/` is a best-effort local clean-room runner and is not validated by CI.
 
 ## Common commands
 
@@ -39,7 +39,7 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 - `mise run test` — run frontend, tooling and Rust tests.
 - `mise run build` — build the frontend and Rust/Tauri crate.
 - `mise run verify` — run every local quality gate.
-- `mise run ci:dagger` — run the containerized CI pipeline used by GitHub Actions.
+- `mise run ci:dagger` — run the containerized checks locally (best-effort mirror of CI, not CI-validated).
 
 ## Gotchas
 

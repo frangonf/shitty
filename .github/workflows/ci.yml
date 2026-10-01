@@ -173,22 +173,3 @@ jobs:
         with:
           path: ~/.cache/mbx-closure.tar
           key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-${{ github.sha }}
-
-  project:
-    name: Project checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read # checkout supplies the source tree to Dagger
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Run Dagger checks (baseline)
-        uses: dagger/dagger-for-github@27b130bf0f79a7f6fbbbe0fbca6760dc9bb40a77 # v8.4.1
-        with:
-          version: "v0.21.9"
-          module: "ci"
-          call: check --source=.
