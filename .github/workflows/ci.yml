@@ -95,6 +95,9 @@ jobs:
     timeout-minutes: 20
     env:
       MISE_AUTO_INSTALL: "false"
+      # Recorded on every wrapped cargo run so `mbx cache export --group ci`
+      # can bundle this job's build closure for the next run.
+      MBX_CACHE_EXPORT_GROUP: ci
     permissions:
       contents: read # checkout reads the source tree and mise lockfile
     steps:
@@ -126,10 +129,19 @@ jobs:
       - name: Install locked Rust toolchain
         run: mise install --locked rust zig mr-boxington
 
-      - name: Restore Rust cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Restore mbx closure
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          workspaces: src-tauri
+          path: ~/.cache/mbx-export
+          key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}
+
+      - name: Import mbx closure
+        run: |
+          if [ -d "$HOME/.cache/mbx-export" ] && [ -n "$(ls -A "$HOME/.cache/mbx-export" 2>/dev/null)" ]; then
+            mise exec -- mbx cache import "$HOME/.cache/mbx-export"
+          else
+            echo "no mbx closure cached yet; building cold"
+          fi
 
       - name: Format check
         run: mise exec -- cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
@@ -142,6 +154,15 @@ jobs:
 
       - name: Build
         run: mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked
+
+      - name: Export mbx closure
+        run: mise exec -- mbx cache export --group ci --format directory "$HOME/.cache/mbx-export"
+
+      - name: Save mbx closure
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mbx-export
+          key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}
 
   project:
     name: Project checks
