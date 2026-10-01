@@ -133,7 +133,12 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/mbx-closure.tar
-          key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}
+          key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-${{ github.sha }}
+          # Fall back to any closure saved for these lockfiles; content-addressed
+          # objects make older closures partially useful after lock changes too.
+          restore-keys: |
+            mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-
+            mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}
 
       # mbx 1.11.0 exports tar archives only (--format directory arrived later)
       - name: Import mbx closure
@@ -163,7 +168,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/mbx-closure.tar
-          key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}
+          key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-${{ github.sha }}
 
   project:
     name: Project checks
