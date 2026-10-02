@@ -56,6 +56,7 @@ Remaining MVP acceptance and deferred transport work are tracked in
   - [Layout](#layout)
 - [Notes and caveats](#notes-and-caveats)
 - [Contributing](#contributing)
+  - [CI](#ci)
 - [License](#license)
 
 ## Prerequisites
@@ -216,6 +217,16 @@ type-checks and tests the repository.
 Report bugs and ask questions in
 [GitHub Issues](https://github.com/frangonf/shitty/issues). Pull requests
 against `main` are accepted.
+
+### CI
+
+GitHub Actions runs the checks as native mise-driven jobs with a Mr.
+Boxington closure riding the Actions cache, so Rust compiles stay warm
+between runs. The Dagger module in `ci/` is kept as a local clean-room
+runner (`mise run ci:dagger`), not as CI. It is best-effort and not
+validated by any workflow; expect it to drift until used. If Dagger
+gains cache persistence on ephemeral runners or the project moves
+forges, re-enabling it in CI is one workflow job.
 
 ## License
 

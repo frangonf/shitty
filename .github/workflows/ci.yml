@@ -42,21 +42,134 @@ jobs:
       - name: Audit workflows
         run: mise run actions:audit
 
-  project:
-    name: Project checks
+  web:
+    name: Web checks (native mise)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
+    env:
+      MISE_AUTO_INSTALL: "false"
     permissions:
-      contents: read # checkout supplies the source tree to Dagger
+      contents: read # checkout reads the source tree and mise lockfile
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Run Dagger checks
-        uses: dagger/dagger-for-github@27b130bf0f79a7f6fbbbe0fbca6760dc9bb40a77 # v8.4.1
+      - name: Install zsh for tooling tests
+        run: sudo apt-get install -y -qq --no-install-recommends zsh
+
+      - name: Set up mise
+        uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
         with:
-          version: "v0.21.9"
-          module: "ci"
-          call: check --source=.
+          install: false
+          cache: true
+
+      - name: Install locked web tools
+        run: mise install --locked node pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Web tests
+        run: pnpm test:web
+
+      - name: Tooling tests
+        run: pnpm test:tooling
+
+      - name: Web build
+        run: pnpm build:web
+
+  rust:
+    name: Rust checks (native mise)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MISE_AUTO_INSTALL: "false"
+      # Recorded on every wrapped cargo run so `mbx cache export --group ci`
+      # can bundle this job's build closure for the next run.
+      MBX_CACHE_EXPORT_GROUP: ci
+    permissions:
+      contents: read # checkout reads the source tree and mise lockfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            patchelf \
+            pkg-config
+
+      - name: Set up mise
+        uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
+        with:
+          install: false
+          cache: true
+
+      # rustfmt/clippy come from the pinned components in mise.toml; zig builds
+      # libghostty-vt-sys; mr-boxington wraps cargo via the rust tool option.
+      - name: Install locked Rust toolchain
+        run: mise install --locked rust zig mr-boxington
+
+      - name: Restore mbx closure
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mbx-closure.tar
+          key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-${{ github.sha }}
+          # Fall back to any closure saved for these lockfiles; content-addressed
+          # objects make older closures partially useful after lock changes too.
+          restore-keys: |
+            mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-
+            mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}
+
+      # mbx 1.11.0 exports tar archives only (--format directory arrived later)
+      - name: Import mbx closure
+        run: |
+          if [ -s "$HOME/.cache/mbx-closure.tar" ]; then
+            mise exec -- mbx cache import "$HOME/.cache/mbx-closure.tar"
+            rm -f "$HOME/.cache/mbx-closure.tar"
+          else
+            echo "no mbx closure cached yet; building cold"
+          fi
+
+      - name: Format check
+        run: mise exec -- cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Clippy
+        run: mise exec -- cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --locked
+
+      - name: Build
+        run: mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked
+
+      - name: Export mbx closure
+        run: mise exec -- mbx cache export --group ci "$HOME/.cache/mbx-closure.tar"
+
+      - name: Save mbx closure
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mbx-closure.tar
+          key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-${{ github.sha }}

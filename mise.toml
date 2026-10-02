@@ -344,7 +344,7 @@ mise run build
 """
 
 [tasks."ci:dagger"]
-description = "Run the same containerized checks used by GitHub Actions"
+description = "Run the containerized checks locally (best-effort mirror of CI, not CI-validated)"
 run = "mise exec -- dagger call -m ci check --source=."
 
 [tasks."hooks:install"]
