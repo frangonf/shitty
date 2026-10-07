@@ -218,6 +218,26 @@ Report bugs and ask questions in
 [GitHub Issues](https://github.com/frangonf/shitty/issues). Pull requests
 against `main` are accepted.
 
+### Cleanup
+
+Stop builds and development servers before cleaning:
+
+```bash
+mise run clean:rust  # this project's Rust build output and mbx workspace state
+mise run clean:web   # frontend dependencies and build output
+mise run cache:trim  # machine-wide mbx cache objects; default budget: 50MiB
+mise run clean      # all of the above; also cleans Android/Gradle artifacts
+```
+
+`cache:trim` replaces `clean:mbx`. Override its budget with
+`MBX_MAX_SIZE=1GiB mise run cache:trim`. Cache-object trimming is machine-wide;
+mbx garbage collection can also prune targets under its separate size and age policies. `clean:rust` explicitly
+removes this project's target without cleaning other projects' targets.
+
+`clean` also trims the shared mbx object cache. These tasks retain source files,
+lockfiles and application data. After `clean:web` or `clean`, run
+`mise run install` before building again.
+
 ### CI
 
 GitHub Actions runs the checks as native mise-driven jobs with a Mr.
