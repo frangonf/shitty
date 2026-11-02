@@ -34,7 +34,9 @@ await test("Bash integration marks the first interactive prompt", () => {
   }
 });
 
-await test("Bash integration preserves prompt state and command status", () => {
+await test("Bash integration preserves prompt state and command status", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "shitty-bash-home-"));
+  t.after(() => rmSync(home, { force: true, recursive: true }));
   const script = `
 PS1='user$ '
 PS2='continue> '
@@ -54,9 +56,10 @@ eval "${"${PROMPT_COMMAND[1]}"}"
   const result = spawnSync("bash", ["--noprofile", "--norc"], {
     input: script,
     encoding: "utf8",
+    env: { ...process.env, HOME: home, HOSTNAME: "test-host" },
   });
 
-  assert.equal(result.status, 0);
+  assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, "");
   assert.match(result.stdout, /133;A/);
   assert.match(result.stdout, /133;B/);

@@ -8,7 +8,7 @@ A hybrid SSH terminal: Rust core, Warp-style blocks, webbish UI
 > Provided as-is, not for production, breaking changes, shitty-experiment.
 
 > [!NOTE]
-> Pinned tool versions live in [`mise.toml`](mise.toml). CI runs on Ubuntu, and Android testing targets the Pixel 9 API 36 emulator plus a Motorola Moto G85 5G with Gboard.
+> Pinned tool versions live in [`mise.toml`](mise.toml). CI runs on self-hosted Linux runners, and Android testing targets the Pixel 9 API 36 emulator plus a Motorola Moto G85 5G with Gboard.
 
 ## Overview
 
@@ -62,11 +62,11 @@ Remaining MVP acceptance and deferred transport work are tracked in
 ## Prerequisites
 
 - [mise](https://mise.jdx.dev) installs every pinned tool:
-  [Node.js](https://nodejs.org) 26.8.2, [pnpm](https://pnpm.io) 12.3.4,
-  [Rust](https://www.rust-lang.org) 1.98.1 with rustfmt and clippy,
-  [Zig](https://ziglang.org) 0.15.2, [Temurin JDK](https://adoptium.net) 17,
-  [Android SDK](https://developer.android.com/tools) 19,
-  [Dagger](https://dagger.io) 0.21.9, [hk](https://github.com/jdx/hk),
+  [Node.js](https://nodejs.org) 26.13.0, [pnpm](https://pnpm.io) 12.16.1,
+  [Rust](https://www.rust-lang.org) 1.99.1 with rustfmt and clippy,
+  [Zig](https://ziglang.org) 0.15.2 (required by Ghostty), [Temurin JDK](https://adoptium.net) 17,
+  [Android SDK](https://developer.android.com/tools) 23,
+  [Dagger](https://dagger.io) 0.21.11, [hk](https://github.com/jdx/hk),
   [Maestro](https://maestro.mobile.dev) and the workflow linters.
 - Linux desktop builds need GTK, WebKitGTK and related packages.
   `mise run setup:linux` installs them on Debian and Ubuntu; macOS uses system
@@ -183,6 +183,8 @@ test-fixtures/ deterministic VT fixtures shared by Rust and TypeScript tests
 
 ## Notes and caveats
 
+- **Dependencies.** [Dependency maintenance](docs/dependency-maintenance.md) records
+  compatibility holds and unresolved upstream Rust security advisories.
 - **Shell integration.** The MVP integration is zsh-first: shitty launches an
   instrumented interactive zsh whenever the remote account has zsh,
   independent of the configured login shell. The Bash integration stays in the
