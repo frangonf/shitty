@@ -6,6 +6,7 @@ type CheckStep = {
 };
 
 const FRONTEND_CHECKS: readonly CheckStep[] = [
+  { name: "audit", command: ["pnpm", "audit", "-r"] },
   { name: "format", command: ["pnpm", "format:check"] },
   { name: "lint", command: ["pnpm", "lint"] },
   { name: "typecheck", command: ["pnpm", "typecheck"] },
@@ -82,12 +83,14 @@ export class Ci {
     const pnpmStore = dag.cacheVolume("shitty-pnpm-store");
     const miseData = dag.cacheVolume("shitty-mise-data");
     const miseInstaller = dag.http(
-      "https://github.com/jdx/mise/releases/download/v2026.9.5/install.sh",
+      "https://github.com/jdx/mise/releases/download/v2026.10.25/install.sh",
     );
 
     return dag
       .container()
-      .from("node:26.8.2-bookworm-slim")
+      .from(
+        "node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9",
+      )
       .withEnvVariable("DEBIAN_FRONTEND", "noninteractive")
       .withExec(["apt-get", "update", "-qq"])
       .withExec([
@@ -100,7 +103,7 @@ export class Ci {
         "curl",
         "zsh",
       ])
-      .withEnvVariable("MISE_VERSION", "2026.9.5")
+      .withEnvVariable("MISE_VERSION", "2026.10.25")
       .withEnvVariable("MISE_INSTALL_FROM_GITHUB", "1")
       .withEnvVariable("MISE_INSTALL_HELP", "0")
       .withEnvVariable("MISE_INSTALL_MUSL", "1")
@@ -134,15 +137,17 @@ export class Ci {
     const cargoTarget = dag.cacheVolume("shitty-cargo-target");
     const miseData = dag.cacheVolume("shitty-rust-mise-data");
     const miseInstaller = dag.http(
-      "https://github.com/jdx/mise/releases/download/v2026.9.5/install.sh",
+      "https://github.com/jdx/mise/releases/download/v2026.10.25/install.sh",
     );
 
     return dag
       .container()
-      .from("rust:1.98.1-bookworm")
+      .from(
+        "rust:1.99.1-bookworm@sha256:9181b56c2a21ab1d5e73cffe04fc762426d30aa7fac3c91141dd033f49a7fc8b",
+      )
       .withEnvVariable("DEBIAN_FRONTEND", "noninteractive")
       .withEnvVariable("CARGO_INCREMENTAL", "0")
-      .withEnvVariable("MISE_VERSION", "2026.9.5")
+      .withEnvVariable("MISE_VERSION", "2026.10.25")
       .withEnvVariable("MISE_INSTALL_FROM_GITHUB", "1")
       .withEnvVariable("MISE_INSTALL_HELP", "0")
       .withEnvVariable("MISE_INSTALL_MUSL", "1")
