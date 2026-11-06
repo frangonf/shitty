@@ -83,13 +83,13 @@ export class Ci {
     const pnpmStore = dag.cacheVolume("shitty-pnpm-store");
     const miseData = dag.cacheVolume("shitty-mise-data");
     const miseInstaller = dag.http(
-      "https://github.com/jdx/mise/releases/download/v2026.10.25/install.sh",
+      "https://github.com/jdx/mise/releases/download/v2026.11.1/install.sh",
     );
 
     return dag
       .container()
       .from(
-        "node:26.13.0-bookworm-slim@sha256:bc0a2afd3b74ce12222fc8bab99271e66257f021078f5f4a5d687a77d280c1d9",
+        "node:26.13.0-bookworm-slim@sha256:add5c17c14752c54d2f3d519ec46a3815684d41c33f198bcb09fb998f7dcbf68",
       )
       .withEnvVariable("DEBIAN_FRONTEND", "noninteractive")
       .withExec(["apt-get", "update", "-qq"])
@@ -103,7 +103,7 @@ export class Ci {
         "curl",
         "zsh",
       ])
-      .withEnvVariable("MISE_VERSION", "2026.10.25")
+      .withEnvVariable("MISE_VERSION", "2026.11.1")
       .withEnvVariable("MISE_INSTALL_FROM_GITHUB", "1")
       .withEnvVariable("MISE_INSTALL_HELP", "0")
       .withEnvVariable("MISE_INSTALL_MUSL", "1")
@@ -137,17 +137,17 @@ export class Ci {
     const cargoTarget = dag.cacheVolume("shitty-cargo-target");
     const miseData = dag.cacheVolume("shitty-rust-mise-data");
     const miseInstaller = dag.http(
-      "https://github.com/jdx/mise/releases/download/v2026.10.25/install.sh",
+      "https://github.com/jdx/mise/releases/download/v2026.11.1/install.sh",
     );
 
     return dag
       .container()
       .from(
-        "rust:1.99.1-bookworm@sha256:9181b56c2a21ab1d5e73cffe04fc762426d30aa7fac3c91141dd033f49a7fc8b",
+        "rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c",
       )
       .withEnvVariable("DEBIAN_FRONTEND", "noninteractive")
       .withEnvVariable("CARGO_INCREMENTAL", "0")
-      .withEnvVariable("MISE_VERSION", "2026.10.25")
+      .withEnvVariable("MISE_VERSION", "2026.11.1")
       .withEnvVariable("MISE_INSTALL_FROM_GITHUB", "1")
       .withEnvVariable("MISE_INSTALL_HELP", "0")
       .withEnvVariable("MISE_INSTALL_MUSL", "1")

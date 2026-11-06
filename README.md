@@ -62,7 +62,7 @@ Remaining MVP acceptance and deferred transport work are tracked in
 ## Prerequisites
 
 - [mise](https://mise.jdx.dev) installs every pinned tool:
-  [Node.js](https://nodejs.org) 26.13.0, [pnpm](https://pnpm.io) 12.16.1,
+  [Node.js](https://nodejs.org) 26.13.0, [pnpm](https://pnpm.io) 12.18.0,
   [Rust](https://www.rust-lang.org) 1.99.1 with rustfmt and clippy,
   [Zig](https://ziglang.org) 0.15.2 (required by Ghostty), [Temurin JDK](https://adoptium.net) 17,
   [Android SDK](https://developer.android.com/tools) 23,

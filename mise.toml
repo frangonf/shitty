@@ -17,7 +17,7 @@ CFLAGS_x86_64_linux_android = "--target=x86_64-linux-android24"
 
 [tools]
 node = "26.13.0"
-pnpm = "12.16.1"
+pnpm = "12.18.0"
 # rust is installed through mise's core:rust backend (rustup symlink mode).
 # Pin every rustup component the repo depends on so `mise install` is enough:
 # fmt/clippy drive the quality gates (mise tasks, hk hooks, dagger CI) and
@@ -25,13 +25,13 @@ pnpm = "12.16.1"
 rust = { version = "1.99.1", components = ["rustfmt", "clippy", "rust-analyzer"], mr_boxington = true }
 # libghostty-vt-sys 0.2.2's Ghostty revision rejects other Zig versions.
 zig = "0.15.2"
-mr-boxington = { version = "1.29.1", workflow = "release.yml@refs/heads/main" }
+mr-boxington = { version = "1.29.2", workflow = "release.yml@refs/heads/main" }
 java = "temurin-17.0.21+9"
 android-sdk = "23.0"
 dagger = "0.21.11"
-hk = { version = "2.11.0", workflow = "release.yml" }
+hk = { version = "2.11.1", workflow = "release.yml" }
 "http:maestro" = { version = "2.12.1", url = "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-{{ version }}/maestro.zip" }
-"github:zizmorcore/zizmor" = "1.31.1"
+"github:zizmorcore/zizmor" = "1.32.0"
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
 

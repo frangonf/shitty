@@ -1,6 +1,6 @@
 # Dependency maintenance
 
-Last reviewed: 2026-11-02.
+Last reviewed: 2026-11-06.
 
 Use `mise outdated --no-global --bump` for tools and `mise exec -- pnpm outdated -r`
 for the frontend. Update exact pins with `pnpm update -r --latest --save-exact`
@@ -24,6 +24,12 @@ review; validation for this update covers Linux and the ARM64 Android build.
 
 ## Compatibility holds
 
+- **Oxlint 1.90.0:** 1.91.0 reports `react/immutability` errors for callback-local
+  mutation in `TerminalView`, `ConversationFeed` and `App`. In particular, the
+  effect-local cleanup flag follows React's documented async-effect pattern;
+  replacing it with shared component state could change cancellation semantics.
+  The same source passes 1.90.0 with no warnings. Revisit when the compiler-rule
+  regression is fixed; keep the rule enabled and the existing lifecycle code.
 - **Dagger module TypeScript 6.0.3:** Dagger 0.21.11 uses the JavaScript compiler
   API (`SyntaxKind` and AST helpers), which TypeScript 7 no longer exposes. The
   module typechecks with 7 but crashes when a Dagger function runs. Keep only
@@ -43,6 +49,39 @@ review; validation for this update covers Linux and the ARM64 Android build.
 - **Tauri 2:** keep stable Tauri releases; Tauri 3 is prerelease. Preserve static ACL
   resolution (`default-features = false`) until the documented ACL integration is
   validated with a replacement.
+
+Cargo also retains upstream constraints on `generic-array` 0.14.7 (exactly pinned
+by `crypto-common`), the older TOML 0.8 dependency family (`proc-macro-crate` pins
+`toml_datetime` 0.6.3), and the RSA/PKCS#1 prereleases required by russh. A full
+`cargo update` cannot advance these without upstream changes; do not override
+their constraints.
+
+## November 2026 refresh
+
+- Updated Tailwind/Vite integration to 4.3.4, the React Vite plugin to 6.2.1,
+  Vite to 8.3.6 and Vitest to 5.1.0, plus compatible transitive dependencies.
+- Updated russh to 0.65.1, including upstream fixes for GHSA-736f-c93q-9fwx and
+  GHSA-9264-jvgf-6w2f, and refreshed the Cargo lockfile.
+- Updated pnpm to 12.18.0, hk to 2.11.1, mr-boxington to 1.29.2 and zizmor to
+  1.32.0. GitHub Actions and Dagger use mise 2026.11.1; 2026.11.2 and 2026.11.3
+  were less than 24 hours old at review time. The minimum supported mise version
+  remains 2026.10.25 because the existing lockfile format is unchanged. Refreshed
+  the digest pins for Dagger's Node and Rust container images.
+- Scope mbx export receipts to each CI run/job attempt. Reusing the `ci` group on
+  a persistent runner included old failed exports whose cache objects had been
+  evicted, failing the cache export after all Rust checks passed.
+- Checked the remaining direct packages, tool releases, GitHub Actions and Android
+  SDK/NDK pins; no compatible update was needed. Android platform 37.1/37.2 does
+  not replace Tauri's requested compile platform 37.0.
+
+Validation covers the native Linux quality gates, frozen installs, npm audits,
+Dagger SDK generation/typechecking/function discovery, and an ARM64 Android debug
+APK build. Android device/AVD journeys and the full Dagger containerized checks
+were not run. The generated Android project still emits upstream Gradle/AGP
+compatibility deprecation warnings; no warning suppressions were added.
+
+`cargo-audit` 0.22.2 still reports the RSA vulnerability and GLib/proc-macro-error
+warnings below. Both npm lockfiles audit clean.
 
 ## Remaining upstream Rust advisories
 
