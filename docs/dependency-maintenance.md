@@ -67,6 +67,9 @@ their constraints.
   were less than 24 hours old at review time. The minimum supported mise version
   remains 2026.10.25 because the existing lockfile format is unchanged. Refreshed
   the digest pins for Dagger's Node and Rust container images.
+- Scope mbx export receipts to each CI run/job attempt. Reusing the `ci` group on
+  a persistent runner included old failed exports whose cache objects had been
+  evicted, failing the cache export after all Rust checks passed.
 - Checked the remaining direct packages, tool releases, GitHub Actions and Android
   SDK/NDK pins; no compatible update was needed. Android platform 37.1/37.2 does
   not replace Tauri's requested compile platform 37.0.

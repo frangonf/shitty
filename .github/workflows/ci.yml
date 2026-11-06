@@ -100,9 +100,9 @@ jobs:
     timeout-minutes: 20
     env:
       MISE_AUTO_INSTALL: "false"
-      # Recorded on every wrapped cargo run so `mbx cache export --group ci`
-      # can bundle this job's build closure for the next run.
-      MBX_CACHE_EXPORT_GROUP: ci
+      # Scope receipts to one job attempt: old failed exports can reference
+      # objects already evicted from the persistent runner's shared cache.
+      MBX_CACHE_EXPORT_GROUP: ${{ github.run_id }}-${{ github.run_attempt }}-rust
     permissions:
       contents: read # checkout reads the source tree and mise lockfile
     steps:
@@ -172,7 +172,7 @@ jobs:
         run: mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked
 
       - name: Export mbx closure
-        run: mise exec -- mbx cache export --group ci "$HOME/.cache/mbx-closure.tar"
+        run: mise exec -- mbx cache export --group "$MBX_CACHE_EXPORT_GROUP" "$HOME/.cache/mbx-closure.tar"
 
       - name: Save mbx closure
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
