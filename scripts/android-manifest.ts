@@ -1,5 +1,6 @@
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -146,6 +147,12 @@ export function hardenAndroidManifest(manifest: string): string {
     configured = configured.replace(activity, themed);
   }
 
+  if (!configured.includes("android.permission.USE_BIOMETRIC")) {
+    configured = configured.replace(
+      "<application",
+      '<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n  <application',
+    );
+  }
   return configured;
 }
 
@@ -166,6 +173,31 @@ export function configureGeneratedAndroidProject(
     "src-tauri/gen/android/app/src/main/AndroidManifest.xml",
   );
   if (!existsSync(manifestPath)) return false;
+
+  cpSync(
+    resolve(projectRoot, "src-tauri/android"),
+    resolve(projectRoot, "src-tauri/gen/android/app/src"),
+    { recursive: true },
+  );
+
+  const gradlePath = resolve(
+    projectRoot,
+    "src-tauri/gen/android/app/build.gradle.kts",
+  );
+  if (existsSync(gradlePath)) {
+    const gradle = readFileSync(gradlePath, "utf8");
+    if (!gradle.includes("testInstrumentationRunner")) {
+      if (!gradle.includes("defaultConfig {"))
+        throw new Error("Generated Android build has no defaultConfig.");
+      writeFileSync(
+        gradlePath,
+        gradle.replace(
+          "defaultConfig {",
+          'defaultConfig {\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"',
+        ),
+      );
+    }
+  }
 
   const original = readFileSync(manifestPath, "utf8");
   const hardened = hardenAndroidManifest(original);

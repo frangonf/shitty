@@ -236,7 +236,7 @@ target="$(node scripts/android-build-target.ts "$device_abi")"
 echo "Building Android target $target for $serial ($device_abi)."
 node scripts/run-android.ts pnpm tauri android build --debug --apk --target "$target"
 ANDROID_SERIAL="$serial" node scripts/run-android.ts node scripts/android-install.ts
-node scripts/run-android.ts maestro test --config .maestro/config.yaml --device "$serial" .maestro/flows/smoke.yaml
+node scripts/run-android.ts maestro test --config .maestro/config.yaml --device "$serial" .maestro/flows/smoke.yaml .maestro/flows/key-form.yaml
 """
 
 [tasks."test:android:avd"]
@@ -250,12 +250,25 @@ mise run android:avd:doctor
 mise run test:android
 """
 
+[tasks."test:android:keys"]
+description = "Build and test the native SSH-key vault on the pinned Pixel 9 AVD"
+run = """
+set -eu
+unset ANDROID_SERIAL
+export SHITTY_ANDROID_AVD=Shitty_Pixel_9_API_36
+serial="$(node scripts/run-android.ts node scripts/android-device.ts --print-serial)"
+node scripts/run-android.ts pnpm tauri android build --debug --apk --target x86_64
+ANDROID_SERIAL="$serial" node scripts/run-android.ts ./src-tauri/gen/android/gradlew -p src-tauri/gen/android :app:connectedUniversalDebugAndroidTest \
+  "-Pandroid.testInstrumentationRunnerArguments.keyVaultPin=${SHITTY_KEY_TEST_PIN:-}" \
+  -x rustBuildArm64Debug -x rustBuildX86_64Debug -x rustBuildArmDebug -x rustBuildX86Debug
+"""
+
 [tasks."test:android:rerun"]
-description = "Rerun the Android smoke flow against the installed app"
+description = "Rerun the Android smoke flows against the installed app"
 run = """
 set -eu
 serial="$(node scripts/run-android.ts node scripts/android-device.ts --print-serial)"
-node scripts/run-android.ts maestro test --config .maestro/config.yaml --device "$serial" .maestro/flows/smoke.yaml
+node scripts/run-android.ts maestro test --config .maestro/config.yaml --device "$serial" .maestro/flows/smoke.yaml .maestro/flows/key-form.yaml
 """
 
 [tasks.format]

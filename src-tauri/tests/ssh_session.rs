@@ -27,6 +27,20 @@ fn connection_options_require_a_host_user_and_nonzero_grid() {
 }
 
 #[test]
+fn saved_key_wire_credentials_cannot_bypass_native_resolution() {
+    let options: ConnectOptions = serde_json::from_value(serde_json::json!({
+        "host": "example.com", "port": 22, "username": "user",
+        "authentication": { "type": "savedKey", "keyId": "aabbccdd-1234-4321-abcd-0123456789ab", "passphrase": "runtime-only" },
+        "cols": 80, "rows": 24, "cellWidth": 8, "cellHeight": 16
+    })).unwrap();
+    assert!(
+        matches!(&options.authentication, Authentication::SavedKey { key_id, passphrase }
+        if key_id == "aabbccdd-1234-4321-abcd-0123456789ab" && passphrase.as_deref() == Some("runtime-only"))
+    );
+    assert!(options.validate().is_err());
+}
+
+#[test]
 fn accepts_camel_case_private_key_credentials_from_tauri() {
     let options: ConnectOptions = serde_json::from_value(serde_json::json!({
         "host": "example.com",

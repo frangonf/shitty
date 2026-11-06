@@ -75,7 +75,10 @@ speculation.
 
 Until the ShittyUI mobile experience is proven, do not expand SSH
 connection features, authentication methods or transport integration. The
-existing SSH path receives only correctness and security fixes.
+existing SSH path receives correctness and security fixes. The explicitly
+approved exception is private-key file import and Android device-authenticated
+saved keys; see [SSH keys](ssh-keys.md). Profiles, key generation, agents and
+additional authentication methods remain deferred.
 
 SSH product work resumes with the later transport phase, alongside mosh. That
 phase may include reconnection behavior, connection profiles, persistent zmx

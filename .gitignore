@@ -21,6 +21,7 @@
 !/.github/workflows/ci.yml
 !/.maestro/config.yaml
 !/.maestro/flows/smoke.yaml
+!/.maestro/flows/key-form.yaml
 !/.oxlintrc.json
 !/icon-manifest.json
 !/hk.pkl
@@ -48,6 +49,8 @@
 !/src-tauri/capabilities/*.json
 !/src-tauri/icons/**
 !/src-tauri/src/**
+!/src-tauri/android/**/*.kt
+!/src-tauri/android/debug/AndroidManifest.xml
 !/src-tauri/tests/**
 !/src-tauri/examples/refresh_pi_vt_fixture.rs
 !/src-tauri/tauri.conf.json

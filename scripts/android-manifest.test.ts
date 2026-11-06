@@ -79,7 +79,37 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
       `<manifest><application android:label="shitty"><activity android:name=".MainActivity"></activity></application></manifest>`,
     );
 
+    const gradlePath = join(
+      untouched,
+      "src-tauri/gen/android/app/build.gradle.kts",
+    );
+    writeFileSync(gradlePath, "android {\n    defaultConfig {\n    }\n}\n");
+    const nativeDir = join(
+      untouched,
+      "src-tauri/android/main/java/com/frangonf/shitty",
+    );
+    mkdirSync(nativeDir, { recursive: true });
+    writeFileSync(
+      join(nativeDir, "KeyStorePlugin.kt"),
+      "// native source fixture",
+    );
+
     assert.equal(configureGeneratedAndroidProject(untouched), true);
+    assert.match(
+      readFileSync(gradlePath, "utf8"),
+      /testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"/,
+    );
+    assert.equal(
+      readFileSync(
+        join(manifestDir, "java/com/frangonf/shitty/KeyStorePlugin.kt"),
+        "utf8",
+      ),
+      "// native source fixture",
+    );
+    assert.match(
+      readFileSync(join(manifestDir, "AndroidManifest.xml"), "utf8"),
+      /android.permission.USE_BIOMETRIC/,
+    );
 
     const rules = readFileSync(
       join(manifestDir, "res/xml/backup_rules.xml"),

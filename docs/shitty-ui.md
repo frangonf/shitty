@@ -93,6 +93,6 @@ deferred until physical acceptance proves the ShittyUI MVP.
 
 ShittyUI does not parse escape bytes in React, replace Ghostty as the terminal
 emulator, retain erased frames as fabricated history, reflow cursor-addressed
-or alternate-screen regions, infer application semantics, persist credentials,
-or make every shell look integrated. It should fail transparently to a correct
+or alternate-screen regions, infer application semantics, put credentials in
+conversation state, or make every shell look integrated. It should fail transparently to a correct
 terminal rather than fabricate command boundaries or content meaning.

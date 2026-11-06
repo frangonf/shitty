@@ -37,6 +37,10 @@ pub enum Authentication {
         private_key: String,
         passphrase: Option<String>,
     },
+    SavedKey {
+        key_id: String,
+        passphrase: Option<String>,
+    },
 }
 
 #[derive(serde::Deserialize)]
@@ -80,6 +84,9 @@ impl ConnectOptions {
             return Err(SessionError::new("terminal dimensions are too large"));
         }
         match &self.authentication {
+            Authentication::SavedKey { .. } => Err(SessionError::new(
+                "Saved key must be unlocked before connecting.",
+            )),
             Authentication::Password { password } if password.is_empty() => {
                 Err(SessionError::new("password is required"))
             }
@@ -266,6 +273,7 @@ async fn run_connected(
     let authentication = tokio::select! {
         result = async {
             let result = match &options.authentication {
+                Authentication::SavedKey { .. } => return Err(SessionError::new("Saved key must be unlocked before connecting.")),
                 Authentication::Password { password } => client
                     .authenticate_password(options.username.as_str(), password.as_str())
                     .await

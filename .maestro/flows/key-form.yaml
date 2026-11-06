@@ -1,0 +1,31 @@
+appId: com.frangonf.shitty
+name: private-key form with Gboard
+androidWebViewHierarchy: devtools
+tags:
+  - smoke
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: mobile SSH terminal
+    timeout: 10000
+- tapOn: Private key
+- scrollUntilVisible:
+    element:
+      text: OpenSSH private key
+    direction: DOWN
+- tapOn: OpenSSH private key
+- inputText: synthetic-not-a-key
+- scrollUntilVisible:
+    element:
+      text: "Passphrase.*"
+    direction: DOWN
+    timeout: 10000
+- tapOn: "Passphrase.*"
+- inputText: synthetic-passphrase
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      text: Connect
+    direction: DOWN
+- assertVisible: Connect

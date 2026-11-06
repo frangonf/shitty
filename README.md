@@ -149,6 +149,15 @@ VITE_SHITTY_TEST_PORT=22
 > username stay extractable from the test APK, so keep credentials out of
 > `.env.android-test`.
 
+## SSH keys
+
+Choose **Private key** to import an OpenSSH/PEM private-key file or paste one.
+On Android 11+ with a secure screen lock, you can name and save a key, select it
+on future connections, and delete it. Saving and use require device
+authentication; SSH-key passphrases are never saved. Other platforms retain
+runtime-only import/paste. See [SSH keys](docs/ssh-keys.md) for storage boundaries,
+limits and verification.
+
 ## Architecture
 
 ### Stack
