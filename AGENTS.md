@@ -52,7 +52,7 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 
 ## Product direction
 
-- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until ShittyUI is proven; broader SSH work resumes alongside mosh. Private-key file import and Android device-authenticated saved keys are the approved narrow exception; follow `docs/ssh-keys.md`.
+- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until ShittyUI is proven; broader SSH work resumes alongside mosh. The approved narrow exception covers private-key import, Android device-authenticated storage, Rust-generated Ed25519 keys, public-key management/install and saved server profiles with explicitly saved passwords/passphrases. Follow `docs/ssh-keys.md` for shipped behavior and `docs/server-key-management.md` for the unified implementation and UX plan; do not broaden this into transport or session restoration work.
 - ShittyUI is the user-facing name and core differentiator: a full-height, conversation-style mobile command workspace with reliable touch/Gboard interaction and addressable, reflowable primary-screen command results. Follow `docs/shitty-ui-conversation.md`; “block” remains an internal implementation term.
 - Zsh is the only active ShittyUI integration for the MVP. Keep the existing Bash integration inactive for future shell selection, and fall back to the untouched login shell when zsh is unavailable.
 - Keep classic Ghostty scrollback as the compatibility path for unsupported or unintegrated shells.

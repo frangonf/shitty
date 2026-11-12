@@ -128,7 +128,10 @@ pinned x86_64 Android emulator and the physical ARM64 target.
   keys use Android Keystore auth-per-use encryption; React receives only saved
   metadata, and native unlock is available only through Rust's connection path.
   Credentials are never logged and are zeroized where practical. See
-  [SSH key storage](ssh-keys.md).
+  [SSH key storage](ssh-keys.md). The approved
+  [saved-server/key-management plan](server-key-management.md) will replace
+  per-key unlock with one native vault unlock and explicit opt-in password and
+  passphrase saving. That policy change and migration are not implemented yet.
 - Clipboard writes from remote hosts are denied by default.
 - Terminal and transport queues are bounded to preserve backpressure.
 - The webview has an explicit content security policy; remote title and cwd
@@ -147,8 +150,9 @@ pinned x86_64 Android emulator and the physical ARM64 target.
   is deferred until after the MVP.
 - The M1 SSH implementation is sufficient for product development. Until the
   ShittyUI mobile experience is proven, transport and authentication work is
-  limited to correctness or security fixes; broader SSH work resumes alongside
-  mosh.
+  limited to correctness or security fixes and the narrow
+  [saved-server/key-management exception](server-key-management.md); broader
+  SSH work resumes alongside mosh.
 - ShittyUI's internal block layer cannot distort the terminal model.
   Primary-screen command objects and live VT surfaces must coexist with real
   Ghostty scrollback, while alternate screens remain a rigid Canvas grid. Old
@@ -164,5 +168,8 @@ pinned x86_64 Android emulator and the physical ARM64 target.
   scrollback, shell bootstrap, OSC 133 lifecycle, the full-height ShittyUI
   conversation workspace and a live primary-screen HTML VT surface proven with
   regular-mode Pi.
+- **Approved parallel slice:** saved server profiles, generated Ed25519 keys,
+  public-key management/install and a device-authenticated credential vault;
+  follow [the unified plan](server-key-management.md).
 - **Post-MVP:** widgets, native agent semantics, Kitty images, persistent zmx
-  session UX, mosh, profiles, further SSH connection work and multi-session UX.
+  session UX, mosh, further SSH connection work and multi-session UX.

@@ -8,8 +8,10 @@ terminal protocol against shitty.
 
 zmx is not a dependency of the Pi HTML-rendering MVP. Productized persistent
 sessions, detach/reattach and reconnect UX belong to the later transport phase
-alongside mosh, profiles and related SSH work. This document is retained because
-the probe method and evidence remain useful for that future work.
+alongside mosh and related SSH work. Saved server profiles now have a separate
+[saved-server/key-management plan](../server-key-management.md); they do not
+restore terminal sessions. This document is retained because the probe method
+and evidence remain useful for that future work.
 
 The goal is to answer four separate questions:
 
