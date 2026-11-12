@@ -18,6 +18,20 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
     private val vault = DeviceKeyVault(activity)
     private var cancelPending: (() -> Unit)? = null
 
+    // Keys unlocked with device authentication during this app run. The plugin
+    // lives exactly as long as the Tauri activity, so closing shitty (or the OS
+    // killing it) drops and zeroes this cache. Only touched on the UI thread.
+    private val unlocked = HashMap<String, ByteArray>()
+
+    private fun forget(id: String) {
+        unlocked.remove(id)?.fill(0)
+    }
+
+    private fun forgetAll() {
+        unlocked.values.forEach { it.fill(0) }
+        unlocked.clear()
+    }
+
     @Command
     fun list(invoke: Invoke) = guarded(invoke) {
         invoke.resolve(JSObject().put("available", vault.available())
@@ -29,7 +43,7 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
         check(cancelPending == null)
         val args = invoke.getArgs()
         val pending = vault.beginSave(args.getString("name"), args.getString("privateKey"), args.getString("fingerprint"))
-        authenticate(invoke, "Save SSH key", pending.cipher, { pending.close() }) {
+        authenticate(invoke, "Save SSH key", null, pending.cipher, { pending.close() }) {
             invoke.resolve(JSObject(pending.finish().toString()))
         }
     }
@@ -37,18 +51,42 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun unlock(invoke: Invoke) = guarded(invoke) {
         check(cancelPending == null)
-        val pending = vault.beginLoad(invoke.getArgs().getString("id"))
-        authenticate(invoke, "Use SSH key", pending.cipher, {}) {
-            // This response goes directly to Rust's session_connect, never to a frontend read API.
-            invoke.resolve(JSObject().put("privateKey", pending.finish()) as JSObject)
+        val args = invoke.getArgs()
+        val id = args.getString("id")
+        // Responses go directly to Rust's session connection, never to a frontend read API.
+        unlocked[id]?.let { cached ->
+            invoke.resolve(JSObject().put("privateKey", cached.toString(Charsets.UTF_8)) as JSObject)
+            return@guarded
+        }
+        val pending = vault.beginLoad(id)
+        val destination = promptText(args.optString("destination", ""), 120)
+        authenticate(
+            invoke,
+            "Use SSH key “${promptText(pending.name, 40)}”",
+            if (destination.isEmpty()) null else "Connect to $destination",
+            pending.cipher,
+            {},
+        ) {
+            val plaintext = pending.finish()
+            forget(id)
+            unlocked[id] = plaintext
+            invoke.resolve(JSObject().put("privateKey", plaintext.toString(Charsets.UTF_8)) as JSObject)
         }
     }
 
     @Command
     fun delete(invoke: Invoke) = guarded(invoke) {
         check(cancelPending == null)
-        vault.delete(invoke.getArgs().getString("id"))
+        val id = invoke.getArgs().getString("id")
+        forget(id)
+        vault.delete(id)
         invoke.resolve()
+    }
+
+    /** System-prompt text: strip control characters and bound the length. */
+    private fun promptText(value: String, limit: Int): String {
+        val clean = value.filterNot { it.isISOControl() }.trim()
+        return if (clean.length <= limit) clean else clean.take(limit - 1) + "…"
     }
 
     private fun guarded(invoke: Invoke, operation: () -> Unit) {
@@ -63,6 +101,7 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
     private fun authenticate(
         invoke: Invoke,
         title: String,
+        description: String?,
         cipher: Cipher,
         cleanup: () -> Unit,
         success: () -> Unit,
@@ -91,6 +130,7 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
             BiometricPrompt.Builder(activity)
                 .setTitle(title)
                 .setSubtitle("Authenticate with a strong biometric or your device PIN, pattern or password")
+                .apply { if (description != null) setDescription(description) }
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or
                     BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                 .build()
@@ -110,6 +150,7 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onDestroy(activity: AppCompatActivity) {
         cancelPending?.invoke()
+        forgetAll()
         super.onDestroy(activity)
     }
 }

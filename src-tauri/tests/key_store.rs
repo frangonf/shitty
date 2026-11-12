@@ -83,7 +83,10 @@ async fn unsupported_platforms_never_store_or_unlock_keys() {
     );
     assert!(
         store
-            .unlock("aabbccdd-1234-4321-abcd-0123456789ab".into())
+            .unlock(
+                "aabbccdd-1234-4321-abcd-0123456789ab".into(),
+                "user@example.com".into()
+            )
             .await
             .is_err()
     );

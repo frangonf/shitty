@@ -60,16 +60,22 @@ fn demo_snapshot() -> tauri::ipc::Response {
 
 #[tauri::command]
 async fn session_connect(
-    mut options: ConnectOptions,
+    options: ConnectOptions,
     events: tauri::ipc::Channel<SessionEvent>,
     manager: tauri::State<'_, SessionManager>,
-    key_store: tauri::State<'_, key_store::KeyStore>,
+    app: tauri::AppHandle,
 ) -> Result<u64, String> {
-    options.authentication =
-        key_store::resolve_authentication(options.authentication, |id| key_store.unlock(id))
-            .await?;
+    // Saved keys are unlocked inside the session, after host-key verification.
+    let unlock: ssh::session::SavedKeyUnlock = std::sync::Arc::new(move |id, destination| {
+        let app = app.clone();
+        Box::pin(async move {
+            app.state::<key_store::KeyStore>()
+                .unlock(id, destination)
+                .await
+        })
+    });
     let (session_id, mut receiver) = manager
-        .connect(options)
+        .connect(options, Some(unlock))
         .await
         .map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn(async move {

@@ -68,18 +68,24 @@ class DeviceKeyVault(private val context: Context) {
             ?: error("Saved key is unavailable. Delete and import it again.")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, Base64.decode(record.getString("iv"), Base64.NO_WRAP)))
-        return PendingLoad(cipher, Base64.decode(record.getString("ciphertext"), Base64.NO_WRAP), metadata(record).toString().toByteArray(Charsets.UTF_8))
+        return PendingLoad(
+            cipher,
+            record.getString("name"),
+            Base64.decode(record.getString("ciphertext"), Base64.NO_WRAP),
+            metadata(record).toString().toByteArray(Charsets.UTF_8),
+        )
     }
 
-    class PendingLoad(val cipher: Cipher, private val ciphertext: ByteArray, private val metadata: ByteArray) {
-        fun finish(): String {
+    class PendingLoad(
+        val cipher: Cipher,
+        val name: String,
+        private val ciphertext: ByteArray,
+        private val metadata: ByteArray,
+    ) {
+        /** Returns the plaintext key bytes; the caller owns them and must zero them. */
+        fun finish(): ByteArray {
             cipher.updateAAD(metadata)
-            val plaintext = cipher.doFinal(ciphertext)
-            try {
-                return plaintext.toString(Charsets.UTF_8)
-            } finally {
-                plaintext.fill(0)
-            }
+            return cipher.doFinal(ciphertext)
         }
     }
 

@@ -37,7 +37,32 @@ fn saved_key_wire_credentials_cannot_bypass_native_resolution() {
         matches!(&options.authentication, Authentication::SavedKey { key_id, passphrase }
         if key_id == "aabbccdd-1234-4321-abcd-0123456789ab" && passphrase.as_deref() == Some("runtime-only"))
     );
-    assert!(options.validate().is_err());
+    // Valid saved-key references pass validation; the session itself must
+    // unlock them natively (see session_manager tests) before authenticating.
+    assert!(options.validate().is_ok());
+
+    for (key_id, passphrase) in [
+        ("../other-file".to_owned(), None),
+        (
+            "aabbccdd-1234-4321-abcd-0123456789ab".to_owned(),
+            Some("x".repeat(64 * 1024 + 1)),
+        ),
+    ] {
+        assert!(
+            options_with_saved_key(key_id, passphrase)
+                .validate()
+                .is_err()
+        );
+    }
+}
+
+fn options_with_saved_key(key_id: String, passphrase: Option<String>) -> ConnectOptions {
+    serde_json::from_value(serde_json::json!({
+        "host": "example.com", "port": 22, "username": "user",
+        "authentication": { "type": "savedKey", "keyId": key_id, "passphrase": passphrase },
+        "cols": 80, "rows": 24, "cellWidth": 8, "cellHeight": 16
+    }))
+    .unwrap()
 }
 
 #[test]

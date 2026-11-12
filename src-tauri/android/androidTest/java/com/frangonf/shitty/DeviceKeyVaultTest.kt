@@ -13,7 +13,7 @@ import javax.crypto.SecretKeyFactory
 @RunWith(AndroidJUnit4::class)
 class DeviceKeyVaultTest {
     @Test
-    fun authenticatedSaveAndUnlockSurviveReopeningWithoutCachingAuthorization() {
+    fun authenticatedSaveAndUnlockSurviveReopeningAndCacheOnlyForTheAppRun() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val pin = InstrumentationRegistry.getArguments().getString("keyVaultPin")
         org.junit.Assume.assumeTrue("Supply keyVaultPin on a disposable secured emulator", pin != null && pin.matches(Regex("[0-9]{4,12}")))
@@ -22,7 +22,13 @@ class DeviceKeyVaultTest {
         assertTrue(vault.available())
         var savedId: String? = null
         androidx.test.core.app.ActivityScenario.launch(KeyVaultTestActivity::class.java).use { scenario ->
-            fun invokeAndAuthenticate(command: String, args: String, expectedCallback: Long = 1): org.json.JSONObject {
+            fun invokeAndAuthenticate(
+                command: String,
+                args: String,
+                expectedCallback: Long = 1,
+                existing: KeyStorePlugin? = null,
+                authenticate: Boolean = true,
+            ): org.json.JSONObject {
                 val result = java.util.concurrent.atomic.AtomicReference<Pair<Long, String>>()
                 val done = java.util.concurrent.CountDownLatch(1)
                 scenario.onActivity { activity ->
@@ -31,8 +37,14 @@ class DeviceKeyVaultTest {
                     val invoke = app.tauri.plugin.Invoke::class.java.constructors.single().newInstance(
                         1L, command, 1L, 2L, response, args, mapper
                     ) as app.tauri.plugin.Invoke
-                    val plugin = KeyStorePlugin(activity)
+                    val plugin = existing ?: KeyStorePlugin(activity)
                     if (command == "save") plugin.save(invoke) else plugin.unlock(invoke)
+                }
+                if (!authenticate) {
+                    // A cached unlock must answer without showing any prompt.
+                    assertTrue("Cached unlock did not complete", done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    assertEquals(result.get().second, expectedCallback, result.get().first)
+                    return org.json.JSONObject(result.get().second)
                 }
                 val deadline = android.os.SystemClock.elapsedRealtime() + 10000
                 fun hasPin(node: android.view.accessibility.AccessibilityNodeInfo?): Boolean {
@@ -62,8 +74,18 @@ class DeviceKeyVaultTest {
                 assertTrue(reopened.list().any { it.getString("id") == savedId })
                 // Recent authentication must not authorize a second operation.
                 assertThrows(Exception::class.java) { reopened.beginLoad(savedId!!).finish() }
-                val loaded = invokeAndAuthenticate("unlock", """{"id":"$savedId"}""")
+                lateinit var session: KeyStorePlugin
+                scenario.onActivity { session = KeyStorePlugin(it) }
+                val unlockArgs = """{"id":"$savedId","destination":"user@example.com"}"""
+                val loaded = invokeAndAuthenticate("unlock", unlockArgs, existing = session)
                 assertEquals("synthetic-private-key", loaded.getString("privateKey"))
+                // Same app run: reuse the unlocked key without another prompt.
+                val cached = invokeAndAuthenticate("unlock", unlockArgs, existing = session, authenticate = false)
+                assertEquals("synthetic-private-key", cached.getString("privateKey"))
+                // Closing shitty (activity destroyed) forgets it; a new run must authenticate.
+                scenario.onActivity { session.onDestroy(it) }
+                val again = invokeAndAuthenticate("unlock", unlockArgs, existing = session)
+                assertEquals("synthetic-private-key", again.getString("privateKey"))
                 val tampered = org.json.JSONObject(file.readText()).put("name", "Tampered label")
                 file.writeText(tampered.toString())
                 val rejected = invokeAndAuthenticate("unlock", """{"id":"$savedId"}""", 2)

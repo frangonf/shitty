@@ -259,7 +259,8 @@ export function ConnectionForm({
               <p className="text-xs break-all text-zinc-400 sm:col-span-3">
                 {keyListing.keys.find((key) => key.id === keyId)?.fingerprint}
                 <br />
-                Device authentication is required for each connection.
+                Device authentication is required the first time this key is
+                used after opening shitty.
               </p>
             )}
             {keyId && (

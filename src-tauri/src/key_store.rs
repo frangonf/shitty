@@ -28,7 +28,7 @@ where
     Ok(authentication)
 }
 
-fn validate_id(id: &str) -> Result<(), String> {
+pub(crate) fn validate_id(id: &str) -> Result<(), String> {
     if id.len() != 36
         || !id.bytes().enumerate().all(|(index, byte)| {
             if [8, 13, 18, 23].contains(&index) {
@@ -119,14 +119,20 @@ impl KeyStore {
         self.call("delete", serde_json::json!({ "id": id })).await
     }
 
-    pub async fn unlock(&self, id: String) -> Result<String, String> {
+    /// `destination` is display-only text for the system prompt (`user@host`).
+    pub async fn unlock(&self, id: String, destination: String) -> Result<String, String> {
         validate_id(&id)?;
         #[derive(serde::Deserialize, Zeroize, ZeroizeOnDrop)]
         #[serde(rename_all = "camelCase")]
         struct Unlocked {
             private_key: String,
         }
-        let mut unlocked: Unlocked = self.call("unlock", serde_json::json!({ "id": id })).await?;
+        let mut unlocked: Unlocked = self
+            .call(
+                "unlock",
+                serde_json::json!({ "id": id, "destination": destination }),
+            )
+            .await?;
         Ok(std::mem::take(&mut unlocked.private_key))
     }
 }
@@ -134,6 +140,17 @@ impl KeyStore {
 pub fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     use tauri::Manager;
     tauri::plugin::Builder::new("ssh-key-store")
+        // Defence in depth: the webview must never reach the native vault
+        // (`plugin:ssh-key-store|unlock` would return a private key). The ACL
+        // already denies it; handling every webview call here also stops
+        // Tauri forwarding it to the Android plugin if a capability ever
+        // grants it. Rust reaches the vault directly via `run_mobile_plugin`.
+        .invoke_handler(|invoke| {
+            invoke
+                .resolver
+                .reject("Saved-key operations are not available to the webview.");
+            true
+        })
         .setup(|app, _api| {
             #[cfg(target_os = "android")]
             let store = KeyStore {
