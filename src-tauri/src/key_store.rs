@@ -1,0 +1,191 @@
+//! Saved keys stay behind the native credential boundary; React receives only metadata.
+
+use crate::ssh::session::Authentication;
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
+pub async fn resolve_authentication<F, Fut>(
+    mut authentication: Authentication,
+    unlock: F,
+) -> Result<Authentication, String>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    if let Authentication::SavedKey { key_id, passphrase } = &mut authentication {
+        validate_id(key_id)?;
+        if passphrase
+            .as_ref()
+            .is_some_and(|value| value.len() > 64 * 1024)
+        {
+            return Err("Private-key credentials are too large.".into());
+        }
+        let private_key = unlock(key_id.clone()).await?;
+        return Ok(Authentication::PrivateKey {
+            private_key,
+            passphrase: passphrase.take(),
+        });
+    }
+    Ok(authentication)
+}
+
+pub(crate) fn validate_id(id: &str) -> Result<(), String> {
+    if id.len() != 36
+        || !id.bytes().enumerate().all(|(index, byte)| {
+            if [8, 13, 18, 23].contains(&index) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+    {
+        return Err("Invalid saved-key identifier.".into());
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveKeyRequest {
+    pub name: String,
+    pub private_key: String,
+    pub passphrase: Option<String>,
+}
+
+#[derive(serde::Serialize, Zeroize, ZeroizeOnDrop)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedKey {
+    name: String,
+    private_key: String,
+    fingerprint: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedKey {
+    pub id: String,
+    pub name: String,
+    pub fingerprint: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct KeyListing {
+    pub available: bool,
+    pub keys: Vec<SavedKey>,
+}
+
+#[derive(Default)]
+pub struct KeyStore {
+    #[cfg(target_os = "android")]
+    handle: Option<tauri::plugin::PluginHandle<tauri::Wry>>,
+}
+
+impl KeyStore {
+    async fn call<T: serde::de::DeserializeOwned>(
+        &self,
+        command: &str,
+        payload: impl serde::Serialize,
+    ) -> Result<T, String> {
+        #[cfg(target_os = "android")]
+        if let Some(handle) = &self.handle {
+            return handle.run_mobile_plugin_async(command, payload).await.map_err(|_| {
+                "Saved-key operation failed or device authentication was cancelled. If a key is invalidated, delete and import it again.".to_owned()
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = (command, payload);
+        Err("Saved keys require Android 11+ and a secure screen lock.".into())
+    }
+
+    pub async fn list(&self) -> Result<KeyListing, String> {
+        #[cfg(target_os = "android")]
+        if self.handle.is_some() {
+            return self.call("list", ()).await;
+        }
+        Ok(KeyListing {
+            available: false,
+            keys: Vec::new(),
+        })
+    }
+
+    pub async fn save(&self, request: SaveKeyRequest) -> Result<SavedKey, String> {
+        let prepared = tauri::async_runtime::spawn_blocking(move || prepare_key(request))
+            .await
+            .map_err(|_| "Could not validate private key.".to_owned())??;
+        self.call("save", prepared).await
+    }
+
+    pub async fn delete(&self, id: String) -> Result<(), String> {
+        validate_id(&id)?;
+        self.call("delete", serde_json::json!({ "id": id })).await
+    }
+
+    /// `destination` is display-only text for the system prompt (`user@host`).
+    pub async fn unlock(&self, id: String, destination: String) -> Result<String, String> {
+        validate_id(&id)?;
+        #[derive(serde::Deserialize, Zeroize, ZeroizeOnDrop)]
+        #[serde(rename_all = "camelCase")]
+        struct Unlocked {
+            private_key: String,
+        }
+        let mut unlocked: Unlocked = self
+            .call(
+                "unlock",
+                serde_json::json!({ "id": id, "destination": destination }),
+            )
+            .await?;
+        Ok(std::mem::take(&mut unlocked.private_key))
+    }
+}
+
+pub fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    use tauri::Manager;
+    tauri::plugin::Builder::new("ssh-key-store")
+        // Defence in depth: the webview must never reach the native vault
+        // (`plugin:ssh-key-store|unlock` would return a private key). The ACL
+        // already denies it; handling every webview call here also stops
+        // Tauri forwarding it to the Android plugin if a capability ever
+        // grants it. Rust reaches the vault directly via `run_mobile_plugin`.
+        .invoke_handler(|invoke| {
+            invoke
+                .resolver
+                .reject("Saved-key operations are not available to the webview.");
+            true
+        })
+        .setup(|app, _api| {
+            #[cfg(target_os = "android")]
+            let store = KeyStore {
+                handle: Some(
+                    _api.register_android_plugin("com.frangonf.shitty", "KeyStorePlugin")?,
+                ),
+            };
+            #[cfg(not(target_os = "android"))]
+            let store = KeyStore::default();
+            app.manage(store);
+            Ok(())
+        })
+        .build()
+}
+
+pub fn prepare_key(mut request: SaveKeyRequest) -> Result<PreparedKey, String> {
+    if request.name.trim().is_empty()
+        || request.name.len() > 100
+        || request.name.chars().any(char::is_control)
+    {
+        return Err("Key name must be 1–100 bytes with no control characters.".into());
+    }
+    if request.private_key.len() > 1024 * 1024
+        || request
+            .passphrase
+            .as_ref()
+            .is_some_and(|value| value.len() > 64 * 1024)
+    {
+        return Err("Private-key credentials are too large.".into());
+    }
+    let key = russh::keys::decode_secret_key(&request.private_key, request.passphrase.as_deref())
+        .map_err(|_| "Invalid private key or incorrect passphrase.".to_owned())?;
+    Ok(PreparedKey {
+        name: request.name.trim().to_owned(),
+        private_key: std::mem::take(&mut request.private_key),
+        fingerprint: key.public_key().fingerprint(Default::default()).to_string(),
+    })
+}

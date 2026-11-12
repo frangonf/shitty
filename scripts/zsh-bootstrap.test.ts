@@ -81,6 +81,47 @@ await test("zsh integration marks the first prompt and command lifecycle", () =>
   }
 });
 
+await test("zsh integration hides the marker token from user configuration and child processes", () => {
+  const root = mkdtempSync(join(tmpdir(), "shitty-zsh-token-"));
+  const home = join(root, "home");
+  const integration = join(root, "integration");
+  mkdirSync(home);
+  mkdirSync(integration);
+  try {
+    writeFileSync(
+      join(home, ".zshrc"),
+      [
+        'print -r -- "RC_ENV:$(env | grep -c SHITTY_OSC133_TOKEN)"',
+        "PS1='PROMPT> '",
+        "",
+      ].join("\n"),
+    );
+    copyFileSync(bootstrapPath, join(integration, ".zshrc"));
+
+    const result = spawnSync("zsh", ["-d", "-i"], {
+      input:
+        'print -r -- "CHILD_ENV:$(env | grep -c secret-token)"\nprint -r -- "SHELL_VAR:${__SHITTY_OSC_TOKEN-unset}"\nexit\n',
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: home,
+        ZDOTDIR: integration,
+        SHITTY_USER_ZDOTDIR: home,
+        SHITTY_TEMP_ZDOTDIR: integration,
+        SHITTY_OSC133_TOKEN: "secret-token",
+      },
+    });
+    const output = `${result.stdout}${result.stderr}`;
+
+    assert.match(output, /RC_ENV:0/);
+    assert.match(output, /CHILD_ENV:0/);
+    assert.match(output, /SHELL_VAR:unset/);
+    assert.ok(output.includes("\u001b]133;A;shitty=secret-token\u0007"));
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
 await test("zsh integration removes its private startup directory before user configuration", () => {
   const root = mkdtempSync(join(tmpdir(), "shitty-zsh-cleanup-"));
   const home = join(root, "home");

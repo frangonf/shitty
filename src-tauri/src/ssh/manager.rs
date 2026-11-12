@@ -10,7 +10,9 @@ use crate::engine::actor::{ActorError, TerminalActor, TerminalHandle};
 use crate::engine::ghostty::{KeyInput, MouseInput, ViewportScroll};
 use crate::engine::snapshot::MAX_DIM;
 use crate::ssh::known_hosts::{HostKeyBroker, HostKeyPrompt, KnownHosts};
-use crate::ssh::session::{ConnectOptions, SessionError, SessionEvent, run_session};
+use crate::ssh::session::{
+    Authentication, ConnectOptions, SavedKeyUnlock, SessionError, SessionEvent, run_session,
+};
 
 const SESSION_EVENT_CAPACITY: usize = 64;
 const HOST_PROMPT_CAPACITY: usize = 1;
@@ -77,8 +79,14 @@ impl SessionManager {
     pub async fn connect(
         &self,
         options: ConnectOptions,
+        unlock: Option<SavedKeyUnlock>,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
+        if matches!(options.authentication, Authentication::SavedKey { .. }) && unlock.is_none() {
+            return Err(ManagerError::new(
+                "Saved keys are unavailable on this device.",
+            ));
+        }
         let integration_token = integration_token();
         let terminal = TerminalActor::spawn_with_token(
             options.cols,
@@ -120,6 +128,7 @@ impl SessionManager {
                 session_events,
                 cancel_receiver,
                 integration_token,
+                unlock,
             )
             .await;
             prompt_task.abort();
@@ -314,28 +323,20 @@ async fn forward_host_prompts(
 
 /// Opaque per-session tag attached to the shell integration's OSC 133
 /// markers. Programs that render their own untagged zones stay out of the
-/// block layer; the tag is not a secret, only a provenance marker.
+/// block layer. It must be unguessable and is kept out of the remote
+/// environment, so programs run in the session cannot forge trusted markers.
 fn integration_token() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_nanos() as u64);
-    let mut state = nanos
-        ^ (u64::from(std::process::id()) << 32)
-        ^ COUNTER
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    let mut next = move || {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut value = state;
-        value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        value ^ (value >> 31)
-    };
-    format!("{:016x}{:016x}", next(), next())
+    // 128 bits from the OS CSPRNG: the token gates which OSC 133 markers the
+    // block layer trusts, so it must not be predictable from time or PID.
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).expect("operating-system randomness is available");
+    bytes
+        .iter()
+        .fold(String::with_capacity(32), |mut token, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(token, "{byte:02x}");
+            token
+        })
 }
 
 #[cfg(test)]

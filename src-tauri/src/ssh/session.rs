@@ -37,7 +37,26 @@ pub enum Authentication {
         private_key: String,
         passphrase: Option<String>,
     },
+    SavedKey {
+        key_id: String,
+        passphrase: Option<String>,
+    },
 }
+
+/// Unlocks a saved key through the native device-authenticated vault.
+///
+/// Arguments are the saved-key ID and a human-readable destination shown in
+/// the system prompt. The session calls it only after the server's host key
+/// has been accepted, immediately before public-key authentication.
+pub type SavedKeyUnlock = Arc<
+    dyn Fn(
+            String,
+            String,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync,
+>;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,6 +99,16 @@ impl ConnectOptions {
             return Err(SessionError::new("terminal dimensions are too large"));
         }
         match &self.authentication {
+            Authentication::SavedKey { key_id, passphrase } => {
+                crate::key_store::validate_id(key_id).map_err(SessionError::new)?;
+                if passphrase
+                    .as_ref()
+                    .is_some_and(|value| value.len() > MAX_PASSWORD_BYTES)
+                {
+                    return Err(SessionError::new("private-key credentials are too large"));
+                }
+                Ok(())
+            }
             Authentication::Password { password } if password.is_empty() => {
                 Err(SessionError::new("password is required"))
             }
@@ -198,6 +227,7 @@ pub async fn run_session(
     events: mpsc::Sender<SessionEvent>,
     mut cancel: watch::Receiver<bool>,
     integration_token: String,
+    unlock: Option<SavedKeyUnlock>,
 ) -> Result<(), SessionError> {
     let result = run_connected(
         &mut options,
@@ -206,6 +236,7 @@ pub async fn run_session(
         &events,
         &mut cancel,
         &integration_token,
+        unlock,
     )
     .await;
     if let Err(error) = &result {
@@ -231,8 +262,14 @@ async fn run_connected(
     events: &mpsc::Sender<SessionEvent>,
     cancel: &mut watch::Receiver<bool>,
     integration_token: &str,
+    unlock: Option<SavedKeyUnlock>,
 ) -> Result<(), SessionError> {
     options.validate()?;
+    if matches!(options.authentication, Authentication::SavedKey { .. }) && unlock.is_none() {
+        return Err(SessionError::new(
+            "Saved keys are unavailable on this device.",
+        ));
+    }
     send_status(events, SessionStatus::Connecting).await?;
     let config = client::Config {
         keepalive_interval: Some(Duration::from_secs(30)),
@@ -263,9 +300,33 @@ async fn run_connected(
     };
 
     send_status(events, SessionStatus::Authenticating).await?;
+    // The host key has been verified by now, so device authentication is only
+    // requested for a server the user has accepted.
+    if let Some(unlock) =
+        unlock.filter(|_| matches!(options.authentication, Authentication::SavedKey { .. }))
+    {
+        let saved = std::mem::replace(
+            &mut options.authentication,
+            Authentication::Password {
+                password: String::new(),
+            },
+        );
+        let destination = if options.port == 22 {
+            format!("{}@{}", options.username, options.host)
+        } else {
+            format!("{}@{}:{}", options.username, options.host, options.port)
+        };
+        options.authentication = tokio::select! {
+            result = crate::key_store::resolve_authentication(saved, |id| unlock(id, destination)) => {
+                result.map_err(SessionError::new)?
+            }
+            _ = cancellation(cancel) => return Err(SessionError::new("SSH authentication cancelled")),
+        };
+    }
     let authentication = tokio::select! {
         result = async {
             let result = match &options.authentication {
+                Authentication::SavedKey { .. } => return Err(SessionError::new("Saved key must be unlocked before connecting.")),
                 Authentication::Password { password } => client
                     .authenticate_password(options.username.as_str(), password.as_str())
                     .await

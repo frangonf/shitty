@@ -7,6 +7,7 @@
 
 pub mod blocks;
 pub mod engine;
+pub mod key_store;
 pub mod osc;
 pub mod ssh;
 
@@ -62,9 +63,19 @@ async fn session_connect(
     options: ConnectOptions,
     events: tauri::ipc::Channel<SessionEvent>,
     manager: tauri::State<'_, SessionManager>,
+    app: tauri::AppHandle,
 ) -> Result<u64, String> {
+    // Saved keys are unlocked inside the session, after host-key verification.
+    let unlock: ssh::session::SavedKeyUnlock = std::sync::Arc::new(move |id, destination| {
+        let app = app.clone();
+        Box::pin(async move {
+            app.state::<key_store::KeyStore>()
+                .unlock(id, destination)
+                .await
+        })
+    });
     let (session_id, mut receiver) = manager
-        .connect(options)
+        .connect(options, Some(unlock))
         .await
         .map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn(async move {
@@ -221,9 +232,33 @@ async fn session_disconnect(
         .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+async fn key_store_list(
+    store: tauri::State<'_, key_store::KeyStore>,
+) -> Result<key_store::KeyListing, String> {
+    store.list().await
+}
+
+#[tauri::command]
+async fn key_store_save(
+    request: key_store::SaveKeyRequest,
+    store: tauri::State<'_, key_store::KeyStore>,
+) -> Result<key_store::SavedKey, String> {
+    store.save(request).await
+}
+
+#[tauri::command]
+async fn key_store_delete(
+    id: String,
+    store: tauri::State<'_, key_store::KeyStore>,
+) -> Result<(), String> {
+    store.delete(id).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(key_store::init())
         .setup(|app| {
             let known_hosts_path = app.path().app_data_dir()?.join("known-hosts.json");
             let known_hosts = KnownHosts::load(&known_hosts_path)?;
@@ -232,6 +267,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info_cmd,
+            key_store_list,
+            key_store_save,
+            key_store_delete,
             demo_snapshot,
             session_connect,
             session_frame,

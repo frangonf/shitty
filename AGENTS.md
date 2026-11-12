@@ -27,9 +27,10 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 - `mise run build:android` — build a debug APK for the connected device's ABI.
 - `mise run install:android` — install the latest debug APK on one ready device.
 - `mise run deploy:android` — build ARM64, install, cold-launch and verify on the Moto G85 5G.
-- `mise run deploy:android:test` — run that deployment with ignored `.env.android-test` host/user/port defaults baked into the debug connection form; credentials remain runtime-only.
+- `mise run deploy:android:test` — run that deployment with ignored `.env.android-test` host/user/port defaults baked into the debug connection form; test credentials are never baked in; explicitly saved keys use the device-authenticated vault.
 - `mise run test:android` — build, install and run the Maestro launch smoke on a device.
 - `mise run test:android:avd` — run that smoke on the pinned Pixel 9 AVD (the supported way).
+- `mise run test:android:keys` — build and run native key-vault tests on the pinned Pixel AVD; `SHITTY_KEY_TEST_PIN` enables the real PIN round trip on a disposable secured emulator.
 - `mise run test:android:rerun` — rerun the smoke against the installed app.
 - `mise run clean:android` — remove generated Android build artifacts.
 - `mise run clean:rust` — remove desktop and Android Rust builds and mbx workspace state.
@@ -51,7 +52,7 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 
 ## Product direction
 
-- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until ShittyUI is proven; broader SSH work resumes alongside mosh.
+- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until ShittyUI is proven; broader SSH work resumes alongside mosh. Private-key file import and Android device-authenticated saved keys are the approved narrow exception; follow `docs/ssh-keys.md`.
 - ShittyUI is the user-facing name and core differentiator: a full-height, conversation-style mobile command workspace with reliable touch/Gboard interaction and addressable, reflowable primary-screen command results. Follow `docs/shitty-ui-conversation.md`; “block” remains an internal implementation term.
 - Zsh is the only active ShittyUI integration for the MVP. Keep the existing Bash integration inactive for future shell selection, and fall back to the untouched login shell when zsh is unavailable.
 - Keep classic Ghostty scrollback as the compatibility path for unsupported or unintegrated shells.

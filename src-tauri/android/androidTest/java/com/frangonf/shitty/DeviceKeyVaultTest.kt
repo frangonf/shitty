@@ -1,0 +1,197 @@
+package com.frangonf.shitty
+
+import android.content.Context
+import android.security.keystore.KeyInfo
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.security.KeyStore
+import javax.crypto.SecretKeyFactory
+
+@RunWith(AndroidJUnit4::class)
+class DeviceKeyVaultTest {
+    @Test
+    fun authenticatedSaveAndUnlockSurviveReopeningAndCacheOnlyForTheAppRun() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val pin = InstrumentationRegistry.getArguments().getString("keyVaultPin")
+        org.junit.Assume.assumeTrue("Supply keyVaultPin on a disposable secured emulator", pin != null && pin.matches(Regex("[0-9]{4,12}")))
+        val context = instrumentation.targetContext
+        val vault = DeviceKeyVault(context)
+        assertTrue(vault.available())
+        var savedId: String? = null
+        androidx.test.core.app.ActivityScenario.launch(KeyVaultTestActivity::class.java).use { scenario ->
+            fun invokeAndAuthenticate(
+                command: String,
+                args: String,
+                expectedCallback: Long = 1,
+                existing: KeyStorePlugin? = null,
+                authenticate: Boolean = true,
+            ): org.json.JSONObject {
+                val result = java.util.concurrent.atomic.AtomicReference<Pair<Long, String>>()
+                val done = java.util.concurrent.CountDownLatch(1)
+                scenario.onActivity { activity ->
+                    val response: (Long, String) -> Unit = { callback, data -> result.set(Pair(callback, data)); done.countDown() }
+                    val mapper = Class.forName("com.fasterxml.jackson.databind.ObjectMapper").getConstructor().newInstance()
+                    val invoke = app.tauri.plugin.Invoke::class.java.constructors.single().newInstance(
+                        1L, command, 1L, 2L, response, args, mapper
+                    ) as app.tauri.plugin.Invoke
+                    val plugin = existing ?: KeyStorePlugin(activity)
+                    if (command == "save") plugin.save(invoke) else plugin.unlock(invoke)
+                }
+                if (!authenticate) {
+                    // A cached unlock must answer without showing any prompt.
+                    assertTrue("Cached unlock did not complete", done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                    assertEquals(result.get().second, expectedCallback, result.get().first)
+                    return org.json.JSONObject(result.get().second)
+                }
+                val deadline = android.os.SystemClock.elapsedRealtime() + 10000
+                fun hasPin(node: android.view.accessibility.AccessibilityNodeInfo?): Boolean {
+                    if (node == null) return false
+                    if (node.text?.toString()?.contains("PIN") == true) return true
+                    return (0 until node.childCount).any { hasPin(node.getChild(it)) }
+                }
+                while (!hasPin(instrumentation.uiAutomation.rootInActiveWindow) && done.count > 0 && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    android.os.SystemClock.sleep(50)
+                }
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                    instrumentation.uiAutomation.executeShellCommand("input text $pin")
+                ).use { it.readBytes() }
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                    instrumentation.uiAutomation.executeShellCommand("input keyevent 66")
+                ).use { it.readBytes() }
+                assertTrue("Device authentication did not complete", done.await(15, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(result.get().second, expectedCallback, result.get().first)
+                return org.json.JSONObject(result.get().second)
+            }
+            try {
+                val saved = invokeAndAuthenticate("save", """{"name":"Roundtrip test","privateKey":"synthetic-private-key","fingerprint":"SHA256:test"}""")
+                savedId = saved.getString("id")
+                val file = java.io.File(context.noBackupFilesDir, "ssh-keys/$savedId.json")
+                assertFalse(file.readText().contains("synthetic-private-key"))
+                val reopened = DeviceKeyVault(context)
+                assertTrue(reopened.list().any { it.getString("id") == savedId })
+                // Recent authentication must not authorize a second operation.
+                assertThrows(Exception::class.java) { reopened.beginLoad(savedId!!).finish() }
+                lateinit var session: KeyStorePlugin
+                scenario.onActivity { session = KeyStorePlugin(it) }
+                val unlockArgs = """{"id":"$savedId","destination":"user@example.com"}"""
+                val loaded = invokeAndAuthenticate("unlock", unlockArgs, existing = session)
+                assertEquals("synthetic-private-key", loaded.getString("privateKey"))
+                // Same app run: reuse the unlocked key without another prompt.
+                val cached = invokeAndAuthenticate("unlock", unlockArgs, existing = session, authenticate = false)
+                assertEquals("synthetic-private-key", cached.getString("privateKey"))
+                // Closing shitty (activity destroyed) forgets it; a new run must authenticate.
+                scenario.onActivity { session.onDestroy(it) }
+                val again = invokeAndAuthenticate("unlock", unlockArgs, existing = session)
+                assertEquals("synthetic-private-key", again.getString("privateKey"))
+                val tampered = org.json.JSONObject(file.readText()).put("name", "Tampered label")
+                file.writeText(tampered.toString())
+                val rejected = invokeAndAuthenticate("unlock", """{"id":"$savedId"}""", 2)
+                assertFalse(rejected.has("privateKey"))
+            } finally {
+                savedId?.let { vault.delete(it) }
+            }
+        }
+    }
+
+    @Test
+    fun cancellingTheNativePromptNeverSavesOrReturnsAKey() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val vault = DeviceKeyVault(instrumentation.targetContext)
+        val before = vault.list().map { it.getString("id") }.toSet()
+        val result = java.util.concurrent.atomic.AtomicReference<Pair<Long, String>>()
+        androidx.test.core.app.ActivityScenario.launch(KeyVaultTestActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val plugin = KeyStorePlugin(activity)
+                // Tauri keeps Jackson an implementation dependency; do not add it to our app API.
+                val sendResponse: (Long, String) -> Unit = { callback, data -> result.set(Pair(callback, data)) }
+                val mapper = Class.forName("com.fasterxml.jackson.databind.ObjectMapper").getConstructor().newInstance()
+                val invoke = app.tauri.plugin.Invoke::class.java.constructors.single().newInstance(
+                    1L, "save", 1L, 2L, sendResponse,
+                    """{"name":"Cancelled test","privateKey":"synthetic-private-key","fingerprint":"SHA256:test"}""", mapper
+                ) as app.tauri.plugin.Invoke
+                plugin.save(invoke)
+                plugin.onDestroy(activity)
+            }
+            instrumentation.waitForIdleSync()
+        }
+        assertNotNull(result.get())
+        assertEquals(2L, result.get().first)
+        assertFalse(result.get().second.contains("synthetic-private-key"))
+        assertEquals(before, vault.list().map { it.getString("id") }.toSet())
+    }
+
+    @Test
+    fun malformedIdsCannotReadOrDeleteFilesOutsideTheVault() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val vault = DeviceKeyVault(context)
+        for (id in listOf("../outside", "", "not-a-uuid")) {
+            assertThrows(Exception::class.java) { vault.beginLoad(id) }
+            assertThrows(Exception::class.java) { vault.delete(id) }
+        }
+    }
+
+    @Test
+    fun corruptedRecordsRemainDeletableFromTheKeyList() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val vault = DeviceKeyVault(context)
+        val id = java.util.UUID.randomUUID().toString()
+        val directory = java.io.File(context.noBackupFilesDir, "ssh-keys").apply { mkdirs() }
+        java.io.File(directory, "$id.json").writeText("corrupted record")
+        try {
+            val item = vault.list().single { it.getString("id") == id }
+            assertEquals("Unreadable key — delete and re-import", item.getString("name"))
+        } finally { vault.delete(id) }
+    }
+
+    @Test
+    fun deletingRemovesBothCiphertextAndItsWrappingKey() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val vault = DeviceKeyVault(context)
+        val id = java.util.UUID.randomUUID().toString()
+        val directory = java.io.File(context.noBackupFilesDir, "ssh-keys").apply { mkdirs() }
+        val file = java.io.File(directory, "$id.json")
+        // Deletion must also recover corrupted or invalidated records without decrypting them.
+        file.writeText("corrupted ciphertext")
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val generator = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore")
+        generator.init(android.security.keystore.KeyGenParameterSpec.Builder("shitty.ssh.$id", 3)
+            .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
+        generator.generateKey()
+        vault.delete(id)
+        assertFalse(file.exists())
+        assertFalse(store.containsAlias("shitty.ssh.$id"))
+    }
+
+    @Test
+    fun savingRequiresAnAuthenticatedKeystoreOperation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val vault = DeviceKeyVault(context)
+        if (!vault.available()) {
+            assertThrows(Exception::class.java) {
+                vault.beginSave("Test key", "synthetic-private-key", "SHA256:test")
+            }
+            return
+        }
+        val pending = vault.beginSave("Test key", "synthetic-private-key", "SHA256:test")
+        try {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val key = store.getKey("shitty.ssh." + pending.id, null)
+            val info = SecretKeyFactory.getInstance("AES", "AndroidKeyStore")
+                .getKeySpec(key as javax.crypto.SecretKey, KeyInfo::class.java) as KeyInfo
+            assertTrue(info.isUserAuthenticationRequired)
+            assertNull(key.encoded)
+            assertEquals(android.security.keystore.KeyProperties.AUTH_BIOMETRIC_STRONG or
+                android.security.keystore.KeyProperties.AUTH_DEVICE_CREDENTIAL, info.userAuthenticationType)
+            assertEquals(0, info.userAuthenticationValidityDurationSeconds)
+            assertThrows(Exception::class.java) { pending.finish() }
+            assertFalse(vault.list().any { it.getString("id") == pending.id })
+        } finally {
+            pending.close()
+        }
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        assertFalse(store.containsAlias("shitty.ssh." + pending.id))
+    }
+}

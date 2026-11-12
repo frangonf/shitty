@@ -5,7 +5,11 @@
 
 __shitty_temp_zdotdir=${SHITTY_TEMP_ZDOTDIR-}
 ZDOTDIR=${SHITTY_USER_ZDOTDIR:-${HOME}}
-unset SHITTY_TEMP_ZDOTDIR SHITTY_USER_ZDOTDIR
+# Keep the marker token in a non-exported shell variable. Child processes
+# (including anything user configuration starts) must not be able to read it
+# and forge trusted command boundaries.
+typeset -g __SHITTY_OSC_TOKEN=${SHITTY_OSC133_TOKEN-}
+unset SHITTY_TEMP_ZDOTDIR SHITTY_USER_ZDOTDIR SHITTY_OSC133_TOKEN
 
 # Remove the private bootstrap before user code runs, while this open startup
 # file can still finish. User configuration sees its normal ZDOTDIR.
@@ -26,9 +30,10 @@ if [[ ${__SHITTY_INTEGRATION_INSTALLED-} != 1 ]]; then
   # our shell lifecycle markers with this session's token lets the terminal
   # trust only the integration it launched.
   typeset -g __SHITTY_OSC_TAG=
-  if [[ -n ${SHITTY_OSC133_TOKEN-} ]]; then
-    __SHITTY_OSC_TAG=";shitty=${SHITTY_OSC133_TOKEN}"
+  if [[ -n ${__SHITTY_OSC_TOKEN-} ]]; then
+    __SHITTY_OSC_TAG=";shitty=${__SHITTY_OSC_TOKEN}"
   fi
+  unset __SHITTY_OSC_TOKEN
 
   __shitty_uri_path() {
     local __shitty_status=$?

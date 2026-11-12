@@ -124,8 +124,11 @@ pinned x86_64 Android emulator and the physical ARM64 target.
 
 - Host-key verification is TOFU with explicit approval and changed-key
   warnings.
-- Credentials are passed only to the Rust connection command, are not logged
-  or persisted, and are zeroized after authentication where practical.
+- Passwords and SSH-key passphrases remain runtime-only. Explicitly saved private
+  keys use Android Keystore auth-per-use encryption; React receives only saved
+  metadata, and native unlock is available only through Rust's connection path.
+  Credentials are never logged and are zeroized where practical. See
+  [SSH key storage](ssh-keys.md).
 - Clipboard writes from remote hosts are denied by default.
 - Terminal and transport queues are bounded to preserve backpressure.
 - The webview has an explicit content security policy; remote title and cwd

@@ -17,8 +17,11 @@ then installs:
   replace `PS1` or `PS2`.
 
 Every OSC 133 marker carries a `;shitty=<token>` field from
-`SHITTY_OSC133_TOKEN`. `src-tauri/src/ssh/session.rs` generates the token for
-the session, passes it to the temporary startup file and the Rust observer
+`SHITTY_OSC133_TOKEN`. `src-tauri/src/ssh/manager.rs` generates a random
+128-bit token for the session and `session.rs` passes it to the temporary
+startup file, which moves it into a non-exported shell variable and unsets the
+environment variable before user configuration runs, so child processes cannot
+read it. The Rust observer
 honors only markers with the matching token. Applications that emit their own
 untagged OSC 133 zones, such as regular-mode Pi messages, cannot change shell
 lifecycle state.
