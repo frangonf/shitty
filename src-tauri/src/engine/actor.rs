@@ -7,7 +7,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::blocks::ShittyUiSnapshot;
 
-use super::ghostty::{EngineEffect, GhosttyEngine, KeyInput, MouseInput, ViewportScroll};
+use super::ghostty::{
+    EngineEffect, GhosttyEngine, KeyAction, KeyCode, KeyInput, KeyModifiers, MouseInput,
+    ViewportScroll,
+};
 
 const COMMAND_CAPACITY: usize = 64;
 const EVENT_CAPACITY: usize = 64;
@@ -424,17 +427,28 @@ fn run(
                     Ok(())
                 }
                 .and_then(|()| {
-                    engine
-                        .encode_paste(&text)
-                        .map_err(|error| ActorError::new(error.to_string()))
-                })
-                .and_then(|paste| {
+                    let mut bytes = if clear_draft {
+                        engine
+                            .encode_key(&KeyInput {
+                                code: KeyCode::Character('u'),
+                                action: KeyAction::Press,
+                                modifiers: KeyModifiers {
+                                    control: true,
+                                    ..KeyModifiers::default()
+                                },
+                                text: None,
+                                unshifted: None,
+                            })
+                            .map_err(|error| ActorError::new(error.to_string()))?
+                    } else {
+                        Vec::new()
+                    };
+                    bytes.extend(
+                        engine
+                            .encode_paste(&text)
+                            .map_err(|error| ActorError::new(error.to_string()))?,
+                    );
                     snap_to_live(&mut engine, &events, &mut frame_notified)?;
-                    let mut bytes = Vec::with_capacity(paste.len() + usize::from(clear_draft));
-                    if clear_draft {
-                        bytes.push(0x15); // Ctrl-U: preserve the existing kill-ring behavior.
-                    }
-                    bytes.extend(paste);
                     emit_write(&events, bytes)
                 });
                 let _ = reply.send(result);

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use shitty_lib::blocks::{FeedItem, Integration, Phase};
-use shitty_lib::engine::actor::{TerminalActor, TerminalEvent};
+use shitty_lib::engine::actor::{ActorError, TerminalActor, TerminalEvent};
 use shitty_lib::engine::ghostty::{
     KeyAction, KeyCode, KeyInput, KeyModifiers, MouseAction, MouseButton, MouseInput,
     ViewportScroll,
@@ -111,6 +111,24 @@ async fn single_line_command_reuse_is_pasted_without_enter() {
         TerminalEvent::TransportWrite(b"\x15\x1b[200~echo first\x1b[201~".to_vec())
     );
     actor.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn single_line_command_reuse_clears_the_draft_in_the_active_keyboard_mode()
+-> Result<(), ActorError> {
+    let mut actor = TerminalActor::spawn(40, 8, 100)?;
+    actor.feed(Bytes::from_static(b"\x1b[>1u")).await?;
+    assert!(matches!(
+        next_frame_ready(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+
+    actor.reuse_command("echo first".to_owned(), true).await?;
+    assert_eq!(
+        next_event(&mut actor).await,
+        TerminalEvent::TransportWrite(b"\x1b[117;5uecho first".to_vec())
+    );
+    actor.close().await
 }
 
 #[tokio::test(flavor = "current_thread")]

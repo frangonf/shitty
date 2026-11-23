@@ -790,6 +790,31 @@ describe("ShittyUI conversation feed", () => {
     expect(harness!.onFocusInput).not.toHaveBeenCalled();
   });
 
+  it.each(["\n", "\r"])(
+    "offers copy but not reuse for a command containing %j",
+    (separator) => {
+      const command = `echo first${separator}echo second`;
+      const { container, onCopy } = renderFeed(
+        snapshotWith([
+          commandItem({ id: 2, phase: "completed", command, exitStatus: 0 }),
+          commandItem({ id: 3, phase: "editing", command: "draft" }),
+        ]),
+      );
+      expect(
+        container.querySelector(
+          'button[aria-label="Edit command at the live prompt"]',
+        ),
+      ).toBeNull();
+
+      click(
+        Array.from(container.querySelectorAll("button")).find(
+          (button) => button.textContent === "Copy command",
+        )!,
+      );
+      expect(onCopy).toHaveBeenCalledWith(command);
+    },
+  );
+
   it("does not offer reuse while a command is running", () => {
     renderFeed(
       snapshotWith([
