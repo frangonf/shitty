@@ -104,6 +104,11 @@ This milestone does not:
   mosh, native agent semantics or new SSH features;
 - optimize based on synthetic benchmarks before a measured bottleneck exists.
 
+Saved server profiles and key management now have a separately approved
+[implementation and connection-UX plan](server-key-management.md). They remain
+outside this conversation-rendering milestone; saving a server does not persist
+its terminal history or restore a session.
+
 ## Current state and gaps
 
 The implementation now provides the required conversation foundation:

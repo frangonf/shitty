@@ -88,8 +88,11 @@ its presentation consequences are recorded in
 
 zmx is not a dependency of the Pi rendering MVP. Product work around persistent
 SSH sessions, detach/reattach, reconnect UX and session management belongs to a
-later transport milestone alongside mosh, profiles and related connection work.
-The probe remains valuable documentation and may inform that future phase.
+later transport milestone alongside mosh and related connection work. Saved
+server profiles are now a separate narrow exception in the
+[saved-server/key-management plan](server-key-management.md), not terminal
+session persistence. The probe remains valuable documentation and may inform
+that future phase.
 
 ## Evaluation evidence
 

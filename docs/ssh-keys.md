@@ -1,5 +1,11 @@
 # SSH keys
 
+This document describes the implemented import and per-key storage behavior.
+The approved next slice, [Saved servers and key management](server-key-management.md),
+plans key generation, public-key management/install and saved server profiles
+with one vault unlock and opt-in password/passphrase storage. Those features
+and the changed unlock policy are not implemented yet.
+
 ## Import and connect
 
 In the connection form, choose **Private key**, then **Import private-key file**

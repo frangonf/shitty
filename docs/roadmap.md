@@ -1,10 +1,11 @@
 # Product roadmap
 
-**Updated:** 2026-09-20
+**Updated:** 2026-11-12
 
 shitty is not trying to differentiate itself through another SSH connection
 stack. The secure `russh` session implemented in M1 is sufficient to support
-product work and is frozen except for regressions or security fixes.
+product work. Changes are limited to regressions, security fixes and the narrow
+saved-server/key-management exception below.
 
 The product hypothesis is **ShittyUI**: a mobile VT-to-UI translation layer.
 Reliable touch and Gboard input combine with reflowable linear output and live
@@ -71,18 +72,28 @@ and alternate-screen fallback. The proving journey is
 commit measurements remain the basis for renderer optimization rather than
 speculation.
 
+## Approved narrow exception: saved servers and keys
+
+Private-key import and Android device-authenticated saved keys are implemented;
+see [SSH keys](ssh-keys.md) for their current per-key unlock behavior.
+
+The next approved slice is [Saved servers and key management](server-key-management.md):
+Rust-generated Ed25519 keys, public-key display/copy/share and confirmed remote
+installation, plus saved server profiles using keys or explicitly saved
+passwords/passphrases. The target UX is one device-authenticated vault unlock,
+then one tap on a trusted server. This needs a deliberate vault/migration change;
+it is not already implemented. The linked document is the single implementation
+and connection-UX plan. It does not replace remaining ShittyUI physical proof.
+
 ## Deferred
 
-Until the ShittyUI mobile experience is proven, do not expand SSH
-connection features, authentication methods or transport integration. The
-existing SSH path receives correctness and security fixes. The explicitly
-approved exception is private-key file import and Android device-authenticated
-saved keys; see [SSH keys](ssh-keys.md). Profiles, key generation, agents and
-additional authentication methods remain deferred.
+Beyond that exception, do not expand SSH connection features, authentication
+methods or transport integration until the ShittyUI mobile experience is proven.
+The existing SSH path receives correctness and security fixes.
 
-SSH product work resumes with the later transport phase, alongside mosh. That
-phase may include reconnection behavior, connection profiles, persistent zmx
-session UX, additional credential integrations and transport selection.
+Broader SSH product work resumes with the later transport phase, alongside mosh.
+That phase may include reconnection behavior, persistent zmx session UX,
+additional credential integrations and transport selection.
 Multi-session UX, native agent semantics, Kitty images and broader Android
 keyboard compatibility are also post-MVP. zmx remains documented as the local
 PTY and VT-probing tool used during Pi research, not an MVP product dependency.
