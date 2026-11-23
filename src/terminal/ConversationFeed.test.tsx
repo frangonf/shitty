@@ -790,13 +790,22 @@ describe("ShittyUI conversation feed", () => {
     expect(harness!.onFocusInput).not.toHaveBeenCalled();
   });
 
-  it.each(["\n", "\r"])(
-    "offers copy but not reuse for a command containing %j",
-    (separator) => {
-      const command = `echo first${separator}echo second`;
+  it.each([
+    { reason: "a line feed", command: "echo first\necho second" },
+    { reason: "a carriage return", command: "echo first\recho second" },
+    { reason: "truncation", command: "echo first…", commandTruncated: true },
+  ])(
+    "offers copy but not reuse for $reason",
+    ({ command, commandTruncated = false }) => {
       const { container, onCopy } = renderFeed(
         snapshotWith([
-          commandItem({ id: 2, phase: "completed", command, exitStatus: 0 }),
+          commandItem({
+            id: 2,
+            phase: "completed",
+            command,
+            commandTruncated,
+            exitStatus: 0,
+          }),
           commandItem({ id: 3, phase: "editing", command: "draft" }),
         ]),
       );

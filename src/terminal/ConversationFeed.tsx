@@ -554,6 +554,7 @@ function CommandCard({
             </button>
           )}
           {canReuseCommand &&
+            !item.commandTruncated &&
             item.command !== "" &&
             !/[\r\n]/u.test(item.command) && (
               <button
