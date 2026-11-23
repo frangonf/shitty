@@ -422,8 +422,9 @@ The composer is a read-only semantic mirror of the remote zsh line editor:
   and editing;
 - React does not predict edits or modify the remote buffer;
 - Enter is never synthesized by a reuse action;
-- command reuse inserts through semantic paste and leaves execution to the
-  user;
+- command reuse inserts single-line text through mode-aware paste and leaves
+  execution to the user; multiline reuse is rejected before changing the draft
+  because the remote paste mode can change before input arrives;
 - terminal key-bar taps preserve hidden-input focus so Gboard stays open while
   the shell still expects input;
 - resizing the visual viewport keeps the live cursor visible while following;

@@ -188,6 +188,23 @@ impl SessionManager {
             .map_err(Into::into)
     }
 
+    pub async fn reuse_command(
+        &self,
+        session_id: u64,
+        text: String,
+        clear_draft: bool,
+    ) -> Result<(), ManagerError> {
+        if text.len() > MAX_PASTE_BYTES {
+            return Err(ManagerError::new("command is too large"));
+        }
+        self.entry(session_id)
+            .await?
+            .terminal
+            .reuse_command(text, clear_draft)
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn focus(&self, session_id: u64, focused: bool) -> Result<(), ManagerError> {
         self.entry(session_id)
             .await?
