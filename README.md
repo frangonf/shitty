@@ -202,13 +202,15 @@ test-fixtures/ deterministic VT fixtures shared by Rust and TypeScript tests
 - **Presentations.** ShittyUI and Terminal are reversible primary-screen
   presentations. Alternate-screen applications temporarily force the rigid
   Canvas. Editing, running and completed commands share the ShittyUI feed.
-- **Gboard.** Gboard is the MVP mobile keyboard target; Samsung Keyboard and
-  SwiftKey coverage is deferred. Input uses the WebView hidden textarea, and a
-  native Android `InputConnection` is reserved for reproducible composition or
-  deletion failures. The accepted IME model is recorded in
-  [Android IME layout learnings](docs/learnings/android-ime.md).
-- **Android system bars.** The app hides only the status bar and allows
-  transient system-swipe reveal. Navigation and the IME stay system-owned.
+- **Gboard.** Gboard is the MVP mobile keyboard target. Tap the Terminal grid
+  or the ShittyUI composer to open it. Use Android Back to dismiss it.
+  Use **Settings → Key row** to show the extra keys always, with the on-screen
+  keyboard, or never. Settings is available on the connection screen and
+  during a session.
+  [Android keyboard controls and layout](docs/learnings/android-ime.md)
+- **Android system bars.** On Android 15 the status bar stays visible to avoid
+  a white strip when Gboard opens. Other versions allow a transient top-swipe
+  reveal. The app header has its own **Settings → Top bar** control.
 - **Icons.** The app icon source is `shitty_logo.png`. After changing it, run
   `pnpm tauri icon icon-manifest.json` and commit the regenerated
   `src-tauri/icons/` assets. Android init and build copy those icons into the

@@ -15,6 +15,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.graphics.Insets
@@ -26,6 +27,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
 
 class MainActivity : TauriActivity() {
+  private var workspaceWebView: WebView? = null
+  private var imeVisible: Boolean? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
@@ -36,6 +40,21 @@ class MainActivity : TauriActivity() {
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (hasFocus) configureStatusBar()
+  }
+
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    workspaceWebView = webView
+  }
+
+  private fun reportImeVisibility(visible: Boolean) {
+    val webView = workspaceWebView ?: return
+    if (imeVisible == visible) return
+    imeVisible = visible
+    webView.evaluateJavascript(
+      "window.__SHITTY_IME_VISIBLE__ = $visible; window.dispatchEvent(new Event('shitty:ime-visibility'));",
+      null,
+    )
   }
 
   private fun fitContentInsideInsets() {
@@ -51,12 +70,13 @@ class MainActivity : TauriActivity() {
       // Keep the header out of the status bar area even during transient reveal.
       val safe = insets.getInsetsIgnoringVisibility(topObstructions)
       content.updatePadding(left = safe.left, top = safe.top, right = safe.right, bottom = keyboardBottom)
-      return WindowInsetsCompat.Builder(insets.inset(safe.left, safe.top, safe.right, 0))
+      return WindowInsetsCompat.Builder(insets.inset(safe.left, safe.top, safe.right, keyboardBottom))
         .setInsets(ime, Insets.NONE)
         .build()
     }
 
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      reportImeVisibility(insets.isVisible(ime))
       finalBottomInset = insets.getInsets(ime).bottom
       insetContent(insets, if (imeAnimation == null) finalBottomInset else view.paddingBottom)
     }
