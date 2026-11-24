@@ -394,6 +394,27 @@ fn mouse_events_use_the_applications_tracking_format() {
 }
 
 #[test]
+fn mouse_suppresses_motion_within_an_encoded_cell() {
+    let mut engine = GhosttyEngine::new(80, 24, 100).unwrap();
+    engine.resize(24, 80, 10, 20).unwrap();
+    engine.feed(b"\x1b[?1003h\x1b[?1006h");
+    let mut event = MouseInput {
+        action: MouseAction::Press,
+        button: Some(MouseButton::Left),
+        x: 15.0,
+        y: 25.0,
+        modifiers: KeyModifiers::default(),
+        any_button_pressed: true,
+    };
+    assert_eq!(engine.encode_mouse(&event).unwrap(), b"\x1b[<0;2;2M");
+    event.action = MouseAction::Motion;
+    event.x = 19.0;
+    assert!(engine.encode_mouse(&event).unwrap().is_empty());
+    event.x = 20.0;
+    assert_eq!(engine.encode_mouse(&event).unwrap(), b"\x1b[<32;3;2M");
+}
+
+#[test]
 fn reserves_an_editing_block_id_before_the_command_is_submitted() {
     use shitty_lib::blocks::{FeedItem, Integration, Phase};
 

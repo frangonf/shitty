@@ -22,11 +22,13 @@ use libghostty_vt::mode::Mode;
 use libghostty_vt::mouse::{self, Encoder as MouseEncoder, Event as GhosttyMouseEvent};
 use libghostty_vt::paste;
 use libghostty_vt::point::{Coordinate as PointCoordinate, Point, Space as PointSpace};
-use libghostty_vt::render::{CellIterator, CursorVisualStyle, Dirty, RowIterator};
+use libghostty_vt::render::{CellIterator, Dirty, RowIterator};
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
 use libghostty_vt::screen::{CellSemanticContent, CellWide, RowSemanticPrompt, Screen};
 use libghostty_vt::style::Underline;
-use libghostty_vt::terminal::ScrollViewport as GhosttyScrollViewport;
+use libghostty_vt::terminal::{
+    CursorStyle as CursorVisualStyle, ScrollViewport as GhosttyScrollViewport,
+};
 use libghostty_vt::{Error, RenderState, Terminal};
 
 use crate::blocks::{
@@ -291,7 +293,7 @@ impl GhosttyEngine {
                     {
                         effects.push(EngineEffect::ClipboardDenied);
                     }
-                    write.reply(Err(ClipboardWriteError::Denied), false);
+                    write.reply(Err(ClipboardWriteError::Denied)).finish();
                 }
             })?
             .on_size({
@@ -686,7 +688,7 @@ impl GhosttyEngine {
             .ok()?;
         let bottom = self
             .terminal
-            .point_from_grid_ref(&bottom_ref, PointSpace::Screen)
+            .point_from_grid_ref(bottom_ref, PointSpace::Screen)
             .ok()??;
         let cursor_ref = self
             .terminal
@@ -694,7 +696,7 @@ impl GhosttyEngine {
             .ok()?;
         let cursor = self
             .terminal
-            .point_from_grid_ref(&cursor_ref, PointSpace::Screen)
+            .point_from_grid_ref(cursor_ref, PointSpace::Screen)
             .ok()??;
         let starts: Vec<PointCoordinate> = starts
             .iter()
@@ -808,7 +810,7 @@ impl GhosttyEngine {
             .ok()?;
         let end = self
             .terminal
-            .point_from_grid_ref(&end_ref, PointSpace::Screen)
+            .point_from_grid_ref(end_ref, PointSpace::Screen)
             .ok()??;
         if (start_point.y, start_point.x) > (end.y, end.x) {
             return None;
@@ -849,9 +851,7 @@ impl GhosttyEngine {
     fn format_output_at(&self, grid_ref: GridRef<'_>) -> Option<String> {
         let selection = self.terminal.select_output(grid_ref).ok()??;
         let mut formatter = Formatter::new(&self.terminal).ok()?;
-        // SAFETY: select_output returned live endpoints on this terminal's
-        // active screen, which cannot change while the formatter borrows it.
-        unsafe { formatter.set_selection(Some(&selection)) }.ok()?;
+        formatter.set_selection(Some(selection)).ok()?;
         let bytes = formatter
             .set_format(Format::Plain)
             .ok()?
@@ -869,7 +869,7 @@ impl GhosttyEngine {
         self.terminal.scroll_viewport(match scroll {
             ViewportScroll::Bottom => GhosttyScrollViewport::Bottom,
             ViewportScroll::Delta(delta) => GhosttyScrollViewport::Delta(delta as isize),
-        });
+        })?;
         Ok(self.terminal.scrollbar()?.offset != before)
     }
 
