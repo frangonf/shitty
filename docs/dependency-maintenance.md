@@ -2,6 +2,10 @@
 
 Last reviewed: 2026-11-24.
 
+Find tool pins in [mise.toml](../mise.toml) and [mise.lock](../mise.lock), Node
+dependencies in the [workspace lockfile](../pnpm-lock.yaml) and Rust dependencies
+in [Cargo.lock](../src-tauri/Cargo.lock).
+
 Use `mise outdated --no-global --bump` for tools and `mise exec -- pnpm outdated -r`
 for the frontend. Update exact pins with `pnpm update -r --latest --save-exact`
 through mise. Keep the workspace's 24-hour release-age delay, strict peers,
@@ -18,51 +22,44 @@ CI audits the frontend lockfile with `pnpm audit -r`. Rust advisories must also 
 reviewed against `src-tauri/Cargo.lock`; a clean npm audit does not cover Rust.
 
 The tool lockfile targets Linux/glibc and macOS. The pinned hk and mr-boxington
-releases publish no macOS Intel builds. This refresh was validated on Linux and
-the pinned Android emulator.
+releases publish no macOS Intel builds. Local validation covers Linux and the
+pinned Android emulator.
 
 ## Compatibility holds
 
-- **Dagger module TypeScript:** The Dagger SDK uses the JavaScript compiler API
-  for AST introspection. Keep the CI module on the compiler version supported
-  by the SDK until it supports the frontend compiler.
-- **Zig:** Use the version required by the Ghostty revision bundled by
-  `libghostty-vt-sys`. Revisit when the binding updates its Zig requirement and
-  validate native and Android builds together.
-- **Java:** Use the latest Temurin security release in the Android Gradle
-  toolchain's supported Java line. Revisit the Java major when the generated
-  Android project requires it.
-- **Android emulator API 36:** keep the supported Pixel 9 emulator and acceptance
-  journeys on API 36. Tauri compiles against API 37 with build tools 37 and NDK 30;
-  the minimum supported API remains 24. NDK 30 needs API-qualified C compiler
-  targets when mbx wraps clang, so the target-specific `CFLAGS` in `mise.toml`
-  match `bundle.android.minSdkVersion`. Revisit the emulator API with an explicit
-  acceptance-target migration.
-- **Tauri 2:** keep stable Tauri releases; Tauri 3 is prerelease. Preserve static ACL
-  resolution (`default-features = false`) until the documented ACL integration is
-  validated with a replacement.
+- **Dagger TypeScript.** The Dagger SDK calls `SyntaxKind` and AST helpers at
+  runtime. Using the frontend's TypeScript in the Dagger module passed typechecks
+  and crashed on function execution. Keep the separate [module pin](../ci/package.json)
+  until the SDK supports the frontend compiler at runtime.
+- **Zig and Java.** Use the pins in [mise.toml](../mise.toml). Ghostty requires
+  the Zig release selected by its binding. The published Rust binding builds
+  its own pinned Ghostty revision. Adopting a new native VT release requires
+  matching Rust bindings and validation on desktop and Android. Keep Temurin on
+  the line supported by the generated Android
+  Gradle project and take security updates on that line.
+- **Android SDK and NDK.** Use the emulator image and build SDK installed by
+  [mise.toml](../mise.toml). The NDK requires API-qualified C compiler targets
+  when mbx wraps clang. Keep `CFLAGS` aligned with `bundle.android.minSdkVersion`
+  in [tauri.conf.json](../src-tauri/tauri.conf.json). Migrate the emulator image
+  together with the acceptance journeys.
+- **Tauri.** Use stable releases and preserve the static ACL feature set in
+  [Cargo.toml](../src-tauri/Cargo.toml) until a replacement is validated.
 
-Cargo also retains upstream constraints on `generic-array` 0.14.7 (exactly pinned
-by `crypto-common`), the older TOML 0.8 dependency family (`proc-macro-crate` pins
-`toml_datetime` 0.6.3). Updating these requires upstream changes.
+Cargo also retains upstream constraints on `generic-array` from `crypto-common`
+and on the TOML dependency family from `proc-macro-crate`. Updating these requires
+upstream changes.
 
-## Previous refresh on November 6, 2026
+## November 6, 2026 refresh
 
-- Updated Tailwind/Vite integration to 4.3.4, the React Vite plugin to 6.2.1,
-  Vite to 8.3.6 and Vitest to 5.1.0, plus compatible transitive dependencies.
-- Updated russh to 0.65.1, including upstream fixes for GHSA-736f-c93q-9fwx and
-  GHSA-9264-jvgf-6w2f, and refreshed the Cargo lockfile.
-- Updated pnpm to 12.18.0, hk to 2.11.1, mr-boxington to 1.29.2 and zizmor to
-  1.32.0. GitHub Actions and Dagger use mise 2026.11.1; 2026.11.2 and 2026.11.3
-  were less than 24 hours old at review time. The minimum supported mise version
-  remains 2026.10.25 because the existing lockfile format is unchanged. Refreshed
-  the digest pins for Dagger's Node and Rust container images.
+The [refresh commit](https://github.com/frangonf/shitty/commit/9ff681ca0313c0b9628204c5768e2453d45d884b)
+records the exact dependency and toolchain changes, including russh fixes for
+GHSA-736f-c93q-9fwx and GHSA-9264-jvgf-6w2f.
+
 - Scope mbx export receipts to each CI run/job attempt. Reusing the `ci` group on
   a persistent runner included old failed exports whose cache objects had been
   evicted, failing the cache export after all Rust checks passed.
 - Checked the remaining direct packages, tool releases, GitHub Actions and Android
-  SDK/NDK pins; no compatible update was needed. Android platform 37.1/37.2 does
-  not replace Tauri's requested compile platform 37.0.
+  SDK/NDK pins. Keep the exact compile platform requested by Tauri installed.
 
 Validation covers the native Linux quality gates, frozen installs, npm audits,
 Dagger SDK generation/typechecking/function discovery, and an ARM64 Android debug
@@ -72,22 +69,20 @@ compatibility deprecation warnings; no warning suppressions were added.
 
 ## November 24, 2026 refresh
 
-- Refreshed the frontend, Rust and CI lockfiles. The current Oxlint release
-  passes with the existing React rules enabled.
-- The russh update resolves RSA to the patched stable release identified by
-  [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html).
+- Updated frontend, Rust, and CI dependencies and refreshed their lockfiles.
+- The latest Oxlint passes with the existing React rules enabled.
+- The russh update pulls in the stable RSA release that fixes the timing
+  side channel. [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
 - Both npm lockfiles audit clean. RustSec reports the three upstream warnings
   below.
 
 ## Remaining upstream Rust advisories
 
-RustSec still reports the dependencies below.
-
-| Dependency               | Finding                                                                                                                                | Constraint and revisit trigger                                                                                                     |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `glib` 0.18.5            | [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html), also GHSA-wrw7-89jp-8q8g: unsound string-variant iteration | Tauri's Linux GTK3 stack requires GLib 0.18. Revisit when Tauri migrates its GTK stack or a compatible backport becomes available. |
-| `chrono` 0.4.45          | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html): unmaintained                                               | A transitive dependency of `russh-util` in the cross-platform lockfile. Revisit when upstream migrates.                            |
-| `proc-macro-error` 1.0.4 | [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370.html): unmaintained                                               | A maintenance warning for a build-time dependency of the GTK3 macro stack. Revisit when upstream changes its macro dependencies.   |
+| Dependency         | Finding                                                                                                                                 | Constraint and revisit trigger                                                                                        |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `glib`             | [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html), also GHSA-wrw7-89jp-8q8g. Unsound string-variant iteration. | Tauri's Linux GTK3 stack requires the affected GLib line. Revisit on a compatible backport or upstream GTK migration. |
+| `chrono`           | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html). Unmaintained.                                               | A transitive dependency of `russh-util` in the cross-platform lockfile. Revisit when upstream migrates.               |
+| `proc-macro-error` | [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370.html). Unmaintained.                                               | A build-time dependency of the GTK3 macro stack. Revisit with an upstream macro-stack migration.                      |
 
 Keep the advisories visible until upstream provides compatible fixes or changes
 its dependency requirements.

@@ -62,13 +62,18 @@ await test("bundles the licensed CaskaydiaMono terminal faces without glyph subs
   );
   assert.match(license, /SIL OPEN FONT LICENSE Version 1\.1/);
 
-  const provenance = readFileSync(
-    new URL("../src/assets/fonts/README.md", import.meta.url),
-    "utf8",
-  );
-  assert.match(provenance, /Nerd Fonts v3\.5\.1/);
+  const provenance = JSON.parse(
+    readFileSync(
+      new URL("../src/assets/fonts/provenance.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { sourceArchive: string; sourceSha256: string };
   assert.match(
-    provenance,
-    /e4fe0248bbe2558e907d26b55ed287403972f946239a4ea3f7a8afd3365ad6ba/,
+    provenance.sourceArchive,
+    /^https:\/\/github\.com\/ryanoasis\/nerd-fonts\/releases\/download\/v[\d.]+\/CascadiaMono\.tar\.xz$/,
+  );
+  assert.equal(
+    provenance.sourceSha256,
+    "e4fe0248bbe2558e907d26b55ed287403972f946239a4ea3f7a8afd3365ad6ba",
   );
 });

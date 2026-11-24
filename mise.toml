@@ -169,11 +169,11 @@ description = "Install the latest debug APK on one ready Android device"
 run = "node scripts/run-android.ts node scripts/android-install.ts"
 
 [tasks."deploy:android"]
-description = "Build, install, cold-launch and verify the app on the Moto G85 5G"
-run = "node scripts/run-android.ts node scripts/android-deploy.ts"
+description = "Build, install, cold-launch and verify the app on a physical Android device"
+run = "node --env-file-if-exists=.env.android scripts/run-android.ts node scripts/android-deploy.ts"
 
 [tasks."deploy:android:test"]
-description = "Deploy to the Moto with local test connection defaults"
+description = "Deploy to an Android phone with local test connection defaults"
 env = { _.file = ".env.android-test" }
 run = """
 set -eu
@@ -187,7 +187,7 @@ if [ "$VITE_SHITTY_TEST_PORT" -lt 1 ] || [ "$VITE_SHITTY_TEST_PORT" -gt 65535 ];
   echo "VITE_SHITTY_TEST_PORT must be an integer from 1 to 65535." >&2
   exit 1
 fi
-node scripts/run-android.ts node scripts/android-deploy.ts
+mise run deploy:android
 """
 
 [tasks."clean:android"]

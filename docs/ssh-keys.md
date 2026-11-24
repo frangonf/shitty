@@ -120,7 +120,7 @@ builds; it avoids starting a second Rust/WebView event loop during native tests.
   prompt cancellation, corrupt-record deletion and a real PIN-authenticated
   save/reopen/unlock round trip, prompt-free reuse within one app run, cache
   clearing on close and authenticated metadata-tampering rejection
-  on the pinned Pixel 9/API 36 AVD.
+  on the pinned Pixel 9 AVD.
 
 Run repository checks with `mise run verify`. Run native checks with
 `mise run test:android:keys`. For the full authentication test, configure a
