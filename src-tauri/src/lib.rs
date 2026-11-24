@@ -10,6 +10,7 @@ pub mod engine;
 pub mod key_store;
 pub mod osc;
 mod server_profiles;
+mod session_indicator;
 pub mod ssh;
 
 use blocks::ShittyUiSnapshot;
@@ -17,7 +18,7 @@ use engine::ghostty::{KeyInput, MouseInput};
 use engine::snapshot::Snapshot;
 use ssh::known_hosts::KnownHosts;
 use ssh::manager::SessionManager;
-use ssh::session::{ConnectOptions, SessionEvent};
+use ssh::session::{ConnectOptions, SessionEvent, SessionStatus};
 use tauri::Manager;
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -67,8 +68,9 @@ async fn session_connect(
     app: tauri::AppHandle,
 ) -> Result<u64, String> {
     // Saved keys are unlocked inside the session, after host-key verification.
+    let unlock_app = app.clone();
     let unlock: ssh::session::SavedKeyUnlock = std::sync::Arc::new(move |id, destination| {
-        let app = app.clone();
+        let app = unlock_app.clone();
         Box::pin(async move {
             app.state::<key_store::KeyStore>()
                 .unlock(id, destination)
@@ -79,19 +81,32 @@ async fn session_connect(
         .connect(options, Some(unlock))
         .await
         .map_err(|error| error.to_string())?;
-    forward_session_events(receiver, events);
+    forward_session_events(app, session_id, receiver, events);
     Ok(session_id)
 }
 
 fn forward_session_events(
+    app: tauri::AppHandle,
+    session_id: u64,
     mut receiver: tokio::sync::mpsc::Receiver<SessionEvent>,
     events: tauri::ipc::Channel<SessionEvent>,
 ) {
     tauri::async_runtime::spawn(async move {
+        let mut active = false;
         while let Some(event) = receiver.recv().await {
+            if let SessionEvent::Status { status } = &event {
+                let connected = *status == SessionStatus::Connected;
+                if active != connected {
+                    active = connected;
+                    session_indicator::set_active(&app, session_id, active).await;
+                }
+            }
             if events.send(event).is_err() {
                 break;
             }
+        }
+        if active {
+            session_indicator::set_active(&app, session_id, false).await;
         }
     });
 }
@@ -278,8 +293,10 @@ async fn key_store_delete(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(key_store::init())
+    let builder = tauri::Builder::default().plugin(key_store::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(session_indicator::init());
+    builder
         .setup(|app| {
             let known_hosts_path = app.path().app_data_dir()?.join("known-hosts.json");
             let known_hosts = KnownHosts::load(&known_hosts_path)?;
@@ -300,6 +317,7 @@ pub fn run() {
             key_store_delete,
             demo_snapshot,
             session_connect,
+            session_indicator::session_minimize,
             session_frame,
             session_ui_snapshot,
             session_key,

@@ -1,4 +1,5 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import shittyLogo from "../src-tauri/icons/128x128.png";
 import {
   useCallback,
   useEffect,
@@ -178,6 +179,9 @@ function App() {
   const connectionAttempt = useRef<{ openOnConnect: boolean } | null>(null);
   const { screen, sessions, error } = navigation;
   const current = sessions.find((session) => session.id === screen) ?? null;
+  const hasActiveSession =
+    isTauri() &&
+    sessions.some((session) => session.state.status === "connected");
 
   const navigate = useCallback((screen: SessionNavigation["screen"]): void => {
     if (connectionAttempt.current)
@@ -185,6 +189,11 @@ function App() {
     setNavigation((state) => ({ ...state, screen, error: null }));
   }, []);
   const openSessions = useCallback(() => navigate("sessions"), [navigate]);
+  const minimize = (): void => {
+    void invoke("session_minimize").catch((error) =>
+      setNavigation((state) => ({ ...state, error: String(error) })),
+    );
+  };
 
   const updateSession = (
     id: number,
@@ -310,7 +319,8 @@ function App() {
     return (
       <main className="fixed inset-0 flex min-h-0 flex-col bg-zinc-950 text-zinc-100">
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
-          <h1 className="text-sm font-semibold">Sessions</h1>
+          {hasActiveSession && <SessionMinimizeButton onMinimize={minimize} />}
+          <h1 className="mr-auto text-sm font-semibold">Sessions</h1>
           <button
             type="button"
             className="min-h-10 rounded bg-amber-600 px-3 text-sm font-medium text-zinc-950 active:bg-amber-500"
@@ -394,6 +404,7 @@ function App() {
       onConnect={connect}
       takeStartupUnlock={takeStartupUnlock}
       onOpenSessions={sessions.length || connecting ? openSessions : undefined}
+      onMinimize={hasActiveSession ? minimize : undefined}
       onDisconnect={disconnect}
       onViewMode={(mode) => {
         if (current)
@@ -415,6 +426,20 @@ function App() {
   );
 }
 
+function SessionMinimizeButton({ onMinimize }: { onMinimize: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Minimize app"
+      title="Minimize app"
+      className="grid size-12 shrink-0 touch-manipulation place-items-center rounded active:bg-zinc-800"
+      onClick={onMinimize}
+    >
+      <img src={shittyLogo} alt="" className="size-8" />
+    </button>
+  );
+}
+
 interface TerminalWorkspaceProps {
   liveSession: LiveSession | null;
   error: string | null;
@@ -427,6 +452,7 @@ interface TerminalWorkspaceProps {
     grid: GridDimensions,
   ) => Promise<void>;
   onOpenSessions: (() => void) | undefined;
+  onMinimize: (() => void) | undefined;
   onDisconnect: (sessionId: number) => void;
   onViewMode: Dispatch<SetStateAction<TerminalViewMode>>;
   onHostKeyDecision: (prompt: HostKeyPrompt) => void;
@@ -441,6 +467,7 @@ function TerminalWorkspace({
   onConnect,
   takeStartupUnlock,
   onOpenSessions,
+  onMinimize,
   onDisconnect,
   onViewMode: setViewMode,
   onHostKeyDecision,
@@ -1095,6 +1122,7 @@ function TerminalWorkspace({
     >
       {showTopBar && (
         <header className="flex shrink-0 items-center gap-2 border-b border-zinc-800 px-2 py-0.5">
+          {onMinimize && <SessionMinimizeButton onMinimize={onMinimize} />}
           <div
             className="flex min-w-0 flex-1 touch-pan-y items-baseline gap-2 select-none"
             title="Swipe horizontally to switch terminal presentation"
@@ -1256,6 +1284,7 @@ function TerminalWorkspace({
               : null
           }
           onOpenSessions={onOpenSessions}
+          onMinimize={onMinimize}
           headerVisible={selectedHeaderVisible}
           orientation={layoutOrientation}
           keyRowVisibility={keyRowVisibility}

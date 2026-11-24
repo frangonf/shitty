@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_notification_channel">SSH sessions</string>
+    <plurals name="active_ssh_sessions">
+        <item quantity="one">%d active SSH session</item>
+        <item quantity="other">%d active SSH sessions</item>
+    </plurals>
+</resources>

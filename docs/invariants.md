@@ -109,8 +109,10 @@ Rust; React never derives command lifecycle or parses VT from grid cells.
   insets to the WebView. The header stays below the system bar while the grid,
   accessory bar and hidden input resize as one layout.
 - Android 15 keeps the status bar visible to prevent a white strip in the
-  camera cutout area when Gboard opens. Other Android versions hide the status
-  bar with transient swipe reveal. Android manages the navigation bars and IME.
+  camera cutout area when Gboard opens. Live SSH sessions also keep the status
+  bar visible for their notification. Other Android versions use transient
+  swipe reveal when there are no active sessions. Android manages the
+  navigation bars and IME.
 - Workspace size changes resize Ghostty and the remote PTY immediately, even
   when ShittyUI hides the Canvas. Concurrent IME animation updates are
   serialized and retain only the latest pending size.

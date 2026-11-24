@@ -50,6 +50,8 @@
 !/src-tauri/icons/**
 !/src-tauri/src/**
 !/src-tauri/android/**/*.kt
+!/src-tauri/android/main/res/drawable/shitty_status_icon.xml
+!/src-tauri/android/main/res/values/session_indicator.xml
 !/src-tauri/android/debug/AndroidManifest.xml
 !/src-tauri/tests/**
 !/src-tauri/examples/refresh_pi_vt_fixture.rs

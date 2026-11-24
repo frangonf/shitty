@@ -297,6 +297,7 @@ pub async fn session_connect_profile(
         .call("serverDestination", serde_json::json!({ "id": profile_id }))
         .await?;
     let options = grid.options(destination.host, destination.port, destination.username);
+    let credential_app = app.clone();
     let authentication = Box::pin(async move {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -311,7 +312,7 @@ pub async fn session_connect_profile(
             unlock_id: destination.unlock_id,
         };
         // The SSH session polls this future only after host-key verification.
-        let mut credential: StoredCredential = app
+        let mut credential: StoredCredential = credential_app
             .state::<KeyStore>()
             .call("serverCredential", request)
             .await?;
@@ -331,7 +332,7 @@ pub async fn session_connect_profile(
         .connect_deferred(options, Some(authentication))
         .await
         .map_err(|error| error.to_string())?;
-    crate::forward_session_events(receiver, events);
+    crate::forward_session_events(app, session_id, receiver, events);
     Ok(session_id)
 }
 
