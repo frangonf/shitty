@@ -49,6 +49,13 @@ class MainActivity : TauriActivity() {
     workspaceWebView = webView
   }
 
+  fun reportServerVaultLocked() {
+    workspaceWebView?.evaluateJavascript(
+      "window.dispatchEvent(new Event('shitty:vault-locked'));",
+      null,
+    )
+  }
+
   private fun registerWorkspaceBack() {
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {

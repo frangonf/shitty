@@ -56,6 +56,16 @@ fn saved_key_wire_credentials_cannot_bypass_native_resolution() {
     }
 }
 
+#[test]
+fn generic_connect_cannot_request_native_deferred_credentials() {
+    let payload = serde_json::json!({
+        "host": "other.example.com", "port": 22, "username": "user",
+        "authentication": { "type": "deferred" },
+        "cols": 80, "rows": 24, "cellWidth": 8, "cellHeight": 16
+    });
+    assert!(serde_json::from_value::<ConnectOptions>(payload).is_err());
+}
+
 fn options_with_saved_key(key_id: String, passphrase: Option<String>) -> ConnectOptions {
     serde_json::from_value(serde_json::json!({
         "host": "example.com", "port": 22, "username": "user",

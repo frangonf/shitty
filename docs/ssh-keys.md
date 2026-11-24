@@ -1,10 +1,27 @@
 # SSH keys
 
-This document describes the implemented import and per-key storage behavior.
-The approved next slice, [Saved servers and key management](server-key-management.md),
-plans key generation, public-key management/install and saved server profiles
-with one vault unlock and opt-in password/passphrase storage. Those features
-and the changed unlock policy are not implemented yet.
+## Saved servers on Android
+
+Use **Add server** to save a name, host, port and username with password or
+private-key authentication. Passwords and key passphrases are saved only when
+you opt in. **Quick connect** opens the same form for an unsaved login.
+
+With a saved-servers vault, the app asks Android to unlock it once on startup.
+Use a strong biometric or the device PIN, pattern or password. Once the vault
+is open, tap a trusted server with saved credentials to connect. A new or
+changed server fingerprint still needs your approval.
+
+Saving a profile with a previously saved private key moves that key into the
+vault. Android asks you to unlock the old record, and you enter its SSH
+passphrase if encrypted. The app keeps the key ID and checks the encrypted
+copy before removing the old record. Multiple profiles can use the same key.
+Changes to a server address or username require you to choose whether to save
+credentials for that destination.
+
+After the device screen turns off or you select **Lock**, the app hides the
+saved list and clears the unlock from memory. Existing SSH sessions keep
+running. A locally reset vault loses the profiles and keys stored in it.
+See the [saved servers and key management plan](server-key-management.md).
 
 ## Import and connect
 
@@ -27,20 +44,20 @@ plaintext or browser-storage fallback.
 
 1. Import or paste a key and enter its passphrase if encrypted.
 2. Give it a name and select **Save key on this device**.
-3. Authenticate using a strong biometric or the device PIN, pattern or password.
+3. Authenticate using a strong biometric or the device PIN, pattern or password
+   if the saved-servers vault is locked or has not been set up.
 4. On future connections, select the named key. Enter its SSH passphrase again
    if needed, then connect. The first connection that uses the key after
    opening shitty asks for device authentication; later connections in the
    same app run reuse it.
 
-Saving does not connect and always requires device authentication. Using a
-key requires it **once per key per app run**: after the server's host key is
-accepted, the system prompt names the key and the destination (`user@host`).
-The unlocked key stays in memory until shitty is closed (its activity is
-destroyed or the OS kills the process) or the key is deleted; it is then
-zeroed. SSH-key passphrases are **never saved**; device authentication does
-not replace an encrypted key's passphrase. Names and SHA-256 public-key
-fingerprints are visible without authentication.
+Keys saved directly into the unlocked vault share its authorization. Keys
+still in the older per-key store ask for device authentication on first use
+after the server's host key is accepted. The prompt names the key and the
+destination (`user@host`). Their unlocked cache clears on device screen-off,
+explicit vault lock, activity destruction or deletion. Names and SHA-256
+fingerprints from the older store remain visible before authentication. The
+Quick connect form takes passphrases for that connection only.
 
 **Delete saved key** asks for confirmation, then removes the wrapping key and
 ciphertext. Deletion does not require decryption, so keys can still be removed
@@ -52,7 +69,10 @@ up securely; re-import it if necessary. There is no export or cloud sync.
 
 - Rust validates the key, name and credential bounds. Only the original private
   key—not its passphrase or decrypted OpenSSH representation—goes to storage.
-- Each record has its own non-exportable Android Keystore AES-256 key, with
+- The saved-servers vault uses an Android Keystore key to wrap a data key.
+  Its bounded, authenticated encrypted file holds both metadata and
+  credentials. The data key stays in native memory while unlocked.
+- Each legacy key has its own non-exportable Android Keystore AES-256 key, with
   `setUserAuthenticationRequired(true)` and an auth-per-use duration of zero.
   Both strong biometrics and device credentials are allowed. Because device
   credentials are allowed, enrolling or removing a fingerprint does not
@@ -64,7 +84,7 @@ up securely; re-import it if necessary. There is no export or cloud sync.
   in Keystore: it never outlives the activity, never persists to disk and is
   never readable by React. Rust requests an unlock only after host-key
   verification, so an unreachable or rejected server never triggers a prompt.
-- AES-GCM authenticates ciphertext and the record ID, name and fingerprint.
+- In the legacy store, AES-GCM authenticates ciphertext and the record ID, name and fingerprint.
   Only ciphertext and public metadata are written atomically to the app's
   private `noBackupFilesDir`. Android app backup and device transfer remain
   disabled. There are at most 20 saved records, with bounded keys and names.

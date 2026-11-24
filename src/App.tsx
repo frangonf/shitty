@@ -85,12 +85,15 @@ import {
   type Snapshot,
 } from "./terminal/snapshot";
 
-import { ConnectionForm } from "./ConnectionForm";
+import { SavedServers, type SavedServer } from "./SavedServers";
 import {
   DEFAULT_GRID,
   type GridDimensions,
   type ConnectOptions,
 } from "./connection";
+
+type ConnectionRequest =
+  ConnectOptions | { profile: SavedServer; secret: string | null };
 
 /**
  * If integrated zsh launches but never confirms a first prompt, fall back to
@@ -166,6 +169,12 @@ function App() {
       // Keep the preference usable for this app run if storage is denied.
     }
   }, [defaultView]);
+  const checkedStartupVault = useRef(false);
+  const takeStartupUnlock = useCallback(() => {
+    if (checkedStartupVault.current) return false;
+    checkedStartupVault.current = true;
+    return true;
+  }, []);
   const connectionAttempt = useRef<{ openOnConnect: boolean } | null>(null);
   const { screen, sessions, error } = navigation;
   const current = sessions.find((session) => session.id === screen) ?? null;
@@ -190,7 +199,7 @@ function App() {
   };
 
   const connect = async (
-    options: ConnectOptions,
+    request: ConnectionRequest,
     grid: GridDimensions,
   ): Promise<void> => {
     if (connectionAttempt.current) return;
@@ -242,19 +251,28 @@ function App() {
       }));
     };
     try {
-      const sessionId = await invoke<number>("session_connect", {
-        options: { ...options, ...grid },
-        events,
-      });
+      const destination = "profile" in request ? request.profile : request;
+      const sessionId =
+        "profile" in request
+          ? await invoke<number>("session_connect_profile", {
+              profileId: request.profile.id,
+              secret: request.secret,
+              grid,
+              events,
+            })
+          : await invoke<number>("session_connect", {
+              options: { ...request, ...grid },
+              events,
+            });
       if (initialState.status === "disconnected") {
         setNavigation((state) => ({ ...state, error: initialState.error }));
         return;
       }
       const session: LiveSession = {
         id: sessionId,
-        host: options.host,
-        port: options.port,
-        username: options.username,
+        host: destination.host,
+        port: destination.port,
+        username: destination.username,
         state: initialState,
         startedAt,
         viewMode: defaultView,
@@ -374,6 +392,7 @@ function App() {
       defaultView={defaultView}
       onDefaultView={setDefaultView}
       onConnect={connect}
+      takeStartupUnlock={takeStartupUnlock}
       onOpenSessions={sessions.length || connecting ? openSessions : undefined}
       onDisconnect={disconnect}
       onViewMode={(mode) => {
@@ -402,7 +421,11 @@ interface TerminalWorkspaceProps {
   connecting: boolean;
   defaultView: TerminalViewMode;
   onDefaultView: (view: TerminalViewMode) => void;
-  onConnect: (options: ConnectOptions, grid: GridDimensions) => Promise<void>;
+  takeStartupUnlock: () => boolean;
+  onConnect: (
+    options: ConnectionRequest,
+    grid: GridDimensions,
+  ) => Promise<void>;
   onOpenSessions: (() => void) | undefined;
   onDisconnect: (sessionId: number) => void;
   onViewMode: Dispatch<SetStateAction<TerminalViewMode>>;
@@ -416,6 +439,7 @@ function TerminalWorkspace({
   defaultView,
   onDefaultView,
   onConnect,
+  takeStartupUnlock,
   onOpenSessions,
   onDisconnect,
   onViewMode: setViewMode,
@@ -540,6 +564,7 @@ function TerminalWorkspace({
 
   useEffect(() => {
     const onBack = (event: Event): void => {
+      if (event.defaultPrevented) return;
       if (settingsOpen) {
         setSettingsOpen(false);
       } else if (onOpenSessions) {
@@ -1063,7 +1088,7 @@ function TerminalWorkspace({
 
   return (
     <main
-      className="fixed inset-0 flex min-h-0 flex-col overflow-clip bg-zinc-950 text-zinc-100"
+      className="group fixed inset-0 flex min-h-0 flex-col overflow-clip bg-zinc-950 text-zinc-100"
       style={
         viewport ? { height: viewport.height, top: viewport.top } : undefined
       }
@@ -1107,7 +1132,7 @@ function TerminalWorkspace({
       )}
       {!showTopBar && !showKeyRow && settingsButton}
 
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-clip group-has-[[data-saved-servers]]:hidden">
         <TerminalView
           snapshot={snapshot}
           inactive={connected && feedPresented}
@@ -1202,9 +1227,13 @@ function TerminalWorkspace({
         />
       )}
       {!connected && (
-        <ConnectionForm
+        <SavedServers
+          takeStartupUnlock={takeStartupUnlock}
           disabled={settingsOpen || connecting}
           onConnect={(options) => onConnect(options, grid.current)}
+          onConnectProfile={(profile, secret) =>
+            onConnect({ profile, secret }, grid.current)
+          }
         />
       )}
 

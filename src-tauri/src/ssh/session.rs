@@ -41,6 +41,8 @@ pub enum Authentication {
         key_id: String,
         passphrase: Option<String>,
     },
+    #[serde(skip)]
+    Deferred,
 }
 
 /// Unlocks a saved key through the native device-authenticated vault.
@@ -58,6 +60,9 @@ pub type SavedKeyUnlock = Arc<
         + Sync,
 >;
 
+pub(crate) type DeferredAuthentication =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Authentication, String>> + Send>>;
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectOptions {
@@ -72,6 +77,14 @@ pub struct ConnectOptions {
 }
 
 impl ConnectOptions {
+    pub(crate) fn destination(&self) -> String {
+        if self.port == 22 {
+            format!("{}@{}", self.username, self.host)
+        } else {
+            format!("{}@{}:{}", self.username, self.host, self.port)
+        }
+    }
+
     pub fn validate(&self) -> Result<(), SessionError> {
         if self.host.trim().is_empty() {
             return Err(SessionError::new("host is required"));
@@ -220,14 +233,14 @@ impl client::Handler for ClientHandler {
     }
 }
 
-pub async fn run_session(
+pub(crate) async fn run_session(
     mut options: ConnectOptions,
     mut terminal: TerminalActor,
     broker: HostKeyBroker,
     events: mpsc::Sender<SessionEvent>,
     mut cancel: watch::Receiver<bool>,
     integration_token: String,
-    unlock: Option<SavedKeyUnlock>,
+    authentication: Option<DeferredAuthentication>,
 ) -> Result<(), SessionError> {
     let result = run_connected(
         &mut options,
@@ -236,7 +249,7 @@ pub async fn run_session(
         &events,
         &mut cancel,
         &integration_token,
-        unlock,
+        authentication,
     )
     .await;
     if let Err(error) = &result {
@@ -262,14 +275,9 @@ async fn run_connected(
     events: &mpsc::Sender<SessionEvent>,
     cancel: &mut watch::Receiver<bool>,
     integration_token: &str,
-    unlock: Option<SavedKeyUnlock>,
+    authentication: Option<DeferredAuthentication>,
 ) -> Result<(), SessionError> {
     options.validate()?;
-    if matches!(options.authentication, Authentication::SavedKey { .. }) && unlock.is_none() {
-        return Err(SessionError::new(
-            "Saved keys are unavailable on this device.",
-        ));
-    }
     send_status(events, SessionStatus::Connecting).await?;
     let config = client::Config {
         keepalive_interval: Some(Duration::from_secs(30)),
@@ -300,33 +308,20 @@ async fn run_connected(
     };
 
     send_status(events, SessionStatus::Authenticating).await?;
-    // The host key has been verified by now, so device authentication is only
-    // requested for a server the user has accepted.
-    if let Some(unlock) =
-        unlock.filter(|_| matches!(options.authentication, Authentication::SavedKey { .. }))
-    {
-        let saved = std::mem::replace(
-            &mut options.authentication,
-            Authentication::Password {
-                password: String::new(),
-            },
-        );
-        let destination = if options.port == 22 {
-            format!("{}@{}", options.username, options.host)
-        } else {
-            format!("{}@{}:{}", options.username, options.host, options.port)
-        };
+    // Resolve device credentials only after the host key has been accepted.
+    if let Some(authentication) = authentication {
         options.authentication = tokio::select! {
-            result = crate::key_store::resolve_authentication(saved, |id| unlock(id, destination)) => {
-                result.map_err(SessionError::new)?
-            }
+            result = authentication => result.map_err(SessionError::new)?,
             _ = cancellation(cancel) => return Err(SessionError::new("SSH authentication cancelled")),
         };
+        options.validate()?;
     }
     let authentication = tokio::select! {
         result = async {
             let result = match &options.authentication {
-                Authentication::SavedKey { .. } => return Err(SessionError::new("Saved key must be unlocked before connecting.")),
+                Authentication::SavedKey { .. } | Authentication::Deferred => {
+                    return Err(SessionError::new("Saved credentials could not be resolved."));
+                }
                 Authentication::Password { password } => client
                     .authenticate_password(options.username.as_str(), password.as_str())
                     .await

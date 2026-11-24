@@ -105,6 +105,63 @@ it("starts in Terminal and remembers the default view for new connections", asyn
   expect(selectedView()).toBe("ShittyUI");
 });
 
+it("unlocks saved servers and connects by profile ID without a saved secret in the request", async () => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  const profiles = [
+    {
+      id: "2fac6921-5219-41e1-8d2e-abe0e8df9281",
+      name: "Home workstation",
+      host: "workstation.example",
+      port: 2222,
+      username: "fran",
+      authentication: { type: "password", saved: true },
+    },
+  ];
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "server_vault_status")
+      return Promise.resolve({
+        available: true,
+        exists: true,
+        unlocked: false,
+        profiles: [],
+      });
+    if (command === "server_vault_unlock")
+      return Promise.resolve({
+        available: true,
+        exists: true,
+        unlocked: true,
+        profiles,
+      });
+    if (command === "session_connect_profile") return Promise.resolve(1);
+    return fallback(command, args, options);
+  });
+  act(() => root.render(null));
+  await act(() => Promise.resolve(root.render(<App />)));
+  const savedServer = [...host.querySelectorAll("button")].find(
+    (button) =>
+      button.getAttribute("aria-label") === "Connect to Home workstation",
+  );
+  expect(savedServer).toBeDefined();
+  await act(() => Promise.resolve(savedServer!.click()));
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.find(
+        ([command]) => command === "session_connect_profile",
+      )?.[1],
+  ).toMatchObject({
+    profileId: profiles[0]!.id,
+    secret: null,
+  });
+  expect(invoke).not.toHaveBeenCalledWith("session_connect", expect.anything());
+  expect(host.querySelector("header")?.textContent).toContain(
+    "workstation.example",
+  );
+  expect(host.querySelector('header [aria-pressed="true"]')?.textContent).toBe(
+    "Terminal",
+  );
+});
+
 it("sets key row visibility before connecting and keeps Settings reachable with both bars hidden", async () => {
   act(() => settings().click());
   expect(preference().value).toBe("always");
