@@ -32,16 +32,16 @@ await test("disables Android app backups without changing other application attr
   assert.equal(hardenAndroidManifest(hardened), hardened);
 });
 
-await test("leaves IME sizing to the terminal layout", () => {
+await test("requests resize so Android delivers IME insets to the activity", () => {
   const manifest = `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <application android:label="shitty">
-    <activity android:name=".MainActivity" android:exported="true"></activity>
+    <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustNothing"></activity>
   </application>
 </manifest>`;
 
   const hardened = hardenAndroidManifest(manifest);
 
-  assert.match(hardened, /android:windowSoftInputMode="adjustNothing"/);
+  assert.match(hardened, /android:windowSoftInputMode="adjustResize"/);
   assert.match(hardened, /android:theme="@style\/Theme\.shitty\.Splash"/);
   assert.equal(hardenAndroidManifest(hardened), hardened);
 });
@@ -122,6 +122,7 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
     );
     assert.match(manifest, /android:allowBackup="false"/);
     assert.match(manifest, /android:theme="@style\/Theme\.shitty\.Splash"/);
+    assert.match(manifest, /android:windowSoftInputMode="adjustResize"/);
 
     const mainActivity = readFileSync(
       join(manifestDir, "java/com/frangonf/shitty/MainActivity.kt"),
@@ -130,7 +131,10 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
     assert.equal(mainActivity, ANDROID_MAIN_ACTIVITY);
     assert.match(mainActivity, /WindowInsetsCompat\.Type\.statusBars\(\)/);
     assert.match(mainActivity, /BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE/);
-    assert.doesNotMatch(mainActivity, /Type\.(systemBars|ime)\(\)/);
+    assert.doesNotMatch(
+      mainActivity,
+      /hide\(WindowInsetsCompat\.Type\.(systemBars|ime)\(\)\)/,
+    );
 
     assert.equal(
       readFileSync(

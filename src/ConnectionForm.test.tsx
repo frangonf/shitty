@@ -38,6 +38,7 @@ afterEach(() => {
   }
   vi.clearAllMocks();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 async function renderForm() {
@@ -89,6 +90,38 @@ it("prefills editable connection fields and focuses an empty password", () => {
   expect(markup).toContain('type="password"');
   expect(markup).toContain('autofocus=""');
   expect(markup).toMatch(/type="password"[^>]*value=""/);
+});
+
+it("scrolls the focused password into view when the keyboard shrinks the form", async () => {
+  let resizeForm = () => {};
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resizeForm = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const { host } = await renderForm();
+  const form = host.querySelector("form")!;
+  const password = host.querySelector<HTMLInputElement>(
+    'input[type="password"]',
+  )!;
+  let height = 400;
+  Object.defineProperty(form, "clientHeight", { get: () => height });
+  vi.spyOn(form, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 20, 320, height),
+  );
+  vi.spyOn(password, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 320, 320, 40),
+  );
+  password.focus();
+  resizeForm();
+  height = 280;
+  resizeForm();
+  expect(form.scrollTop).toBe(60);
 });
 
 it("connects using only a saved-key identifier so native code must authenticate and unlock it", async () => {

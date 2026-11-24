@@ -11,22 +11,75 @@ import { dirname, resolve } from "node:path";
 
 export const ANDROID_MAIN_ACTIVITY = `package com.frangonf.shitty
 
+import android.os.Build
 import android.os.Bundle
+import android.view.View
 import androidx.activity.enableEdgeToEdge
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updatePadding
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     hideStatusBar()
+    fitContentAboveKeyboard()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (hasFocus) hideStatusBar()
+  }
+
+  private fun fitContentAboveKeyboard() {
+    val content = findViewById<View>(android.R.id.content)
+    val ime = WindowInsetsCompat.Type.ime()
+    var imeAnimation: WindowInsetsAnimationCompat? = null
+    var finalBottomInset = 0
+
+    // The WebView is resized here. Forward the other insets so the page
+    // still receives system bars and display cutouts.
+    fun withoutImeInset(insets: WindowInsetsCompat) =
+      WindowInsetsCompat.Builder(insets).setInsets(ime, Insets.NONE).build()
+
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      finalBottomInset = insets.getInsets(ime).bottom
+      if (imeAnimation == null) view.updatePadding(bottom = finalBottomInset)
+      withoutImeInset(insets)
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      ViewCompat.setWindowInsetsAnimationCallback(
+        content,
+        object : WindowInsetsAnimationCompat.Callback(
+          WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE,
+        ) {
+          override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+            if (animation.typeMask and ime != 0) imeAnimation = animation
+          }
+
+          override fun onProgress(
+            insets: WindowInsetsCompat,
+            runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+          ): WindowInsetsCompat {
+            if (imeAnimation != null) content.updatePadding(bottom = insets.getInsets(ime).bottom)
+            return withoutImeInset(insets)
+          }
+
+          override fun onEnd(animation: WindowInsetsAnimationCompat) {
+            if (imeAnimation != animation) return
+            imeAnimation = null
+            content.updatePadding(bottom = finalBottomInset)
+          }
+        },
+      )
+    }
+    ViewCompat.requestApplyInsets(content)
   }
 
   private fun hideStatusBar() {
@@ -128,11 +181,11 @@ export function hardenAndroidManifest(manifest: string): string {
     const resized = imeAttribute.test(activity)
       ? activity.replace(
           imeAttribute,
-          ' android:windowSoftInputMode="adjustNothing"',
+          ' android:windowSoftInputMode="adjustResize"',
         )
       : activity.replace(
           "<activity",
-          '<activity\n            android:windowSoftInputMode="adjustNothing"',
+          '<activity\n            android:windowSoftInputMode="adjustResize"',
         );
     const themeAttribute = /\sandroid:theme="[^"]*"/;
     const themed = themeAttribute.test(resized)
@@ -160,8 +213,8 @@ export function hardenAndroidManifest(manifest: string): string {
  * Post-process the Tauri-generated Android project after `tauri android
  * init`: nothing sensitive (SSH keys, known hosts, scrollback) may leak
  * into cloud backups or device transfer. The activity hides the status bar
- * with transient reveal while leaving IME sizing to the app layout so the
- * terminal, accessory bar and PTY share one viewport. Copy the checked-in icon
+ * with transient reveal and sizes the WebView above the IME so the terminal,
+ * accessory bar and PTY share one viewport. Copy the checked-in icon
  * set into each newly generated Android project and configure the native launch
  * splash for Android 11 and Android 12+.
  */

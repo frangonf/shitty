@@ -43,6 +43,7 @@ export function ConnectionForm({
   const [keyBusy, setKeyBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [importing, setImporting] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const fileReader = useRef<FileReader | null>(null);
   const busy = disabled || submitting || keyBusy || importing;
   useEffect(
@@ -51,6 +52,33 @@ export function ConnectionForm({
     },
     [],
   );
+
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form || typeof ResizeObserver === "undefined") return;
+    let previousHeight = form.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const height = form.clientHeight;
+      const shrank = height < previousHeight;
+      previousHeight = height;
+      if (!shrank) return;
+
+      const field = form.querySelector("input:focus, textarea:focus");
+      if (!field) return;
+      const bounds = field.getBoundingClientRect();
+      if (bounds.height > height) return;
+
+      const top = form.getBoundingClientRect().top + form.clientTop;
+      const bottom = top + height;
+      if (bounds.bottom > bottom) {
+        form.scrollTop += bounds.bottom - bottom;
+      } else if (bounds.top < top) {
+        form.scrollTop += bounds.top - top;
+      }
+    });
+    observer.observe(form);
+    return () => observer.disconnect();
+  }, []);
 
   const deleteKey = async () => {
     if (busy) return;
@@ -147,7 +175,8 @@ export function ConnectionForm({
 
   return (
     <form
-      className="grid gap-2 border-t border-zinc-800 bg-zinc-950 p-3 sm:grid-cols-[minmax(0,2fr)_6rem_minmax(0,1.3fr)]"
+      ref={formRef}
+      className="grid min-h-0 gap-2 overflow-y-auto border-t border-zinc-800 bg-zinc-950 p-3 sm:grid-cols-[minmax(0,2fr)_6rem_minmax(0,1.3fr)]"
       onSubmit={submit}
     >
       <fieldset disabled={busy} className="contents">

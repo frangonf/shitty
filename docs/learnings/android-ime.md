@@ -8,21 +8,18 @@ better in isolated cases, but did not correct the terminal or remote PTY size.
 
 ## Working model
 
-[Chuchu](https://github.com/jossephus/chuchu) (MIT) provided the useful
-behavioral reference:
+[Chuchu](https://github.com/jossephus/chuchu) (MIT) provided the behavioral
+reference for resizing the entire terminal column above the IME. On Android,
+the activity requests `adjustResize` for compatible inset delivery and applies
+the keyboard's bottom inset to the native content view. On Android 11 and
+later, the activity follows the inset animation. The WebView receives the
+remaining insets for system bars and cutouts.
 
-- keep the Android activity at its normal size with
-  `windowSoftInputMode="adjustNothing"`;
-- apply the IME inset to the entire terminal column;
-- derive terminal rows and columns from the resulting Canvas size;
-- resize the emulator and remote PTY when that grid changes;
-- keep the hidden editor at the bottom of the visible terminal layout rather
-  than moving it with the terminal cursor.
-
-The WebView equivalent uses `window.visualViewport` as the visible area above
-Gboard. The React app shell is fixed to that viewport, so the terminal Canvas,
-accessory bar and hidden textarea move and resize together. `ResizeObserver`
-then computes the grid from the actual Canvas container.
+The app fills the WebView, with its header anchored at the top. The connection
+form scrolls within the available space. In a terminal session, the Canvas,
+accessory bar and hidden textarea resize together. `ResizeObserver` computes
+the grid from the Canvas container. The browser demo uses
+`window.visualViewport` to fit the visible area.
 
 Resize delivery is immediate but serialized. While one resize is in flight,
 new dimensions replace the pending dimensions. This preserves the final size
@@ -31,11 +28,11 @@ rows after newer ones.
 
 ## Rejected approach
 
-Do not combine Android `adjustResize` with JavaScript cursor anchoring, Canvas
-scroll offsets or repeated hidden-textarea repositioning. Those mechanisms
-compete over which viewport is authoritative and can hide a stale PTY size
-instead of fixing it. A terminal cursor is a cell in the emulator grid; it is
-not a DOM element that should drive page scrolling.
+The initial Android implementation resized the app shell in React after a
+visual viewport event. During keyboard opening, the WebView could change
+its viewport before the app updated the shell. Native inset handling keeps
+one source for the Android layout size. Keep the hidden textarea at the
+bottom of that layout so keyboard focus remains in the visible workspace.
 
 A custom Android `InputConnection` is also unnecessary for this layout issue.
 It remains an option only if physical testing finds composition, deletion or
@@ -63,3 +60,7 @@ The fix was accepted on the supported Motorola/Gboard target with this flow:
 The terminal remained correctly sized and scrollback stayed available during
 this sequence. Keep this physical test when changing Android window behavior,
 visual-viewport handling, terminal sizing or hidden-input placement.
+
+Watch the header while opening and closing Gboard from Host, Password and the
+terminal. It should stay at the top throughout the transition. On a short
+viewport, confirm the connection form scrolls without moving the header.

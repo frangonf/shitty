@@ -103,9 +103,10 @@ Rust; React never derives command lifecycle or parses VT from grid cells.
 
 ## Android IME sizing
 
-- Android uses `windowSoftInputMode="adjustNothing"`; the React app shell tracks
-  the visual viewport above Gboard so the grid, accessory bar and hidden input
-  resize as one layout.
+- Android requests `windowSoftInputMode="adjustResize"` for inset delivery.
+  The activity applies the bottom IME inset to its content view and forwards
+  the other insets to the WebView. The app header stays at the top while the
+  grid, accessory bar and hidden input resize as one layout.
 - Android edge-to-edge mode hides only the status bar and permits transient
   system-swipe reveal. Do not hide the navigation bars or IME: the bottom key
   bar and Gboard must retain their system-owned interaction regions.

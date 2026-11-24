@@ -77,8 +77,8 @@ pinned x86_64 Android emulator and the physical ARM64 target.
 9. **Send semantic input to Rust.** The web layer reports keys, committed
    text, paste and dimensions. Ghostty performs mode-aware byte encoding. A
    hidden textarea provides the Android IME implementation, with Gboard as the
-   MVP keyboard target. Android uses `adjustNothing`, while the React app shell
-   tracks the visual viewport and derives the Ghostty/PTY grid from the measured
+   MVP keyboard target. Android resizes the WebView from its bottom edge using
+   keyboard insets. React derives the Ghostty/PTY grid from the measured
    workspace even when ShittyUI does not visibly present Canvas. A small native
    `InputConnection` plugin is permitted only if
    physical Gboard testing exposes WebView composition or deletion failures,
