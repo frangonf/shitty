@@ -1,7 +1,7 @@
 # Saved servers and key management
 
-**Status:** Approved scope; implementation not started
-**Branch:** `feat/server-key-management`
+**Status:** Saved servers, saved credentials and key migration implemented.
+Key generation and remote key installation remain planned.
 
 This is the single plan for saved servers, key generation and their connection
 UX. It brings this small slice forward from the later transport milestone.
@@ -16,7 +16,7 @@ password, see your saved servers, and tap one to connect.
 Use the existing SSH client and Android storage boundary. Do not build a new
 connection stack, password manager framework or hardware SSH signer.
 
-## What exists today
+## Before Saved servers
 
 [SSH keys](ssh-keys.md) describes the shipped behavior from PR #20:
 
@@ -27,7 +27,7 @@ connection stack, password manager framework or hardware SSH signer.
 - Passwords and SSH-key passphrases are not saved. There are no saved servers,
   key generation, public-key display, rename or remote key installation yet.
 
-The behavior below is a planned change, not a description of the current app.
+The design below covers Saved servers and the remaining key-management work.
 
 ## Product decisions
 

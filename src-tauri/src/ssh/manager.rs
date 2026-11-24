@@ -11,7 +11,8 @@ use crate::engine::ghostty::{KeyInput, MouseInput, ViewportScroll};
 use crate::engine::snapshot::MAX_DIM;
 use crate::ssh::known_hosts::{HostKeyBroker, HostKeyPrompt, KnownHosts};
 use crate::ssh::session::{
-    Authentication, ConnectOptions, SavedKeyUnlock, SessionError, SessionEvent, run_session,
+    Authentication, ConnectOptions, DeferredAuthentication, SavedKeyUnlock, SessionError,
+    SessionEvent, run_session,
 };
 
 const SESSION_EVENT_CAPACITY: usize = 64;
@@ -78,14 +79,33 @@ impl SessionManager {
 
     pub async fn connect(
         &self,
-        options: ConnectOptions,
+        mut options: ConnectOptions,
         unlock: Option<SavedKeyUnlock>,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
-        if matches!(options.authentication, Authentication::SavedKey { .. }) && unlock.is_none() {
-            return Err(ManagerError::new(
-                "Saved keys are unavailable on this device.",
-            ));
+        let authentication = if matches!(options.authentication, Authentication::SavedKey { .. }) {
+            let unlock = unlock
+                .ok_or_else(|| ManagerError::new("Saved keys are unavailable on this device."))?;
+            let saved = std::mem::replace(&mut options.authentication, Authentication::Deferred);
+            let destination = options.destination();
+            let deferred: DeferredAuthentication = Box::pin(async move {
+                crate::key_store::resolve_authentication(saved, |id| unlock(id, destination)).await
+            });
+            Some(deferred)
+        } else {
+            None
+        };
+        self.connect_deferred(options, authentication).await
+    }
+
+    pub(crate) async fn connect_deferred(
+        &self,
+        options: ConnectOptions,
+        authentication: Option<DeferredAuthentication>,
+    ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
+        options.validate()?;
+        if matches!(options.authentication, Authentication::Deferred) != authentication.is_some() {
+            return Err(ManagerError::new("Saved credentials are unavailable."));
         }
         let integration_token = integration_token();
         let terminal = TerminalActor::spawn_with_token(
@@ -128,7 +148,7 @@ impl SessionManager {
                 session_events,
                 cancel_receiver,
                 integration_token,
-                unlock,
+                authentication,
             )
             .await;
             prompt_task.abort();

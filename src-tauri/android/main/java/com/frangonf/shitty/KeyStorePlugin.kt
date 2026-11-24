@@ -1,27 +1,52 @@
 package com.frangonf.shitty
 
 import android.app.Activity
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONArray
+import org.json.JSONObject
 import javax.crypto.Cipher
 
 @TauriPlugin
 class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
     private val vault = DeviceKeyVault(activity)
+    private val servers = ServerVault(activity, vault)
     private var cancelPending: (() -> Unit)? = null
 
     // Keys unlocked with device authentication during this app run. The plugin
     // lives exactly as long as the Tauri activity, so closing shitty (or the OS
     // killing it) drops and zeroes this cache. Only touched on the UI thread.
     private val unlocked = HashMap<String, ByteArray>()
+    private val screenLock = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) lockAll(notify = true)
+        }
+    }
+
+    init {
+        ContextCompat.registerReceiver(activity, screenLock, IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private fun lockAll(notify: Boolean) {
+        cancelPending?.invoke()
+        forgetAll()
+        servers.lock()
+        if (notify) (activity as? MainActivity)?.reportServerVaultLocked()
+    }
 
     private fun forget(id: String) {
         unlocked.remove(id)?.fill(0)
@@ -34,14 +59,19 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun list(invoke: Invoke) = guarded(invoke) {
+        val migrated = servers.keyInfo()
         invoke.resolve(JSObject().put("available", vault.available())
-            .put("keys", JSONArray(vault.list())) as JSObject)
+            .put("keys", JSONArray((migrated + vault.list()).distinctBy { it.getString("id") })) as JSObject)
     }
 
     @Command
     fun save(invoke: Invoke) = guarded(invoke) {
         check(cancelPending == null)
         val args = invoke.getArgs()
+        if (servers.unlocked()) {
+            reply(invoke, servers.saveKey(args))
+            return@guarded
+        }
         val pending = vault.beginSave(args.getString("name"), args.getString("privateKey"), args.getString("fingerprint"))
         authenticate(invoke, "Save SSH key", null, pending.cipher, { pending.close() }) {
             invoke.resolve(JSObject(pending.finish().toString()))
@@ -51,8 +81,13 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun unlock(invoke: Invoke) = guarded(invoke) {
         check(cancelPending == null)
+        check(!activity.getSystemService(KeyguardManager::class.java).isDeviceLocked && vault.available())
         val args = invoke.getArgs()
         val id = args.getString("id")
+        servers.key(id)?.let { key ->
+            reply(invoke, JSONObject().put("privateKey", key.getString("privateKey")))
+            return@guarded
+        }
         // Responses go directly to Rust's session connection, never to a frontend read API.
         unlocked[id]?.let { cached ->
             invoke.resolve(JSObject().put("privateKey", cached.toString(Charsets.UTF_8)) as JSObject)
@@ -79,8 +114,119 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
         check(cancelPending == null)
         val id = invoke.getArgs().getString("id")
         forget(id)
+        if (!servers.deleteKey(id)) vault.delete(id)
+        invoke.resolve()
+    }
+
+    @Command
+    fun serverStatus(invoke: Invoke) = guarded(invoke) {
+        reply(invoke, servers.status())
+    }
+
+    @Command
+    fun serverUnlock(invoke: Invoke) = guarded(invoke) {
+        check(cancelPending == null)
+        if (servers.unlocked()) {
+            reply(invoke, servers.status())
+            return@guarded
+        }
+        val pending = servers.beginUnlock()
+        authenticate(invoke, "Unlock saved servers", null, pending.cipher, {}) {
+            pending.finish()
+            retireMigratedKeys()
+            reply(invoke, servers.status())
+        }
+    }
+
+    @Command
+    fun serverLock(invoke: Invoke) = guarded(invoke) {
+        lockAll(notify = true)
+        reply(invoke, servers.status())
+    }
+
+    @Command
+    fun serverReset(invoke: Invoke) = guarded(invoke) {
+        servers.reset()
+        forgetAll()
+        reply(invoke, servers.status())
+    }
+
+    @Command
+    fun serverLegacyKey(invoke: Invoke) = guarded(invoke) {
+        check(cancelPending == null)
+        val token = servers.token()
+        val id = invoke.getArgs().getString("id")
+        if (servers.key(id) != null) {
+            invoke.resolve()
+            return@guarded
+        }
+        val pending = vault.beginLoad(id)
+        authenticate(invoke, "Move SSH key “${promptText(pending.name, 40)}”",
+            "Move this key to Saved servers", pending.cipher, {}) {
+            check(servers.token() == token)
+            val plaintext = pending.finish()
+            try {
+                reply(invoke, JSONObject().put("name", pending.name).put("fingerprint", pending.fingerprint)
+                    .put("privateKey", plaintext.toString(Charsets.UTF_8)).put("unlockId", token))
+            } finally {
+                plaintext.fill(0)
+            }
+        }
+    }
+
+    @Command
+    fun serverMoveKey(invoke: Invoke) = guarded(invoke) {
+        val args = invoke.getArgs()
+        check(servers.token() == args.getString("unlockId"))
+        val id = args.getString("id")
+        val key = args.getJSONObject("key")
+        if (servers.key(id) == null) servers.saveKey(key, id)
+        val verified = checkNotNull(servers.key(id))
+        check(verified.getString("privateKey") == key.getString("privateKey") &&
+            verified.getString("fingerprint") == key.getString("fingerprint"))
+        forget(id)
         vault.delete(id)
         invoke.resolve()
+    }
+
+    private fun retireMigratedKeys() {
+        val migrated = servers.keyInfo().map { it.getString("id") }.toSet()
+        vault.list().filter { it.getString("id") in migrated }.forEach { row ->
+            val id = row.getString("id")
+            forget(id)
+            // An interrupted move already committed to the new vault. Retry
+            // retirement; never roll back its verified new encrypted copy.
+            runCatching { vault.delete(id) }
+        }
+    }
+
+    @Command
+    fun serverSaveProfile(invoke: Invoke) = guarded(invoke) {
+        val args = invoke.getArgs()
+        if (!args.isNull("unlockId")) check(servers.token() == args.getString("unlockId"))
+        servers.saveProfile(args)
+        reply(invoke, servers.status())
+    }
+
+    @Command
+    fun serverDeleteProfile(invoke: Invoke) = guarded(invoke) {
+        servers.deleteProfile(invoke.getArgs().getString("id"))
+        reply(invoke, servers.status())
+    }
+
+    @Command
+    fun serverDestination(invoke: Invoke) = guarded(invoke) {
+        reply(invoke, servers.destination(invoke.getArgs().getString("id")))
+    }
+
+    @Command
+    fun serverCredential(invoke: Invoke) = guarded(invoke) {
+        val args = invoke.getArgs()
+        reply(invoke, servers.credential(args.getString("id"), args.getString("revision"), args.getString("unlockId")))
+    }
+
+    private fun reply(invoke: Invoke, value: JSONObject) {
+        invoke.resolve(JSObject(value.toString()))
     }
 
     /** System-prompt text: strip control characters and bound the length. */
@@ -149,8 +295,15 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
-        cancelPending?.invoke()
-        forgetAll()
+        activity.unregisterReceiver(screenLock)
+        lockAll(notify = false)
         super.onDestroy(activity)
+    }
+
+    override fun onResume(activity: AppCompatActivity) {
+        if (activity.getSystemService(KeyguardManager::class.java).isDeviceLocked) {
+            lockAll(notify = true)
+        }
+        super.onResume(activity)
     }
 }

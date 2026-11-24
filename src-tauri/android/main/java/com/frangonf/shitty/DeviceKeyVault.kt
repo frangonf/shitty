@@ -71,6 +71,7 @@ class DeviceKeyVault(private val context: Context) {
         return PendingLoad(
             cipher,
             record.getString("name"),
+            record.getString("fingerprint"),
             Base64.decode(record.getString("ciphertext"), Base64.NO_WRAP),
             metadata(record).toString().toByteArray(Charsets.UTF_8),
         )
@@ -79,6 +80,7 @@ class DeviceKeyVault(private val context: Context) {
     class PendingLoad(
         val cipher: Cipher,
         val name: String,
+        val fingerprint: String,
         private val ciphertext: ByteArray,
         private val metadata: ByteArray,
     ) {

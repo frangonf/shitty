@@ -9,6 +9,7 @@ pub mod blocks;
 pub mod engine;
 pub mod key_store;
 pub mod osc;
+mod server_profiles;
 pub mod ssh;
 
 use blocks::ShittyUiSnapshot;
@@ -74,10 +75,18 @@ async fn session_connect(
                 .await
         })
     });
-    let (session_id, mut receiver) = manager
+    let (session_id, receiver) = manager
         .connect(options, Some(unlock))
         .await
         .map_err(|error| error.to_string())?;
+    forward_session_events(receiver, events);
+    Ok(session_id)
+}
+
+fn forward_session_events(
+    mut receiver: tokio::sync::mpsc::Receiver<SessionEvent>,
+    events: tauri::ipc::Channel<SessionEvent>,
+) {
     tauri::async_runtime::spawn(async move {
         while let Some(event) = receiver.recv().await {
             if events.send(event).is_err() {
@@ -85,7 +94,6 @@ async fn session_connect(
             }
         }
     });
-    Ok(session_id)
 }
 
 #[tauri::command]
@@ -280,6 +288,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_info_cmd,
+            server_profiles::server_vault_status,
+            server_profiles::server_vault_unlock,
+            server_profiles::server_vault_lock,
+            server_profiles::server_vault_reset,
+            server_profiles::server_profile_save,
+            server_profiles::server_profile_delete,
+            server_profiles::session_connect_profile,
             key_store_list,
             key_store_save,
             key_store_delete,

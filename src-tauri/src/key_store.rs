@@ -56,7 +56,8 @@ pub struct SaveKeyRequest {
 pub struct PreparedKey {
     name: String,
     private_key: String,
-    fingerprint: String,
+    pub(crate) fingerprint: String,
+    needs_passphrase: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -80,7 +81,7 @@ pub struct KeyStore {
 }
 
 impl KeyStore {
-    async fn call<T: serde::de::DeserializeOwned>(
+    pub(crate) async fn call<T: serde::de::DeserializeOwned>(
         &self,
         command: &str,
         payload: impl serde::Serialize,
@@ -88,7 +89,7 @@ impl KeyStore {
         #[cfg(target_os = "android")]
         if let Some(handle) = &self.handle {
             return handle.run_mobile_plugin_async(command, payload).await.map_err(|_| {
-                "Saved-key operation failed or device authentication was cancelled. If a key is invalidated, delete and import it again.".to_owned()
+                "Could not use the credential vault. Check the device screen lock and try again.".to_owned()
             });
         }
         #[cfg(not(target_os = "android"))]
@@ -97,14 +98,20 @@ impl KeyStore {
     }
 
     pub async fn list(&self) -> Result<KeyListing, String> {
-        #[cfg(target_os = "android")]
-        if self.handle.is_some() {
+        if self.is_available_platform() {
             return self.call("list", ()).await;
         }
         Ok(KeyListing {
             available: false,
             keys: Vec::new(),
         })
+    }
+
+    pub(crate) fn is_available_platform(&self) -> bool {
+        #[cfg(target_os = "android")]
+        return self.handle.is_some();
+        #[cfg(not(target_os = "android"))]
+        false
     }
 
     pub async fn save(&self, request: SaveKeyRequest) -> Result<SavedKey, String> {
@@ -116,6 +123,15 @@ impl KeyStore {
 
     pub async fn delete(&self, id: String) -> Result<(), String> {
         validate_id(&id)?;
+        if self.is_available_platform() {
+            let profiles = crate::server_profiles::key_users(self, &id).await?;
+            if !profiles.is_empty() {
+                return Err(format!(
+                    "Change the key in these saved servers first: {}.",
+                    profiles.join(", ")
+                ));
+            }
+        }
         self.call("delete", serde_json::json!({ "id": id })).await
     }
 
@@ -185,6 +201,10 @@ pub fn prepare_key(mut request: SaveKeyRequest) -> Result<PreparedKey, String> {
         .map_err(|_| "Invalid private key or incorrect passphrase.".to_owned())?;
     Ok(PreparedKey {
         name: request.name.trim().to_owned(),
+        needs_passphrase: request
+            .passphrase
+            .as_ref()
+            .is_some_and(|_| russh::keys::decode_secret_key(&request.private_key, None).is_err()),
         private_key: std::mem::take(&mut request.private_key),
         fingerprint: key.public_key().fingerprint(Default::default()).to_string(),
     })
