@@ -12,8 +12,15 @@ better in isolated cases, but did not correct the terminal or remote PTY size.
 reference for resizing the entire terminal column above the IME. On Android,
 the activity requests `adjustResize` for compatible inset delivery and applies
 the keyboard's bottom inset to the native content view. On Android 11 and
-later, the activity follows the inset animation. The WebView receives the
-remaining insets for system bars and cutouts.
+later, the activity follows the inset animation. The native window paints
+behind the system bars, and the WebView stays inside the status bar and camera
+cutout insets even when the status bar is temporarily hidden. This keeps
+Android's bar surfaces clear of the app's header.
+
+The Moto G85 on Android 15 drew a white strip over the cutout whenever Gboard
+opened with the status bar hidden. The WebView screenshot still showed an intact
+header while the device screenshot showed the strip. Keeping the status bar
+visible on Android 15 prevented the strip on that device.
 
 The app fills the WebView, with its header anchored at the top. The connection
 form scrolls within the available space. In a terminal session, the Canvas,
@@ -62,5 +69,8 @@ this sequence. Keep this physical test when changing Android window behavior,
 visual-viewport handling, terminal sizing or hidden-input placement.
 
 Watch the header while opening and closing Gboard from Host, Password and the
-terminal. It should stay at the top throughout the transition. On a short
-viewport, confirm the connection form scrolls without moving the header.
+terminal. It should stay below Android's status bar area throughout the
+transition. On Android 15, check that the status bar stays dark and visible.
+On versions with a hidden status bar, briefly reveal it with a top swipe
+while Gboard is open. On a short viewport, confirm the connection form scrolls
+without moving the header.

@@ -104,12 +104,13 @@ Rust; React never derives command lifecycle or parses VT from grid cells.
 ## Android IME sizing
 
 - Android requests `windowSoftInputMode="adjustResize"` for inset delivery.
-  The activity applies the bottom IME inset to its content view and forwards
-  the other insets to the WebView. The app header stays at the top while the
-  grid, accessory bar and hidden input resize as one layout.
-- Android edge-to-edge mode hides only the status bar and permits transient
-  system-swipe reveal. Do not hide the navigation bars or IME: the bottom key
-  bar and Gboard must retain their system-owned interaction regions.
+  The activity keeps the WebView inside the status bar and display cutout
+  insets and applies the animated bottom IME inset. It passes the remaining
+  insets to the WebView. The header stays below the system bar while the grid,
+  accessory bar and hidden input resize as one layout.
+- Android 15 keeps the status bar visible to prevent a white strip in the
+  camera cutout area when Gboard opens. Other Android versions hide the status
+  bar with transient swipe reveal. Android manages the navigation bars and IME.
 - Workspace size changes resize Ghostty and the remote PTY immediately, even
   when ShittyUI hides the Canvas. Concurrent IME animation updates are
   serialized and retain only the latest pending size.

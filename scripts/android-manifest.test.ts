@@ -58,7 +58,7 @@ await test("hardening is idempotent when attributes are missing", () => {
   assert.equal(hardenAndroidManifest(hardened), hardened);
 });
 
-await test("the WebView viewport extends into the hidden status-bar area", () => {
+await test("the page fills the viewport provided by the native layout", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
   assert.match(html, /viewport-fit=cover/);
@@ -150,12 +150,14 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
       ),
       /@drawable\/shitty_splash_background/,
     );
+    const modernSplashTheme = readFileSync(
+      join(manifestDir, "res/values-v31/shitty_splash_theme.xml"),
+      "utf8",
+    );
+    assert.match(modernSplashTheme, /@mipmap\/ic_launcher_foreground/);
     assert.match(
-      readFileSync(
-        join(manifestDir, "res/values-v31/shitty_splash_theme.xml"),
-        "utf8",
-      ),
-      /@mipmap\/ic_launcher_foreground/,
+      modernSplashTheme,
+      /name="android:windowBackground">@color\/shitty_splash_background</,
     );
     assert.equal(configureGeneratedAndroidProject(untouched), true);
   } finally {
