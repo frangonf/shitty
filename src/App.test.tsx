@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import App from "./App";
+import type { SessionEvent } from "./sessionState";
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
@@ -163,4 +164,102 @@ it("follows native keyboard visibility and accepts hardware keys with the row hi
       modifiers: { control: true },
     },
   });
+});
+
+it("switches two live sessions and disconnects only the selected connection", async () => {
+  const channels = new Map<
+    number,
+    { onmessage: (event: SessionEvent) => void }
+  >();
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  let nextId = 1;
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "session_connect") {
+      const id = nextId++;
+      const channel = (
+        args as { events: { onmessage: (event: SessionEvent) => void } }
+      ).events;
+      channels.set(id, channel);
+      channel.onmessage({
+        type: "title",
+        title: id === 1 ? "First shell" : "Second shell",
+      });
+      return Promise.resolve(id);
+    }
+    if (command === "session_disconnect") {
+      const { sessionId } = args as { sessionId: number };
+      channels
+        .get(sessionId)
+        ?.onmessage({ type: "status", status: "disconnected" });
+    }
+    return fallback(command, args, options);
+  });
+  const click = (label: string) => {
+    const button = [...host.querySelectorAll("button")].find(
+      (element) =>
+        element.getAttribute("aria-label") === label ||
+        element.textContent === label,
+    );
+    expect(button, label).toBeDefined();
+    act(() => button!.click());
+  };
+  const back = () => {
+    const event = new Event("shitty:back", { cancelable: true });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  const sendKey = () => {
+    act(() => {
+      host.querySelector('[aria-label="Terminal input"]')!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "d",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+    return vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "session_key")
+      .at(-1)?.[1];
+  };
+  await connect();
+  click("ShittyUI");
+  act(() => settings().click());
+  expect(back()).toBe(true);
+  expect(host.querySelector('[aria-label="Terminal settings"]')).toBeNull();
+  expect(host.querySelector('[aria-label="Terminal input"]')).not.toBeNull();
+  expect(back()).toBe(true);
+  expect(back()).toBe(false);
+  click("New connection");
+  await connect();
+  expect(sendKey()).toMatchObject({ sessionId: 2 });
+  act(() =>
+    channels.get(2)?.onmessage({ type: "title", title: "First shell" }),
+  );
+  click("Sessions");
+  click("First shell · Session 1");
+  expect(
+    [...host.querySelectorAll('[aria-pressed="true"]')].map(
+      (element) => element.textContent,
+    ),
+  ).toContain("ShittyUI");
+  expect(sendKey()).toMatchObject({ sessionId: 1 });
+  act(() =>
+    channels
+      .get(2)
+      ?.onmessage({ type: "title", title: "Second shell updated" }),
+  );
+  expect(document.title).toBe("First shell — shitty");
+  click("Sessions");
+  click("Disconnect First shell");
+  click("Second shell updated");
+  expect(sendKey()).toMatchObject({ sessionId: 2 });
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "session_disconnect"),
+  ).toEqual([["session_disconnect", { sessionId: 1 }]]);
 });

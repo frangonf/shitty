@@ -2,11 +2,12 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import {
   useCallback,
   useEffect,
-  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
+  type Dispatch,
   type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
 } from "react";
 
 import { sessionHeaderLabel } from "./sessionHeader";
@@ -15,6 +16,7 @@ import {
   reduceSessionEvent,
   type HostKeyPrompt,
   type SessionEvent,
+  type SessionUiState,
 } from "./sessionState";
 import {
   ConversationFeed,
@@ -57,6 +59,7 @@ import {
   presentedTerminalViewMode,
   presentsShittyUiFeed,
   shouldRevealLiveFeedForInput,
+  type TerminalViewMode,
 } from "./terminal/terminalViewMode";
 import { resolveTerminalViewport } from "./terminal/viewportLayout";
 import {
@@ -124,10 +127,29 @@ function activeComposerItem(
   return null;
 }
 
+interface LiveSession {
+  id: number;
+  host: string;
+  port: number;
+  username: string;
+  startedAt: number;
+  state: SessionUiState;
+  viewMode: TerminalViewMode;
+}
+
+interface SessionNavigation {
+  screen: "connect" | "sessions" | number;
+  sessions: LiveSession[];
+  error: string | null;
+}
+
 function App() {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [liveVtFrame, setLiveVtFrame] = useState<LiveVtFrame | null>(null);
-  const [uiSnapshot, setUiSnapshot] = useState<ShittyUiSnapshot | null>(null);
+  const [navigation, setNavigation] = useState<SessionNavigation>({
+    screen: "connect",
+    sessions: [],
+    error: null,
+  });
+  const [connecting, setConnecting] = useState(false);
   const [defaultView, setDefaultView] = useState(() => {
     try {
       return parseDefaultView(
@@ -144,11 +166,271 @@ function App() {
       // Keep the preference usable for this app run if storage is denied.
     }
   }, [defaultView]);
-  const [viewMode, setViewMode] = useState(defaultView);
-  const [connectedHost, setConnectedHost] = useState<string | null>(null);
-  const [sessionId, setSessionId] = useState<number | null>(null);
+  const connectionAttempt = useRef<{ openOnConnect: boolean } | null>(null);
+  const { screen, sessions, error } = navigation;
+  const current = sessions.find((session) => session.id === screen) ?? null;
+
+  const navigate = useCallback((screen: SessionNavigation["screen"]): void => {
+    if (connectionAttempt.current)
+      connectionAttempt.current.openOnConnect = false;
+    setNavigation((state) => ({ ...state, screen, error: null }));
+  }, []);
+  const openSessions = useCallback(() => navigate("sessions"), [navigate]);
+
+  const updateSession = (
+    id: number,
+    update: (session: LiveSession) => LiveSession,
+  ): void => {
+    setNavigation((state) => ({
+      ...state,
+      sessions: state.sessions.map((session) =>
+        session.id === id ? update(session) : session,
+      ),
+    }));
+  };
+
+  const connect = async (
+    options: ConnectOptions,
+    grid: GridDimensions,
+  ): Promise<void> => {
+    if (connectionAttempt.current) return;
+    const attempt = { openOnConnect: true };
+    connectionAttempt.current = attempt;
+    setConnecting(true);
+    setNavigation((state) => ({ ...state, error: null }));
+    const startedAt = performance.now();
+    let id: number | null = null;
+    let initialState: SessionUiState = {
+      ...initialSessionState,
+      status: "connecting",
+    };
+    const events = new Channel<SessionEvent>();
+    events.onmessage = (event) => {
+      const sessionId = id;
+      if (sessionId === null) {
+        initialState = reduceSessionEvent(initialState, event);
+        return;
+      }
+      if (event.type === "status" && event.status === "disconnected") {
+        setNavigation((state) => {
+          const ended = state.sessions.find(
+            (session) => session.id === sessionId,
+          );
+          const remaining = state.sessions.filter(
+            (session) => session.id !== sessionId,
+          );
+          return {
+            ...state,
+            sessions: remaining,
+            screen:
+              state.screen === sessionId
+                ? remaining.length
+                  ? "sessions"
+                  : "connect"
+                : state.screen,
+            error:
+              state.screen === sessionId || state.screen === "sessions"
+                ? (ended?.state.error ?? state.error)
+                : state.error,
+          };
+        });
+        return;
+      }
+      updateSession(sessionId, (session) => ({
+        ...session,
+        state: reduceSessionEvent(session.state, event),
+      }));
+    };
+    try {
+      const sessionId = await invoke<number>("session_connect", {
+        options: { ...options, ...grid },
+        events,
+      });
+      if (initialState.status === "disconnected") {
+        setNavigation((state) => ({ ...state, error: initialState.error }));
+        return;
+      }
+      const session: LiveSession = {
+        id: sessionId,
+        host: options.host,
+        port: options.port,
+        username: options.username,
+        state: initialState,
+        startedAt,
+        viewMode: defaultView,
+      };
+      id = sessionId;
+      const openOnConnect = attempt.openOnConnect;
+      setNavigation((state) => ({
+        ...state,
+        sessions: [...state.sessions, session],
+        screen: openOnConnect ? sessionId : state.screen,
+      }));
+    } catch (error) {
+      setNavigation((state) => ({ ...state, error: String(error) }));
+    } finally {
+      connectionAttempt.current = null;
+      setConnecting(false);
+    }
+  };
+
+  const disconnect = (sessionId: number): void => {
+    void invoke("session_disconnect", { sessionId }).catch((error) =>
+      setNavigation((state) => ({ ...state, error: String(error) })),
+    );
+  };
+
+  useEffect(() => {
+    if (screen === "sessions") document.title = "Sessions — shitty";
+  }, [screen]);
+
+  if (screen === "sessions") {
+    const entries = sessions.map((session) => {
+      const address = `${session.username}@${session.host}${session.port === 22 ? "" : `:${session.port}`}`;
+      return { session, address, label: session.state.title || address };
+    });
+    return (
+      <main className="fixed inset-0 flex min-h-0 flex-col bg-zinc-950 text-zinc-100">
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
+          <h1 className="text-sm font-semibold">Sessions</h1>
+          <button
+            type="button"
+            className="min-h-10 rounded bg-amber-600 px-3 text-sm font-medium text-zinc-950 active:bg-amber-500"
+            onClick={() => navigate("connect")}
+          >
+            New connection
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          {error && (
+            <p role="alert" className="py-2 text-sm text-red-300">
+              {error}
+            </p>
+          )}
+          {connecting && (
+            <p role="status" className="py-2 text-sm text-zinc-400">
+              Opening connection…
+            </p>
+          )}
+          {!connecting && sessions.length === 0 && (
+            <p className="py-2 text-sm text-zinc-400">No active sessions</p>
+          )}
+          <ul className="divide-y divide-zinc-800">
+            {entries.map(({ session, address, label }) => {
+              const repeatedLabel = entries.some(
+                (entry) =>
+                  entry.session.id !== session.id && entry.label === label,
+              );
+              const number = repeatedLabel ? `Session ${session.id}` : null;
+              const accessibleName = number ? `${label} · ${number}` : label;
+              const detailsId = `session-details-${session.id}`;
+              const status = session.state.hostKeyPrompt
+                ? "Verify host key"
+                : session.state.status;
+              return (
+                <li key={session.id} className="flex items-center gap-3 py-2">
+                  <button
+                    type="button"
+                    aria-label={accessibleName}
+                    aria-describedby={detailsId}
+                    className="min-h-11 min-w-0 flex-1 rounded px-2 text-left active:bg-zinc-800"
+                    onClick={() => navigate(session.id)}
+                  >
+                    <span className="block truncate text-sm font-medium">
+                      {label}
+                    </span>
+                    <span
+                      id={detailsId}
+                      className="block truncate text-xs text-zinc-400"
+                    >
+                      {number ? `${number} · ` : ""}
+                      {session.state.title ? `${address} · ` : ""}
+                      {status}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Disconnect ${accessibleName}`}
+                    className="min-h-11 shrink-0 rounded border border-zinc-700 px-2 text-xs text-zinc-300 active:bg-zinc-800"
+                    onClick={() => disconnect(session.id)}
+                  >
+                    Disconnect
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <TerminalWorkspace
+      key={current?.id ?? "connect"}
+      liveSession={current}
+      error={error}
+      connecting={connecting}
+      defaultView={defaultView}
+      onDefaultView={setDefaultView}
+      onConnect={connect}
+      onOpenSessions={sessions.length || connecting ? openSessions : undefined}
+      onDisconnect={disconnect}
+      onViewMode={(mode) => {
+        if (current)
+          updateSession(current.id, (session) => ({
+            ...session,
+            viewMode:
+              typeof mode === "function" ? mode(session.viewMode) : mode,
+          }));
+      }}
+      onHostKeyDecision={(prompt) => {
+        if (current)
+          updateSession(current.id, (session) =>
+            session.state.hostKeyPrompt === prompt
+              ? { ...session, state: { ...session.state, hostKeyPrompt: null } }
+              : session,
+          );
+      }}
+    />
+  );
+}
+
+interface TerminalWorkspaceProps {
+  liveSession: LiveSession | null;
+  error: string | null;
+  connecting: boolean;
+  defaultView: TerminalViewMode;
+  onDefaultView: (view: TerminalViewMode) => void;
+  onConnect: (options: ConnectOptions, grid: GridDimensions) => Promise<void>;
+  onOpenSessions: (() => void) | undefined;
+  onDisconnect: (sessionId: number) => void;
+  onViewMode: Dispatch<SetStateAction<TerminalViewMode>>;
+  onHostKeyDecision: (prompt: HostKeyPrompt) => void;
+}
+
+function TerminalWorkspace({
+  liveSession,
+  error,
+  connecting,
+  defaultView,
+  onDefaultView,
+  onConnect,
+  onOpenSessions,
+  onDisconnect,
+  onViewMode: setViewMode,
+  onHostKeyDecision,
+}: TerminalWorkspaceProps) {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [liveVtFrame, setLiveVtFrame] = useState<LiveVtFrame | null>(null);
+  const [uiSnapshot, setUiSnapshot] = useState<ShittyUiSnapshot | null>(null);
+  const viewMode = liveSession?.viewMode ?? defaultView;
+  const connectedHost = liveSession?.host ?? null;
+  const sessionId = liveSession?.id ?? null;
+  const startedAt = liveSession?.startedAt;
+  const session = liveSession?.state ?? initialSessionState;
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [timedOutSession, setTimedOutSession] = useState<number | null>(null);
+  const [integrationWaitElapsed, setIntegrationWaitElapsed] = useState(false);
   const [layoutOrientation, setLayoutOrientation] = useState(
     currentLayoutOrientation,
   );
@@ -167,13 +449,12 @@ function App() {
     subscribeToImeVisibility,
     readImeVisibility,
   );
-  const sessionIdRef = useRef<number | null>(null);
-  const [session, dispatch] = useReducer(
-    reduceSessionEvent,
-    initialSessionState,
-  );
-  const [connectError, setConnectError] = useState<string | null>(null);
+  const activeWorkspace = useRef(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const connectError = actionError ?? session.error ?? error;
   const [toast, setToast] = useState<string | null>(null);
+  const seenBell = useRef(session.bellCount);
+  const seenClipboardDenial = useRef(session.clipboardDeniedCount);
   const [keyModifiers, setKeyModifiers] = useState<KeyModifiers>(NO_MODIFIERS);
   const [viewport, setViewport] = useState(() =>
     isTauri()
@@ -222,15 +503,17 @@ function App() {
 
   const integrationActive = uiSnapshot?.integration === "active";
   useEffect(() => {
-    if (!connected || integrationActive || sessionId === null) return;
+    if (startedAt === undefined || integrationActive) return;
     const timer = window.setTimeout(
-      () => setTimedOutSession(sessionId),
-      SHITTY_UI_INTEGRATION_TIMEOUT_MS,
+      () => setIntegrationWaitElapsed(true),
+      Math.max(
+        0,
+        startedAt + SHITTY_UI_INTEGRATION_TIMEOUT_MS - performance.now(),
+      ),
     );
     return () => window.clearTimeout(timer);
-  }, [connected, integrationActive, sessionId]);
-  const integrationTimedOut =
-    !integrationActive && sessionId !== null && timedOutSession === sessionId;
+  }, [integrationActive, startedAt]);
+  const integrationTimedOut = !integrationActive && integrationWaitElapsed;
 
   const feedPresented = presentsShittyUiFeed(
     viewMode,
@@ -246,6 +529,44 @@ function App() {
       : composerItem.phase === "running"
         ? "running"
         : "editing";
+
+  useEffect(() => {
+    activeWorkspace.current = true;
+    return () => {
+      activeWorkspace.current = false;
+      pendingResize.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onBack = (event: Event): void => {
+      if (settingsOpen) {
+        setSettingsOpen(false);
+      } else if (onOpenSessions) {
+        onOpenSessions();
+      } else {
+        return;
+      }
+      event.preventDefault();
+    };
+    window.addEventListener("shitty:back", onBack);
+    return () => window.removeEventListener("shitty:back", onBack);
+  }, [onOpenSessions, settingsOpen]);
+
+  useEffect(() => {
+    if (seenBell.current === session.bellCount) return;
+    seenBell.current = session.bellCount;
+    navigator.vibrate?.(30);
+  }, [session.bellCount]);
+
+  useEffect(() => {
+    if (seenClipboardDenial.current === session.clipboardDeniedCount) return;
+    const frame = requestAnimationFrame(() => {
+      seenClipboardDenial.current = session.clipboardDeniedCount;
+      setToast("Remote clipboard write blocked by policy.");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [session.clipboardDeniedCount]);
 
   useEffect(() => {
     if (toast === null) return;
@@ -378,7 +699,7 @@ function App() {
     wantedFrame.current = session.frameRevision;
     if (sessionId === null || framePulling.current) return;
     requestAnimationFrame(() => {
-      if (sessionIdRef.current !== sessionId || framePulling.current) return;
+      if (!activeWorkspace.current || framePulling.current) return;
       framePulling.current = true;
       const pull = async (): Promise<void> => {
         do {
@@ -387,7 +708,7 @@ function App() {
             const bytes = await invoke<ArrayBuffer>("session_frame", {
               sessionId,
             });
-            if (sessionIdRef.current !== sessionId) return;
+            if (!activeWorkspace.current) return;
             const skipped = skippedFrameCount(pulledFrame.current, revision);
             if (skipped > 0) rendererMetrics.frameSkipped(skipped);
             const decoded = decodeTerminalFrame(bytes);
@@ -396,14 +717,14 @@ function App() {
             setLiveVtFrame(decoded.liveFrame);
             pulledFrame.current = revision;
           } catch (error) {
-            if (sessionIdRef.current === sessionId) {
-              setConnectError(String(error));
+            if (activeWorkspace.current) {
+              setActionError(String(error));
             }
             return;
           }
         } while (
           pulledFrame.current < wantedFrame.current &&
-          sessionIdRef.current === sessionId
+          activeWorkspace.current
         );
       };
       void pull().finally(() => {
@@ -416,7 +737,7 @@ function App() {
     wantedUiRevision.current = session.uiRevision;
     if (sessionId === null || uiPulling.current) return;
     requestAnimationFrame(() => {
-      if (sessionIdRef.current !== sessionId || uiPulling.current) return;
+      if (!activeWorkspace.current || uiPulling.current) return;
       uiPulling.current = true;
       const pull = async (): Promise<void> => {
         do {
@@ -425,20 +746,20 @@ function App() {
             const value = await invoke<unknown>("session_ui_snapshot", {
               sessionId,
             });
-            if (sessionIdRef.current !== sessionId) return;
+            if (!activeWorkspace.current) return;
             const decoded = decodeShittyUiSnapshot(value);
             uiSnapshotRef.current = decoded;
             setUiSnapshot(decoded);
             pulledUiRevision.current = revision;
           } catch (error) {
-            if (sessionIdRef.current === sessionId) {
-              setConnectError(String(error));
+            if (activeWorkspace.current) {
+              setActionError(String(error));
             }
             return;
           }
         } while (
           pulledUiRevision.current < wantedUiRevision.current &&
-          sessionIdRef.current === sessionId
+          activeWorkspace.current
         );
       };
       void pull().finally(() => {
@@ -456,7 +777,7 @@ function App() {
     if (sessionId === null) return;
     const reportFocus = (focused: boolean): void => {
       void invoke("session_focus", { sessionId, focused }).catch((error) =>
-        setConnectError(String(error)),
+        setActionError(String(error)),
       );
     };
     const gained = (): void => reportFocus(true);
@@ -467,21 +788,21 @@ function App() {
     return () => {
       window.removeEventListener("focus", gained);
       window.removeEventListener("blur", lost);
+      reportFocus(false);
     };
   }, [sessionId]);
 
   const sendKey = useCallback(
     (input: KeyInput): void => {
-      const activeSession = sessionIdRef.current;
-      if (activeSession === null) return;
+      if (sessionId === null) return;
       if (shouldRevealLiveFeedForInput(feedPresented)) {
         feed.current?.revealLive();
       }
-      void invoke("session_key", { sessionId: activeSession, input }).catch(
-        (error) => setConnectError(String(error)),
+      void invoke("session_key", { sessionId, input }).catch((error) =>
+        setActionError(String(error)),
       );
     },
-    [feedPresented],
+    [feedPresented, sessionId],
   );
 
   const sendInputNewline = useCallback((): void => {
@@ -501,16 +822,15 @@ function App() {
 
   const sendPlainText = useCallback(
     (text: string): void => {
-      const activeSession = sessionIdRef.current;
-      if (activeSession === null || text === "") return;
+      if (sessionId === null || text === "") return;
       if (shouldRevealLiveFeedForInput(feedPresented)) {
         feed.current?.revealLive();
       }
-      void invoke("session_text", { sessionId: activeSession, text }).catch(
-        (error) => setConnectError(String(error)),
+      void invoke("session_text", { sessionId, text }).catch((error) =>
+        setActionError(String(error)),
       );
     },
-    [feedPresented],
+    [feedPresented, sessionId],
   );
 
   const toggleKeyModifier = useCallback(
@@ -533,8 +853,7 @@ function App() {
 
   const sendText = useCallback(
     (text: string): void => {
-      const activeSession = sessionIdRef.current;
-      if (activeSession === null || text === "") return;
+      if (sessionId === null || text === "") return;
       const armed =
         keyModifiers.control || keyModifiers.alt || keyModifiers.shift;
       if (armed) {
@@ -548,93 +867,99 @@ function App() {
       }
       sendPlainText(text);
     },
-    [keyModifiers, sendKey, sendPlainText],
+    [keyModifiers, sendKey, sendPlainText, sessionId],
   );
 
   const sendPaste = useCallback(
     (text: string): void => {
-      const activeSession = sessionIdRef.current;
-      if (activeSession === null || text === "") return;
+      if (sessionId === null || text === "") return;
       if (shouldRevealLiveFeedForInput(feedPresented)) {
         feed.current?.revealLive();
       }
-      void invoke("session_paste", { sessionId: activeSession, text }).catch(
-        (error) => setConnectError(String(error)),
+      void invoke("session_paste", { sessionId, text }).catch((error) =>
+        setActionError(String(error)),
       );
     },
-    [feedPresented],
+    [feedPresented, sessionId],
   );
 
   const copy = useCallback((text: string): void => {
     void copyTextToClipboard(text).catch((error) =>
-      setConnectError(String(error)),
+      setActionError(String(error)),
     );
   }, []);
 
   // Reuse pastes a historical command into the live zsh buffer without
   // executing it. An existing draft is replaced in place; zsh keeps the killed
   // draft in its kill ring, so Ctrl-Y can restore it. Enter is never sent.
-  const reuseCommand = useCallback((command: string): void => {
-    const activeSession = sessionIdRef.current;
-    if (activeSession === null || command === "") return;
-    const plan = planCommandReuse(
-      liveEditingItem(uiSnapshotRef.current),
-      command,
-    );
-    if (!plan) return;
-    feed.current?.revealLive();
-    terminalInput.current?.focus();
-    void invoke("session_reuse_command", {
-      sessionId: activeSession,
-      text: plan.command,
-      clearDraft: plan.clearDraft,
-    }).catch((error) => setConnectError(String(error)));
-  }, []);
+  const reuseCommand = useCallback(
+    (command: string): void => {
+      if (sessionId === null || command === "") return;
+      const plan = planCommandReuse(
+        liveEditingItem(uiSnapshotRef.current),
+        command,
+      );
+      if (!plan) return;
+      feed.current?.revealLive();
+      terminalInput.current?.focus();
+      void invoke("session_reuse_command", {
+        sessionId,
+        text: plan.command,
+        clearDraft: plan.clearDraft,
+      }).catch((error) => setActionError(String(error)));
+    },
+    [sessionId],
+  );
 
-  const insertCompletion = useCallback((candidate: string): void => {
-    const activeSession = sessionIdRef.current;
-    const plan = planCompletionInsertion(
-      liveEditingItem(uiSnapshotRef.current),
-      candidate,
-    );
-    if (activeSession === null || plan === null) return;
-    feed.current?.revealLive();
-    const paste = (): Promise<void> =>
-      invoke("session_paste", { sessionId: activeSession, text: plan.text });
-    const insert = plan.clearWord
-      ? invoke("session_key", {
-          sessionId: activeSession,
-          input: makeCharacterInput("w", { control: true }),
-        }).then(paste)
-      : paste();
-    void insert.catch((error) => setConnectError(String(error)));
-  }, []);
+  const insertCompletion = useCallback(
+    (candidate: string): void => {
+      const plan = planCompletionInsertion(
+        liveEditingItem(uiSnapshotRef.current),
+        candidate,
+      );
+      if (sessionId === null || plan === null) return;
+      feed.current?.revealLive();
+      const paste = (): Promise<void> =>
+        invoke("session_paste", { sessionId, text: plan.text });
+      const insert = plan.clearWord
+        ? invoke("session_key", {
+            sessionId,
+            input: makeCharacterInput("w", { control: true }),
+          }).then(paste)
+        : paste();
+      void insert.catch((error) => setActionError(String(error)));
+    },
+    [sessionId],
+  );
 
-  const sendMouse = useCallback((input: MouseInput): void => {
-    terminalInput.current?.reset();
-    const activeSession = sessionIdRef.current;
-    if (activeSession === null) return;
-    void invoke("session_mouse", { sessionId: activeSession, input }).catch(
-      (error) => setConnectError(String(error)),
-    );
-  }, []);
+  const sendMouse = useCallback(
+    (input: MouseInput): void => {
+      terminalInput.current?.reset();
+      if (sessionId === null) return;
+      void invoke("session_mouse", { sessionId, input }).catch((error) =>
+        setActionError(String(error)),
+      );
+    },
+    [sessionId],
+  );
 
-  const scrollTerminal = useCallback((deltaRows: number): void => {
-    const activeSession = sessionIdRef.current;
-    if (activeSession === null || deltaRows === 0) return;
-    void invoke("session_scroll", {
-      sessionId: activeSession,
-      deltaRows,
-    }).catch((error) => setConnectError(String(error)));
-  }, []);
+  const scrollTerminal = useCallback(
+    (deltaRows: number): void => {
+      if (sessionId === null || deltaRows === 0) return;
+      void invoke("session_scroll", {
+        sessionId,
+        deltaRows,
+      }).catch((error) => setActionError(String(error)));
+    },
+    [sessionId],
+  );
 
   const scrollTerminalToBottom = useCallback((): void => {
-    const activeSession = sessionIdRef.current;
-    if (activeSession === null) return;
-    void invoke("session_scroll_bottom", { sessionId: activeSession }).catch(
-      (error) => setConnectError(String(error)),
+    if (sessionId === null) return;
+    void invoke("session_scroll_bottom", { sessionId }).catch((error) =>
+      setActionError(String(error)),
     );
-  }, []);
+  }, [sessionId]);
 
   const drainResize = useCallback(async (): Promise<void> => {
     if (resizeInFlight.current) return;
@@ -643,21 +968,20 @@ function App() {
       while (pendingResize.current !== null) {
         const dimensions = pendingResize.current;
         pendingResize.current = null;
-        const activeSession = sessionIdRef.current;
-        if (activeSession === null) continue;
+        if (sessionId === null) continue;
         try {
           await invoke("session_resize", {
-            sessionId: activeSession,
+            sessionId,
             ...dimensions,
           });
         } catch (error) {
-          setConnectError(String(error));
+          setActionError(String(error));
         }
       }
     } finally {
       resizeInFlight.current = false;
     }
-  }, []);
+  }, [sessionId]);
 
   const onGridSize = useCallback(
     (dimensions: GridDimensions): void => {
@@ -670,79 +994,23 @@ function App() {
           ? current
           : dimensions,
       );
-      if (sessionIdRef.current === null) return;
+      if (sessionId === null) return;
       pendingResize.current = dimensions;
       void drainResize();
     },
-    [drainResize],
+    [drainResize, sessionId],
   );
 
-  const connect = async (options: ConnectOptions): Promise<void> => {
-    rendererMetrics.reset();
-    setKeyModifiers(NO_MODIFIERS);
-    wantedFrame.current = 0;
-    pulledFrame.current = 0;
-    wantedUiRevision.current = 0;
-    pulledUiRevision.current = 0;
-    setConnectError(null);
-    setConnectedHost(null);
-    setUiSnapshot(null);
-    uiSnapshotRef.current = null;
-    dispatch({ type: "reset" });
-    let endedBeforeCommandReturned = false;
-    const events = new Channel<SessionEvent>();
-    events.onmessage = (event) => {
-      dispatch(event);
-      if (event.type === "error") setConnectError(event.message);
-      if (event.type === "clipboardDenied") {
-        setToast("Remote clipboard write blocked by policy.");
-      }
-      if (event.type === "bell") navigator.vibrate?.(30);
-      if (event.type === "status" && event.status === "disconnected") {
-        endedBeforeCommandReturned = true;
-        sessionIdRef.current = null;
-        setSessionId(null);
-        setConnectedHost(null);
-        setSettingsOpen(false);
-        setUiSnapshot(null);
-        uiSnapshotRef.current = null;
-      }
-    };
-    try {
-      const id = await invoke<number>("session_connect", {
-        options: { ...options, ...grid.current },
-        events,
-      });
-      if (endedBeforeCommandReturned) return;
-      sessionIdRef.current = id;
-      setViewMode(defaultView);
-      setSessionId(id);
-      setConnectedHost(options.host);
-      setSnapshot(null);
-      setLiveVtFrame(null);
-      terminalInput.current?.focus();
-    } catch (error) {
-      setConnectError(String(error));
-    }
-  };
-
   const disconnect = (): void => {
-    if (sessionId === null) return;
-    setKeyModifiers(NO_MODIFIERS);
-    setUiSnapshot(null);
-    uiSnapshotRef.current = null;
-    void invoke("session_disconnect", { sessionId }).catch((error) =>
-      setConnectError(String(error)),
-    );
+    if (sessionId !== null) onDisconnect(sessionId);
   };
 
   const decideHostKey = (accept: boolean): void => {
-    if (sessionId === null) return;
+    const prompt = session.hostKeyPrompt;
+    if (sessionId === null || prompt === null) return;
     void invoke("session_host_key_decision", { sessionId, accept })
-      .then(() => {
-        dispatch({ type: "status", status: "connecting" });
-      })
-      .catch((error) => setConnectError(String(error)));
+      .then(() => onHostKeyDecision(prompt))
+      .catch((error) => setActionError(String(error)));
   };
 
   const setCurrentHeaderVisibility = (visible: boolean): void => {
@@ -819,20 +1087,20 @@ function App() {
             </p>
           </div>
           {connected && (
-            <>
-              <TerminalModeToggle
-                mode={presentedViewMode}
-                disabled={alternateScreen}
-                onMode={setViewMode}
-              />
-              <button
-                type="button"
-                className="min-h-8 touch-manipulation rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 active:bg-zinc-800"
-                onClick={disconnect}
-              >
-                Disconnect
-              </button>
-            </>
+            <TerminalModeToggle
+              mode={presentedViewMode}
+              disabled={alternateScreen}
+              onMode={setViewMode}
+            />
+          )}
+          {onOpenSessions && (
+            <button
+              type="button"
+              className="min-h-8 touch-manipulation rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 active:bg-zinc-800"
+              onClick={onOpenSessions}
+            >
+              Sessions
+            </button>
           )}
           {!showKeyRow && settingsButton}
         </header>
@@ -934,13 +1202,16 @@ function App() {
         />
       )}
       {!connected && (
-        <ConnectionForm disabled={settingsOpen} onConnect={connect} />
+        <ConnectionForm
+          disabled={settingsOpen || connecting}
+          onConnect={(options) => onConnect(options, grid.current)}
+        />
       )}
 
       {settingsOpen && (
         <TerminalSettings
           defaultView={defaultView}
-          onDefaultView={setDefaultView}
+          onDefaultView={onDefaultView}
           session={
             connected
               ? {
@@ -955,6 +1226,7 @@ function App() {
                 }
               : null
           }
+          onOpenSessions={onOpenSessions}
           headerVisible={selectedHeaderVisible}
           orientation={layoutOrientation}
           keyRowVisibility={keyRowVisibility}
