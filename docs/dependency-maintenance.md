@@ -1,6 +1,6 @@
 # Dependency maintenance
 
-Last reviewed: 2026-11-06.
+Last reviewed: 2026-11-24.
 
 Use `mise outdated --no-global --bump` for tools and `mise exec -- pnpm outdated -r`
 for the frontend. Update exact pins with `pnpm update -r --latest --save-exact`
@@ -17,29 +17,21 @@ release-age and strict dependency settings as the frontend.
 CI audits the frontend lockfile with `pnpm audit -r`. Rust advisories must also be
 reviewed against `src-tauri/Cargo.lock`; a clean npm audit does not cover Rust.
 
-The tool lockfile targets Linux/glibc and macOS. The latest hk and mr-boxington
-releases have no macOS Intel lock entries, and Temurin's selected release could
-not be resolved for Windows. Those hosts need a separate toolchain compatibility
-review; validation for this update covers Linux and the ARM64 Android build.
+The tool lockfile targets Linux/glibc and macOS. The pinned hk and mr-boxington
+releases publish no macOS Intel builds. This refresh was validated on Linux and
+the pinned Android emulator.
 
 ## Compatibility holds
 
-- **Oxlint 1.90.0:** 1.91.0 reports `react/immutability` errors for callback-local
-  mutation in `TerminalView`, `ConversationFeed` and `App`. In particular, the
-  effect-local cleanup flag follows React's documented async-effect pattern;
-  replacing it with shared component state could change cancellation semantics.
-  The same source passes 1.90.0 with no warnings. Revisit when the compiler-rule
-  regression is fixed; keep the rule enabled and the existing lifecycle code.
-- **Dagger module TypeScript 6.0.3:** Dagger 0.21.11 uses the JavaScript compiler
-  API (`SyntaxKind` and AST helpers), which TypeScript 7 no longer exposes. The
-  module typechecks with 7 but crashes when a Dagger function runs. Keep only
-  `ci/package.json` on 6; the frontend uses 7. Revisit when the Dagger SDK supports
-  TypeScript 7 at runtime.
-- **Zig 0.15.2:** the Ghostty revision built by `libghostty-vt-sys` 0.2.2 explicitly
-  rejects Zig 0.17.0. Revisit when the Ghostty binding updates its required Zig
-  version; validate native and Android builds together.
-- **Java 17:** use the latest Temurin 17 security release for the Android Gradle
-  toolchain. Revisit the Java major when the generated Android project requires it.
+- **Dagger module TypeScript:** The Dagger SDK uses the JavaScript compiler API
+  for AST introspection. Keep the CI module on the compiler version supported
+  by the SDK until it supports the frontend compiler.
+- **Zig:** Use the version required by the Ghostty revision bundled by
+  `libghostty-vt-sys`. Revisit when the binding updates its Zig requirement and
+  validate native and Android builds together.
+- **Java:** Use the latest Temurin security release in the Android Gradle
+  toolchain's supported Java line. Revisit the Java major when the generated
+  Android project requires it.
 - **Android emulator API 36:** keep the supported Pixel 9 emulator and acceptance
   journeys on API 36. Tauri compiles against API 37 with build tools 37 and NDK 30;
   the minimum supported API remains 24. NDK 30 needs API-qualified C compiler
@@ -52,11 +44,9 @@ review; validation for this update covers Linux and the ARM64 Android build.
 
 Cargo also retains upstream constraints on `generic-array` 0.14.7 (exactly pinned
 by `crypto-common`), the older TOML 0.8 dependency family (`proc-macro-crate` pins
-`toml_datetime` 0.6.3), and the RSA/PKCS#1 prereleases required by russh. A full
-`cargo update` cannot advance these without upstream changes; do not override
-their constraints.
+`toml_datetime` 0.6.3). Updating these requires upstream changes.
 
-## November 2026 refresh
+## Previous refresh on November 6, 2026
 
 - Updated Tailwind/Vite integration to 4.3.4, the React Vite plugin to 6.2.1,
   Vite to 8.3.6 and Vitest to 5.1.0, plus compatible transitive dependencies.
@@ -80,22 +70,24 @@ APK build. Android device/AVD journeys and the full Dagger containerized checks
 were not run. The generated Android project still emits upstream Gradle/AGP
 compatibility deprecation warnings; no warning suppressions were added.
 
-`cargo-audit` 0.22.2 still reports the RSA vulnerability and GLib/proc-macro-error
-warnings below. Both npm lockfiles audit clean.
+## November 24, 2026 refresh
+
+- Refreshed the frontend, Rust and CI lockfiles. The current Oxlint release
+  passes with the existing React rules enabled.
+- The russh update resolves RSA to the patched stable release identified by
+  [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html).
+- Both npm lockfiles audit clean. RustSec reports the three upstream warnings
+  below.
 
 ## Remaining upstream Rust advisories
 
-These are unresolved findings, not ignored audit entries. Dependency upgrades
-alone do not make the Rust graph security-clean.
+RustSec still reports the dependencies below.
 
-| Dependency               | Finding                                                                                                                                | Constraint and revisit trigger                                                                                                                                                                                                                |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `glib` 0.18.5            | [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html), also GHSA-wrw7-89jp-8q8g: unsound string-variant iteration | Current Tauri's Linux GTK3 stack requires GLib 0.18; the published fix starts at 0.20 and cannot be substituted without an upstream GTK migration or reviewed backport. Revisit on a compatible backport or Tauri Linux-stack update.         |
-| `rsa` 0.10.0-rc.18       | [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html): timing side channel                                        | Current russh pins this prerelease exactly, and the advisory has no patched version. RSA private-key authentication remains supported and must be treated as affected. Prefer Ed25519 keys; revisit when russh adopts a fixed implementation. |
-| `proc-macro-error` 1.0.4 | [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370.html): unmaintained                                               | A build-time dependency of the GTK3 macro stack. Revisit with an upstream macro-stack migration; this is a maintenance notice, not a demonstrated runtime exploit.                                                                            |
+| Dependency               | Finding                                                                                                                                | Constraint and revisit trigger                                                                                                     |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `glib` 0.18.5            | [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html), also GHSA-wrw7-89jp-8q8g: unsound string-variant iteration | Tauri's Linux GTK3 stack requires GLib 0.18. Revisit when Tauri migrates its GTK stack or a compatible backport becomes available. |
+| `chrono` 0.4.45          | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html): unmaintained                                               | A transitive dependency of `russh-util` in the cross-platform lockfile. Revisit when upstream migrates.                            |
+| `proc-macro-error` 1.0.4 | [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370.html): unmaintained                                               | A maintenance warning for a build-time dependency of the GTK3 macro stack. Revisit when upstream changes its macro dependencies.   |
 
-Do not force incompatible versions or silence these advisories to obtain a clean
-report. Removing RSA support would break existing private-key authentication;
-substituting GLib 0.20 would break the GTK3 dependency graph. Both findings remain
-visible until a compatible fix is available or those compatibility requirements
-change.
+Keep the advisories visible until upstream provides compatible fixes or changes
+its dependency requirements.
