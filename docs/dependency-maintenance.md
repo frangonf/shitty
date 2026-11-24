@@ -1,6 +1,6 @@
 # Dependency maintenance
 
-Last reviewed: 2026-11-06.
+Last reviewed: 2026-11-24.
 
 Find tool pins in [mise.toml](../mise.toml) and [mise.lock](../mise.lock), Node
 dependencies in the [workspace lockfile](../pnpm-lock.yaml) and Rust dependencies
@@ -21,25 +21,20 @@ release-age and strict dependency settings as the frontend.
 CI audits the frontend lockfile with `pnpm audit -r`. Rust advisories must also be
 reviewed against `src-tauri/Cargo.lock`; a clean npm audit does not cover Rust.
 
-The tool lockfile targets Linux/glibc and macOS. The latest hk and mr-boxington
-releases have no macOS Intel lock entries, and Temurin's selected release could
-not be resolved for Windows. Those hosts need a separate toolchain compatibility
-review; validation for this update covers Linux and the ARM64 Android build.
+The tool lockfile targets Linux/glibc and macOS. The pinned hk and mr-boxington
+releases publish no macOS Intel builds. Local validation covers Linux and the
+pinned Android emulator.
 
 ## Compatibility holds
 
-- **Oxlint.** The [frontend pin](../package.json) avoids a `react/immutability`
-  regression affecting callback-local mutation in `TerminalView`,
-  `ConversationFeed` and `App`. Keep the rule enabled and preserve effect-local
-  cancellation. Revisit the pin when that code passes with the candidate release.
 - **Dagger TypeScript.** The Dagger SDK calls `SyntaxKind` and AST helpers at
   runtime. Using the frontend's TypeScript in the Dagger module passed typechecks
   and crashed on function execution. Keep the separate [module pin](../ci/package.json)
   until the SDK supports the frontend compiler at runtime.
-- **Zig and Java.** Use the pins in [mise.toml](../mise.toml). Ghostty requires
-  the Zig release selected by its binding. Validate native and Android builds
-  when updating it. Keep Temurin on the line supported by the generated Android
-  Gradle project and take security updates on that line.
+- **Zig and Java.** Use the pins in [mise.toml](../mise.toml). Keep Zig aligned
+  with the native Ghostty release selected by the Rust binding. Validate
+  binding updates on desktop and Android. Keep Temurin on the line supported by
+  the generated Android Gradle project and take security updates on that line.
 - **Android SDK and NDK.** Use the emulator image and build SDK installed by
   [mise.toml](../mise.toml). The NDK requires API-qualified C compiler targets
   when mbx wraps clang. Keep `CFLAGS` aligned with `bundle.android.minSdkVersion`
@@ -48,11 +43,11 @@ review; validation for this update covers Linux and the ARM64 Android build.
 - **Tauri.** Use stable releases and preserve the static ACL feature set in
   [Cargo.toml](../src-tauri/Cargo.toml) until a replacement is validated.
 
-Cargo also retains upstream constraints on `generic-array` from `crypto-common`,
-the TOML dependency family from `proc-macro-crate`, and the RSA/PKCS#1 prereleases
-required by russh. Let upstream changes advance those entries in the lockfile.
+Cargo also retains upstream constraints on `generic-array` from `crypto-common`
+and on the TOML dependency family from `proc-macro-crate`. Updating these requires
+upstream changes.
 
-## November 2026 refresh
+## November 6, 2026 refresh
 
 The [refresh commit](https://github.com/frangonf/shitty/commit/9ff681ca0313c0b9628204c5768e2453d45d884b)
 records the exact dependency and toolchain changes, including russh fixes for
@@ -70,21 +65,27 @@ APK build. Android device/AVD journeys and the full Dagger containerized checks
 were not run. The generated Android project still emits upstream Gradle/AGP
 compatibility deprecation warnings; no warning suppressions were added.
 
-`cargo-audit` still reports the RSA vulnerability and GLib/proc-macro-error
-warnings below. Both npm lockfiles audit clean.
+## November 24, 2026 refresh
+
+- Updated frontend, Rust, and CI dependencies and refreshed their lockfiles.
+- The latest Oxlint passes with the existing React rules enabled.
+- The russh update pulls in the stable RSA release that fixes the timing
+  side channel. [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
+- Both npm lockfiles audit clean. RustSec reports the three upstream warnings
+  below.
+- The mbx cache archive lives in the runner's job-local directory. CI records
+  export failures and uploads only complete archives.
+- The Git-pinned Ghostty Rust binding builds the stable VT release with the
+  scrollback memory-safety fix. Revisit the Git pin when the binding publishes
+  a release with the same native fix. [GHSA-w9q4-5jvv-mcv4](https://github.com/ghostty-org/ghostty/security/advisories/GHSA-w9q4-5jvv-mcv4)
 
 ## Remaining upstream Rust advisories
-
-These are unresolved findings, not ignored audit entries. Dependency upgrades
-alone do not make the Rust graph security-clean.
 
 | Dependency         | Finding                                                                                                                                 | Constraint and revisit trigger                                                                                        |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `glib`             | [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html), also GHSA-wrw7-89jp-8q8g. Unsound string-variant iteration. | Tauri's Linux GTK3 stack requires the affected GLib line. Revisit on a compatible backport or upstream GTK migration. |
-| `rsa`              | [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html). Timing side channel.                                        | russh pins the affected prerelease. Prefer Ed25519 keys and revisit when russh adopts a fixed implementation.         |
+| `chrono`           | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html). Unmaintained.                                               | A transitive dependency of `russh-util` in the cross-platform lockfile. Revisit when upstream migrates.               |
 | `proc-macro-error` | [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370.html). Unmaintained.                                               | A build-time dependency of the GTK3 macro stack. Revisit with an upstream macro-stack migration.                      |
 
-Do not force incompatible versions or silence these advisories to obtain a clean
-report. Preserve RSA authentication for existing keys and the GLib line required
-by GTK3. Keep the findings visible until a compatible fix is available or those
-requirements change.
+Keep the advisories visible until upstream provides compatible fixes or changes
+its dependency requirements.

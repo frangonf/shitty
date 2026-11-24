@@ -1,4 +1,4 @@
-amends "package://github.com/jdx/hk/releases/download/v2.11.1/hk@2.11.1#/Config.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Config.pkl"
 
 local prettier = new Step {
   glob = List(
@@ -18,8 +18,8 @@ local prettier = new Step {
 
 local oxlint = new Step {
   glob = List("**/*.js", "**/*.ts", "**/*.tsx")
-  check = "pnpm oxlint --format=default {{files}}"
-  fix = "pnpm oxlint --fix --format=default {{files}}"
+  check = "pnpm oxlint --format=default --no-error-on-unmatched-pattern {{files}}"
+  fix = "pnpm oxlint --fix --format=default --no-error-on-unmatched-pattern {{files}}"
 }
 
 local typecheck = new Step {

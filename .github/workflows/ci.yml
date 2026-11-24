@@ -28,9 +28,9 @@ jobs:
           persist-credentials: false
 
       - name: Set up mise
-        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.1
+          version: 2026.11.12
           install: false
           cache: true
 
@@ -61,9 +61,9 @@ jobs:
         run: sudo apt-get install -y -qq --no-install-recommends zsh
 
       - name: Set up mise
-        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.1
+          version: 2026.11.12
           install: false
           cache: true
 
@@ -128,9 +128,9 @@ jobs:
         run: sudo ldconfig
 
       - name: Set up mise
-        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
-          version: 2026.11.1
+          version: 2026.11.12
           install: false
           cache: true
 
@@ -142,7 +142,7 @@ jobs:
       - name: Restore mbx closure
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/mbx-closure.tar
+          path: ${{ runner.temp }}/mbx-closure.tar
           key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-${{ github.sha }}
           # Fall back to any closure saved for these lockfiles; content-addressed
           # objects make older closures partially useful after lock changes too.
@@ -152,9 +152,9 @@ jobs:
 
       - name: Import mbx closure
         run: |
-          if [ -s "$HOME/.cache/mbx-closure.tar" ]; then
-            mise exec -- mbx cache import "$HOME/.cache/mbx-closure.tar"
-            rm -f "$HOME/.cache/mbx-closure.tar"
+          if [ -s "$RUNNER_TEMP/mbx-closure.tar" ]; then
+            mise exec -- mbx cache import "$RUNNER_TEMP/mbx-closure.tar"
+            rm -f "$RUNNER_TEMP/mbx-closure.tar"
           else
             echo "no mbx closure cached yet; building cold"
           fi
@@ -172,10 +172,14 @@ jobs:
         run: mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked
 
       - name: Export mbx closure
-        run: mise exec -- mbx cache export --group "$MBX_CACHE_EXPORT_GROUP" "$HOME/.cache/mbx-closure.tar"
+        id: export-mbx
+        # The cache can lose an object after the Rust checks finish.
+        continue-on-error: true
+        run: mise exec -- mbx cache export --group "$MBX_CACHE_EXPORT_GROUP" "$RUNNER_TEMP/mbx-closure.tar"
 
       - name: Save mbx closure
+        if: steps.export-mbx.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/mbx-closure.tar
+          path: ${{ runner.temp }}/mbx-closure.tar
           key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-${{ github.sha }}
