@@ -75,6 +75,8 @@ compatibility deprecation warnings; no warning suppressions were added.
   side channel. [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
 - Both npm lockfiles audit clean. RustSec reports the three upstream warnings
   below.
+- The mbx cache archive lives in the runner's job-local directory. CI records
+  export failures and uploads only complete archives.
 
 ## Remaining upstream Rust advisories
 
