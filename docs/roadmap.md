@@ -1,6 +1,6 @@
 # Product roadmap
 
-**Updated:** 2026-11-12
+**Updated:** 2026-11-24
 
 shitty is not trying to differentiate itself through another SSH connection
 stack. The secure `russh` session implemented in M1 is sufficient to support
@@ -49,8 +49,8 @@ remaining proving slice:
    - a connected top bar that defaults visible in portrait and hidden in
      landscape, with separate persisted orientation preferences;
    - automatic rigid terminal presentation for alternate-screen applications;
-   - Android edge-to-edge layout with a transiently revealable hidden status
-     bar, while system navigation and Gboard remain untouched.
+   - Android edge-to-edge layout with a native [status bar and keyboard policy](learnings/android-ime.md);
+   - Terminal as the initial view, with a saved **Default view** preference.
 5. **Live primary-screen VT blocks and final MVP proof**
    - render a running primary-screen application as a live HTML surface inside
      its stable ShittyUI block, keeping coordinates for cursor-addressed state
@@ -74,16 +74,18 @@ speculation.
 
 ## Approved narrow exception: saved servers and keys
 
-Private-key import and Android device-authenticated saved keys are implemented;
-see [SSH keys](ssh-keys.md) for their current per-key unlock behavior.
+Android supports private-key import and [Saved servers](ssh-keys.md), with one
+device-authenticated vault unlock and optional saved passwords or key
+passphrases. Legacy saved keys migrate into the vault when used in a saved profile.
 
-The next approved slice is [Saved servers and key management](server-key-management.md):
-Rust-generated Ed25519 keys, public-key display/copy/share and confirmed remote
-installation, plus saved server profiles using keys or explicitly saved
-passwords/passphrases. The target UX is one device-authenticated vault unlock,
-then one tap on a trusted server. This needs a deliberate vault/migration change;
-it is not already implemented. The linked document is the single implementation
-and connection-UX plan. It does not replace remaining ShittyUI physical proof.
+The [key management plan](server-key-management.md) covers the remaining work:
+Rust-generated Ed25519 keys, public-key management and confirmed remote installation.
+
+## Live SSH sessions
+
+Open and switch between independent connections from **Sessions** while the app
+runs. Android can minimize the app and show an active-session notification.
+Connections end when the app process exits.
 
 ## Deferred
 
@@ -94,7 +96,7 @@ The existing SSH path receives correctness and security fixes.
 Broader SSH product work resumes with the later transport phase, alongside mosh.
 That phase may include reconnection behavior, persistent zmx session UX,
 additional credential integrations and transport selection.
-Multi-session UX, native agent semantics, Kitty images and broader Android
+Native agent semantics, Kitty images and broader Android
 keyboard compatibility are also post-MVP. zmx remains documented as the local
 PTY and VT-probing tool used during Pi research, not an MVP product dependency.
 The MVP renders regular-mode Pi generically from decoded VT state inside one

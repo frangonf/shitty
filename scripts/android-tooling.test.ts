@@ -110,67 +110,32 @@ phone-123 unauthorized usb:1-1
   );
 });
 
-await test("selectPhysicalAndroidTarget selects the current Motorola among other devices", () => {
-  const devices = [
-    { serial: "emulator-5554", state: "device" as const },
-    { serial: "other-phone", state: "device" as const },
-    { serial: "motorola-phone", state: "device" as const },
-  ];
-  const identities = new Map([
-    [
-      "other-phone",
-      {
-        manufacturer: "Google",
-        model: "Pixel 9",
-        product: "tokay",
-        abi: "arm64-v8a",
-      },
-    ],
-    [
-      "motorola-phone",
-      {
-        manufacturer: "motorola",
-        model: "moto g85 5G",
-        product: "malmo_gen",
-        abi: "arm64-v8a",
-      },
-    ],
-  ]);
-
-  assert.equal(
-    selectPhysicalAndroidTarget(devices, identities, {
-      manufacturer: "motorola",
-      model: "moto g85 5G",
-      product: "malmo_gen",
-      abi: "arm64-v8a",
-    }),
-    "motorola-phone",
-  );
+await test("selectPhysicalAndroidTarget chooses a sole phone alongside an emulator", () => {
+  const devices = parseAdbDevices(`List of devices attached
+emulator-5554 device
+physical-phone device
+`);
+  assert.equal(selectPhysicalAndroidTarget(devices), "physical-phone");
 });
 
-await test("selectPhysicalAndroidTarget rejects a different physical phone", () => {
-  const devices = [{ serial: "other-phone", state: "device" as const }];
-  const identities = new Map([
-    [
-      "other-phone",
-      {
-        manufacturer: "Google",
-        model: "Pixel 9",
-        product: "tokay",
-        abi: "arm64-v8a",
-      },
-    ],
-  ]);
+await test("selectPhysicalAndroidTarget requires an explicit target when two phones are ready", () => {
+  const devices = parseAdbDevices(`List of devices attached
+phone-one device
+phone-two device
+`);
+  assert.equal(selectPhysicalAndroidTarget(devices), null);
+  assert.equal(selectPhysicalAndroidTarget(devices, "phone-two"), "phone-two");
+});
 
-  assert.equal(
-    selectPhysicalAndroidTarget(devices, identities, {
-      manufacturer: "motorola",
-      model: "moto g85 5G",
-      product: "malmo_gen",
-      abi: "arm64-v8a",
-    }),
-    null,
-  );
+await test("selectPhysicalAndroidTarget rejects unavailable and emulator targets", () => {
+  const devices = parseAdbDevices(`List of devices attached
+emulator-5554 device
+physical-phone device
+offline-phone offline
+`);
+  assert.equal(selectPhysicalAndroidTarget(devices, "emulator-5554"), null);
+  assert.equal(selectPhysicalAndroidTarget(devices, "offline-phone"), null);
+  assert.equal(selectPhysicalAndroidTarget(devices.slice(0, 1)), null);
 });
 
 await test("selectRunningEmulator honors the requested ready emulator", () => {
