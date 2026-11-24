@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import {
   useCallback,
   useEffect,
@@ -139,7 +139,9 @@ function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [keyModifiers, setKeyModifiers] = useState<KeyModifiers>(NO_MODIFIERS);
   const [viewport, setViewport] = useState(() =>
-    resolveTerminalViewport(window.visualViewport, window.innerHeight),
+    isTauri()
+      ? null
+      : resolveTerminalViewport(window.visualViewport, window.innerHeight),
   );
   const grid = useRef<GridDimensions>(DEFAULT_GRID);
   const [gridDimensions, setGridDimensions] =
@@ -234,6 +236,7 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (isTauri()) return;
     let animationFrame = 0;
     const update = (): void => {
       cancelAnimationFrame(animationFrame);
@@ -243,7 +246,7 @@ function App() {
           window.innerHeight,
         );
         setViewport((current) =>
-          current.height === next.height && current.top === next.top
+          current?.height === next.height && current.top === next.top
             ? current
             : next,
         );
@@ -720,11 +723,13 @@ function App() {
 
   return (
     <main
-      className="fixed inset-x-0 flex min-h-0 flex-col overflow-hidden bg-zinc-950 text-zinc-100"
-      style={{ height: `${viewport.height}px`, top: `${viewport.top}px` }}
+      className="fixed inset-0 flex min-h-0 flex-col overflow-clip bg-zinc-950 text-zinc-100"
+      style={
+        viewport ? { height: viewport.height, top: viewport.top } : undefined
+      }
     >
       {showTopBar && (
-        <header className="flex items-center gap-2 border-b border-zinc-800 px-2 py-0.5">
+        <header className="flex shrink-0 items-center gap-2 border-b border-zinc-800 px-2 py-0.5">
           <div
             className="flex min-w-0 flex-1 touch-pan-y items-baseline gap-2 select-none"
             title="Swipe horizontally to switch terminal presentation"

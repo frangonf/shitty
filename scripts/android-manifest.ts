@@ -11,26 +11,92 @@ import { dirname, resolve } from "node:path";
 
 export const ANDROID_MAIN_ACTIVITY = `package com.frangonf.shitty
 
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.view.View
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updatePadding
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
-    enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    hideStatusBar()
+    enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
+    configureStatusBar()
+    fitContentInsideInsets()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
-    if (hasFocus) hideStatusBar()
+    if (hasFocus) configureStatusBar()
   }
 
-  private fun hideStatusBar() {
+  private fun fitContentInsideInsets() {
+    val content = findViewById<View>(android.R.id.content)
+    content.setBackgroundResource(R.color.shitty_splash_background)
+    val topObstructions = WindowInsetsCompat.Type.statusBars() or
+      WindowInsetsCompat.Type.captionBar() or WindowInsetsCompat.Type.displayCutout()
+    val ime = WindowInsetsCompat.Type.ime()
+    var imeAnimation: WindowInsetsAnimationCompat? = null
+    var finalBottomInset = 0
+
+    fun insetContent(insets: WindowInsetsCompat, keyboardBottom: Int): WindowInsetsCompat {
+      // Keep the header out of the status bar area even during transient reveal.
+      val safe = insets.getInsetsIgnoringVisibility(topObstructions)
+      content.updatePadding(left = safe.left, top = safe.top, right = safe.right, bottom = keyboardBottom)
+      return WindowInsetsCompat.Builder(insets.inset(safe.left, safe.top, safe.right, 0))
+        .setInsets(ime, Insets.NONE)
+        .build()
+    }
+
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      finalBottomInset = insets.getInsets(ime).bottom
+      insetContent(insets, if (imeAnimation == null) finalBottomInset else view.paddingBottom)
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      ViewCompat.setWindowInsetsAnimationCallback(
+        content,
+        object : WindowInsetsAnimationCompat.Callback(
+          WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE,
+        ) {
+          override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+            if (animation.typeMask and ime != 0) imeAnimation = animation
+          }
+
+          override fun onProgress(
+            insets: WindowInsetsCompat,
+            runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+          ): WindowInsetsCompat {
+            val bottom = if (imeAnimation != null) insets.getInsets(ime).bottom else finalBottomInset
+            return insetContent(insets, bottom)
+          }
+
+          override fun onEnd(animation: WindowInsetsAnimationCompat) {
+            if (imeAnimation != animation) return
+            imeAnimation = null
+            content.updatePadding(bottom = finalBottomInset)
+          }
+        },
+      )
+    }
+    ViewCompat.requestApplyInsets(content)
+  }
+
+  private fun configureStatusBar() {
     WindowCompat.getInsetsController(window, window.decorView).apply {
+      if (Build.VERSION.SDK_INT == Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        // A hidden status bar can expose Gboard's top surface on Android 15.
+        show(WindowInsetsCompat.Type.statusBars())
+        return
+      }
       systemBarsBehavior =
         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
       hide(WindowInsetsCompat.Type.statusBars())
@@ -90,6 +156,7 @@ const LEGACY_SPLASH_THEME = `<?xml version="1.0" encoding="utf-8"?>
 const MODERN_SPLASH_THEME = `<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.shitty.Splash" parent="Theme.shitty">
+        <item name="android:windowBackground">@color/shitty_splash_background</item>
         <item name="android:windowSplashScreenBackground">@color/shitty_splash_background</item>
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
     </style>
@@ -128,11 +195,11 @@ export function hardenAndroidManifest(manifest: string): string {
     const resized = imeAttribute.test(activity)
       ? activity.replace(
           imeAttribute,
-          ' android:windowSoftInputMode="adjustNothing"',
+          ' android:windowSoftInputMode="adjustResize"',
         )
       : activity.replace(
           "<activity",
-          '<activity\n            android:windowSoftInputMode="adjustNothing"',
+          '<activity\n            android:windowSoftInputMode="adjustResize"',
         );
     const themeAttribute = /\sandroid:theme="[^"]*"/;
     const themed = themeAttribute.test(resized)
@@ -159,9 +226,9 @@ export function hardenAndroidManifest(manifest: string): string {
 /**
  * Post-process the Tauri-generated Android project after `tauri android
  * init`: nothing sensitive (SSH keys, known hosts, scrollback) may leak
- * into cloud backups or device transfer. The activity hides the status bar
- * with transient reveal while leaving IME sizing to the app layout so the
- * terminal, accessory bar and PTY share one viewport. Copy the checked-in icon
+ * into cloud backups or device transfer. The activity fits the WebView
+ * between the system bars and the IME so the terminal,
+ * accessory bar and PTY share one viewport. Copy the checked-in icon
  * set into each newly generated Android project and configure the native launch
  * splash for Android 11 and Android 12+.
  */
