@@ -25,6 +25,7 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 - `mise run android:device` — reuse a device or start and wait for an emulator.
 - `mise run dev:android` — run the Tauri Android development build on a connected device.
 - `mise run build:android` — build a debug APK for the connected device's ABI.
+- `mise run distribute:android` — build and send a debug ARM64 APK to explicit testers in [personal Firebase App Distribution](docs/android-distribution.md).
 - `mise run install:android` — install the latest debug APK on one ready device.
 - `mise run deploy:android` — build ARM64, install, cold-launch and verify on the Moto G85 5G.
 - `mise run deploy:android:test` — run that deployment with ignored `.env.android-test` host/user/port defaults baked into the debug connection form; test credentials are never baked in; explicitly saved keys use the device-authenticated vault.

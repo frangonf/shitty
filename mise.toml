@@ -160,6 +160,10 @@ target="$(node scripts/android-build-target.ts)"
 node scripts/run-android.ts pnpm tauri android build --debug --apk --target "$target"
 """
 
+[tasks."distribute:android"]
+description = "Build an ARM64 debug APK and upload it to Firebase App Distribution"
+run = "node --env-file-if-exists=.env.firebase scripts/android-distribute.ts"
+
 [tasks."install:android"]
 description = "Install the latest debug APK on one ready Android device"
 run = "node scripts/run-android.ts node scripts/android-install.ts"
