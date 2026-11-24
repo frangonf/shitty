@@ -32,6 +32,7 @@ export interface SessionUiState {
   error: string | null;
   exitStatus: number | null;
   bellCount: number;
+  clipboardDeniedCount: number;
   /** null until the session reports whether integrated zsh launched. */
   shittyUiAvailable: boolean | null;
 }
@@ -46,6 +47,7 @@ export const initialSessionState: SessionUiState = {
   error: null,
   exitStatus: null,
   bellCount: 0,
+  clipboardDeniedCount: 0,
   shittyUiAvailable: null,
 };
 
@@ -80,7 +82,7 @@ export function reduceSessionEvent(
     case "workingDirectory":
       return { ...state, workingDirectory: event.path };
     case "clipboardDenied":
-      return state;
+      return { ...state, clipboardDeniedCount: state.clipboardDeniedCount + 1 };
     case "exitStatus":
       return { ...state, exitStatus: event.status };
     case "error":

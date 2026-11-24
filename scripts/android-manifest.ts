@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.graphics.Insets
@@ -35,6 +36,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
     configureStatusBar()
     fitContentInsideInsets()
+    registerWorkspaceBack()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -45,6 +47,39 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     workspaceWebView = webView
+  }
+
+  private fun registerWorkspaceBack() {
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        val ime = WindowInsetsCompat.Type.ime()
+        val decor = window.decorView
+        if (ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == true) {
+          WindowCompat.getInsetsController(window, decor).hide(ime)
+          return
+        }
+
+        val webView = workspaceWebView
+        if (webView == null) {
+          delegateBack()
+          return
+        }
+        webView.evaluateJavascript(
+          "window.dispatchEvent(new Event('shitty:back', { cancelable: true }))",
+        ) { result ->
+          if (result != "false" && !isDestroyed) delegateBack()
+        }
+      }
+
+      private fun delegateBack() {
+        isEnabled = false
+        try {
+          onBackPressedDispatcher.onBackPressed()
+        } finally {
+          isEnabled = true
+        }
+      }
+    })
   }
 
   private fun reportImeVisibility(visible: Boolean) {
