@@ -31,12 +31,10 @@ pinned Android emulator.
   runtime. Using the frontend's TypeScript in the Dagger module passed typechecks
   and crashed on function execution. Keep the separate [module pin](../ci/package.json)
   until the SDK supports the frontend compiler at runtime.
-- **Zig and Java.** Use the pins in [mise.toml](../mise.toml). Ghostty requires
-  the Zig release selected by its binding. The published Rust binding builds
-  its own pinned Ghostty revision. Adopting a new native VT release requires
-  matching Rust bindings and validation on desktop and Android. Keep Temurin on
-  the line supported by the generated Android
-  Gradle project and take security updates on that line.
+- **Zig and Java.** Use the pins in [mise.toml](../mise.toml). Keep Zig aligned
+  with the native Ghostty release selected by the Rust binding. Validate
+  binding updates on desktop and Android. Keep Temurin on the line supported by
+  the generated Android Gradle project and take security updates on that line.
 - **Android SDK and NDK.** Use the emulator image and build SDK installed by
   [mise.toml](../mise.toml). The NDK requires API-qualified C compiler targets
   when mbx wraps clang. Keep `CFLAGS` aligned with `bundle.android.minSdkVersion`
@@ -77,6 +75,9 @@ compatibility deprecation warnings; no warning suppressions were added.
   below.
 - The mbx cache archive lives in the runner's job-local directory. CI records
   export failures and uploads only complete archives.
+- The Git-pinned Ghostty Rust binding builds the stable VT release with the
+  scrollback memory-safety fix. Revisit the Git pin when the binding publishes
+  a release with the same native fix. [GHSA-w9q4-5jvv-mcv4](https://github.com/ghostty-org/ghostty/security/advisories/GHSA-w9q4-5jvv-mcv4)
 
 ## Remaining upstream Rust advisories
 

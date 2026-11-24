@@ -23,8 +23,8 @@ pnpm = "12.23.0"
 # fmt/clippy drive the quality gates (mise tasks, hk hooks, dagger CI) and
 # rust-analyzer powers editors (nvim LSP) without manual rustup commands.
 rust = { version = "1.100.0", components = ["rustfmt", "clippy", "rust-analyzer"], mr_boxington = true }
-# libghostty-vt-sys 0.2.2's Ghostty revision rejects other Zig versions.
-zig = "0.15.2"
+# Match the Zig compiler required by the native Ghostty VT release.
+zig = "0.17.1"
 mr-boxington = { version = "1.30.0", workflow = "release.yml@refs/heads/main" }
 java = "temurin-17.0.21.1+2"
 android-sdk = "23.0"

@@ -6,27 +6,28 @@
 use std::cell::{Cell as ValueCell, RefCell};
 use std::rc::Rc;
 
-use libghostty_vt::fmt::Format;
+use libghostty_vt::color::Rgb;
+use libghostty_vt::effect::{
+    ClipboardWriteError, ConformanceLevel, DeviceAttributeFeature, DeviceAttributes, DeviceType,
+    PrimaryDeviceAttributes, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
+};
+use libghostty_vt::fmt::{Format, Formatter};
 use libghostty_vt::focus::Event as GhosttyFocusEvent;
+use libghostty_vt::grid_ref::{GridRef, TrackedGridRef};
 use libghostty_vt::key::{
     Action as GhosttyKeyAction, Encoder as KeyEncoder, Event as GhosttyKeyEvent, Key as GhosttyKey,
     Mods as GhosttyMods,
 };
+use libghostty_vt::mode::Mode;
 use libghostty_vt::mouse::{self, Encoder as MouseEncoder, Event as GhosttyMouseEvent};
 use libghostty_vt::paste;
+use libghostty_vt::point::{Coordinate as PointCoordinate, Point, Space as PointSpace};
 use libghostty_vt::render::{CellIterator, CursorVisualStyle, Dirty, RowIterator};
-use libghostty_vt::screen::{
-    CellSemanticContent, CellWide, GridRef, RowSemanticPrompt, Screen, TrackedGridRef,
-};
-use libghostty_vt::selection::{FormatOptions, Selection};
-use libghostty_vt::style::{RgbColor, Underline};
-use libghostty_vt::terminal::{
-    ClipboardWriteError, ColorScheme, ConformanceLevel, DeviceAttributeFeature, DeviceAttributes,
-    DeviceType, Mode, Point, PointCoordinate, PointSpace, PrimaryDeviceAttributes,
-    ScrollViewport as GhosttyScrollViewport, SecondaryDeviceAttributes, SizeReportSize,
-    TertiaryDeviceAttributes,
-};
-use libghostty_vt::{Error, RenderState, Terminal, TerminalOptions};
+use libghostty_vt::report::{ColorScheme, SizeReportSize};
+use libghostty_vt::screen::{CellSemanticContent, CellWide, RowSemanticPrompt, Screen};
+use libghostty_vt::style::Underline;
+use libghostty_vt::terminal::ScrollViewport as GhosttyScrollViewport;
+use libghostty_vt::{Error, RenderState, Terminal};
 
 use crate::blocks::{
     BlockStore, CommandBlock, FeedItem, Integration, Phase, SNAPSHOT_VERSION, ShittyUiSnapshot,
@@ -248,13 +249,10 @@ impl GhosttyEngine {
             cell_width: 1,
             cell_height: 1,
         }));
-        let mut terminal = Terminal::new(TerminalOptions {
-            cols,
-            rows,
-            max_scrollback,
-        })?;
+        let mut terminal = Terminal::new(cols, rows)?;
 
         terminal
+            .set_scrollback_max_bytes(Some(max_scrollback))?
             .on_pty_write({
                 let effects = Rc::clone(&effects);
                 move |_terminal, bytes| effects.push(EngineEffect::PtyWrite(bytes.to_vec()))
@@ -266,7 +264,9 @@ impl GhosttyEngine {
             .on_title_changed({
                 let effects = Rc::clone(&effects);
                 move |terminal| {
-                    if let Ok(title) = terminal.title() {
+                    if let Ok(title) = terminal.title()
+                        && let Ok(title) = std::str::from_utf8(title)
+                    {
                         effects.push(EngineEffect::Title(bounded_metadata(title)));
                     }
                 }
@@ -286,12 +286,12 @@ impl GhosttyEngine {
                 move |_terminal, write| {
                     if let Some(content) = write
                         .contents()
-                        .find(|content| content.mime == "text/plain")
+                        .find(|content| content.mime == b"text/plain")
                         && content.data.len() <= MAX_CLIPBOARD_BYTES
                     {
                         effects.push(EngineEffect::ClipboardDenied);
                     }
-                    Err(ClipboardWriteError::Denied)
+                    write.reply(Err(ClipboardWriteError::Denied), false);
                 }
             })?
             .on_size({
@@ -830,8 +830,7 @@ impl GhosttyEngine {
                 if cell.semantic_content().ok() == Some(CellSemanticContent::Output)
                     && cell.has_text().ok() == Some(true)
                 {
-                    let selection = self.terminal.select_output(grid_ref).ok()??;
-                    let text = self.format_selection(&selection)?;
+                    let text = self.format_output_at(grid_ref)?;
                     let blank_rows =
                         usize::try_from(y.saturating_sub(start_point.y.saturating_add(1))).ok()?;
                     if blank_rows == 0 {
@@ -847,18 +846,21 @@ impl GhosttyEngine {
         Some(String::new())
     }
 
-    fn format_selection(&self, selection: &Selection<'_>) -> Option<String> {
-        let bytes = self
-            .terminal
-            .format_selection_alloc(
-                None,
-                FormatOptions::new()
-                    .with_emit_format(Format::Plain)
-                    .with_unwrap(true)
-                    .with_trim(true)
-                    .with_selection(selection),
-            )
-            .ok()??;
+    fn format_output_at(&self, grid_ref: GridRef<'_>) -> Option<String> {
+        let selection = self.terminal.select_output(grid_ref).ok()??;
+        let mut formatter = Formatter::new(&self.terminal).ok()?;
+        // SAFETY: select_output returned live endpoints on this terminal's
+        // active screen, which cannot change while the formatter borrows it.
+        unsafe { formatter.set_selection(Some(&selection)) }.ok()?;
+        let bytes = formatter
+            .set_format(Format::Plain)
+            .ok()?
+            .set_unwrap(true)
+            .ok()?
+            .set_trim(true)
+            .ok()?
+            .format_alloc(None)
+            .ok()?;
         Some(String::from_utf8_lossy(bytes.as_ref()).into_owned())
     }
 
@@ -943,7 +945,7 @@ impl GhosttyEngine {
                 padding_bottom: 0,
                 padding_right: 0,
                 padding_left: 0,
-            })
+            })?
             .set_any_button_pressed(input.any_button_pressed)
             .set_track_last_cell(true);
         let mut event = GhosttyMouseEvent::new()?;
@@ -1068,7 +1070,8 @@ fn bounded_metadata(value: &str) -> String {
     value[..end].to_owned()
 }
 
-fn decode_working_directory(value: &str) -> Option<String> {
+fn decode_working_directory(value: &[u8]) -> Option<String> {
+    let value = std::str::from_utf8(value).ok()?;
     if value.starts_with('/') {
         return Some(bounded_metadata(value));
     }
@@ -1111,7 +1114,7 @@ fn grid_ref_text(grid_ref: &GridRef<'_>) -> Option<String> {
             let length = grid_ref.graphemes(&mut graphemes).ok()?;
             Some(graphemes[..length].iter().collect())
         }
-        Err(Error::OutOfMemory | Error::InvalidValue) => None,
+        Err(_) => None,
     }
 }
 
@@ -1126,7 +1129,7 @@ fn logical_lines(text: &str) -> Vec<String> {
     }
 }
 
-fn pack_color(color: RgbColor) -> u32 {
+fn pack_color(color: Rgb) -> u32 {
     (u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b)
 }
 

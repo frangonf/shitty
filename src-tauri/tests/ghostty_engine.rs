@@ -283,6 +283,19 @@ fn freezes_reflowed_output_as_unwrapped_logical_lines() {
 }
 
 #[test]
+fn reveals_scrollback_when_the_viewport_gets_taller_and_narrower() {
+    let mut engine = GhosttyEngine::new(5, 2, 10_000).unwrap();
+    engine.feed(b"1A\r\n2B\r\n3C\r\n");
+
+    engine.resize(4, 4, 8, 16).unwrap();
+
+    let snapshot = engine.snapshot().unwrap();
+    assert_eq!(snapshot.grapheme_at(0).unwrap(), vec!['1']);
+    assert_eq!(snapshot.grapheme_at(4).unwrap(), vec!['2']);
+    assert_eq!(snapshot.grapheme_at(8).unwrap(), vec!['3']);
+}
+
+#[test]
 fn scrolls_the_primary_viewport_through_retained_history() {
     let mut engine = GhosttyEngine::new(8, 2, 100).unwrap();
     engine.feed(b"one\r\ntwo\r\nthree\r\nfour");
