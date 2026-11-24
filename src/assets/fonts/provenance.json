@@ -1,0 +1,5 @@
+{
+  "sourceArchive": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/CascadiaMono.tar.xz",
+  "sourceSha256": "e4fe0248bbe2558e907d26b55ed287403972f946239a4ea3f7a8afd3365ad6ba",
+  "converter": "ttf2woff2@8.0.1"
+}

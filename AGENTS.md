@@ -2,7 +2,9 @@
 
 ## Toolchain
 
-Use mise as the command entry point and version manager. Install the pinned tools and project dependencies with:
+Use mise as the command entry point and version manager. Refer to [mise.toml](mise.toml), dependency manifests and lockfiles for pins. Keep tool versions out of Markdown.
+
+Install the pinned tools and project dependencies.
 
 ```bash
 mise install
@@ -11,45 +13,57 @@ mise run install
 mise run hooks:install
 ```
 
-The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. CI runs native mise-driven jobs in GitHub Actions; the Dagger module in `ci/` is a best-effort local clean-room runner and is not validated by CI.
+The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Use `mise run verify` before opening a PR. GitHub Actions runs native mise-driven jobs. The Dagger module in `ci/` is a best-effort local runner.
 
-## Common commands
+## Development and checks
 
 - `mise run dev` — run the Tauri desktop development shell.
 - `mise run dev:web` — run the React UI in a browser (snapshot demo falls back to the client-side twin).
+- `mise run format` — format frontend, documentation and Rust files.
+- `mise run lint` — run Oxlint, Clippy, shellcheck, actionlint and zizmor.
+- `mise run typecheck` — type-check the frontend and repository scripts.
+- `mise run test` — run frontend, tooling and Rust tests.
+- `mise run build` — build the frontend and Rust/Tauri crate.
+- `mise run verify` — check formatting, lint, type-check, test and build.
+- `mise run ci:dagger` — run the local containerized checks.
+
+## Android
+
+Run `mise run android:init` on a fresh checkout before building for a phone or running the emulator smoke test.
+
 - `mise run android:sdk` — install the pinned Android SDK components through `sdkmanager`.
 - `mise run android:doctor` — check Java, Android SDK/NDK and Tauri discovery.
 - `mise run android:init` — install the ARM64 Rust target and generate Android.
-- `mise run android:avd:init` — install and create the pinned Pixel 9/API 36 AVD.
+- `mise run android:avd:init` — install and create the pinned Pixel 9 AVD.
 - `mise run android:avd:doctor` — check that AVD and host acceleration.
 - `mise run android:device` — reuse a device or start and wait for an emulator.
 - `mise run dev:android` — run the Tauri Android development build on a connected device.
 - `mise run build:android` — build a debug APK for the connected device's ABI.
 - `mise run distribute:android` — build and send a debug ARM64 APK to explicit testers in [personal Firebase App Distribution](docs/android-distribution.md).
 - `mise run install:android` — install the latest debug APK on one ready device.
-- `mise run deploy:android` — build ARM64, install, cold-launch and verify on the Moto G85 5G.
-- `mise run deploy:android:test` — run that deployment with ignored `.env.android-test` host/user/port defaults baked into the debug connection form; test credentials are never baked in; explicitly saved keys use the device-authenticated vault.
+- `mise run deploy:android` — build for the selected physical phone's ABI, install, cold-launch and verify.
+- `mise run deploy:android:test` — bake `VITE_SHITTY_TEST_HOST`, `VITE_SHITTY_TEST_USERNAME` and optional `VITE_SHITTY_TEST_PORT` from `.env.android-test` into the debug form. These values are extractable from the APK. Keep credentials out of the file.
 - `mise run test:android` — build, install and run the Maestro launch smoke on a device.
 - `mise run test:android:avd` — run that smoke on the pinned Pixel 9 AVD (the supported way).
 - `mise run test:android:keys` — build and run native key-vault tests on the pinned Pixel AVD; `SHITTY_KEY_TEST_PIN` enables the real PIN round trip on a disposable secured emulator.
 - `mise run test:android:rerun` — rerun the smoke against the installed app.
+
+`deploy:android` and `deploy:android:test` select a sole ready physical device automatically. With multiple phones, use `ANDROID_SERIAL` from `adb devices`. Put a persistent target in Git-ignored `.env.android` with `ANDROID_SERIAL=<serial>`. An `ANDROID_SERIAL` set in the shell takes precedence.
+
+After changing `shitty_logo.png`, regenerate `src-tauri/icons/` with `mise exec -- pnpm tauri icon icon-manifest.json`. The Android tasks copy these assets into the generated project.
+
+## Cleanup
+
 - `mise run clean:android` — remove generated Android build artifacts.
 - `mise run clean:rust` — remove desktop and Android Rust builds and mbx workspace state.
 - `mise run clean:web` — remove frontend dependencies and Vite build output.
 - `mise run cache:trim` — trim shared mbx cache objects to `MBX_MAX_SIZE` (default `50MiB`); mbx target pruning follows separate policies.
 - `mise run clean` — remove Gradle/Android, Rust and web artifacts and frontend dependencies, then trim the shared mbx cache. Cache trimming is machine-wide; run cleanup with builds and development servers stopped.
-- `mise run format` — format frontend, documentation and Rust files.
-- `mise run lint` — run Oxlint, Clippy, shellcheck, actionlint and zizmor.
-- `mise run typecheck` — type-check the frontend and repository scripts.
-- `mise run test` — run frontend, tooling and Rust tests.
-- `mise run build` — build the frontend and Rust/Tauri crate.
-- `mise run verify` — run every local quality gate.
-- `mise run ci:dagger` — run the containerized checks locally (best-effort mirror of CI, not CI-validated).
 
 ## Gotchas
 
-- **mbx + Tauri**: `src-tauri/.mbx.toml` disables mbx's cached build-script execution. Tauri 2.x propagates its core ACL manifests to downstream build scripts via colon-keyed `links` metadata (`DEP_TAURI_CORE:path__CORE_PLUGIN___PERMISSION_FILES_PATH`), and mbx's replay drops those env vars, which makes `tauri::generate_context!` panic with `SetPermissionNotFound { permission: "core:path:default" }`. If you nuke `target/` and the panic comes back, verify that file still exists and is next to `Cargo.toml`.
-- **`dynamic-acl`**: tauri 2.11's default features include `dynamic-acl`, which routes permission resolution through the runtime `acl` crate instead of the build-script manifests we generate. We build with `default-features = false` and re-list the defaults we need so static resolution keeps working with `tauri-build` 2.6.
+- Keep cached build-script execution disabled in `src-tauri/.mbx.toml`. mbx replay drops the colon-keyed `DEP_TAURI_CORE:path__CORE_PLUGIN___PERMISSION_FILES_PATH` metadata needed by `tauri::generate_context!`. Check this configuration if a clean Rust build panics with `SetPermissionNotFound { permission: "core:path:default" }`.
+- Preserve Tauri's explicit feature set in `src-tauri/Cargo.toml`. It disables `dynamic-acl` so permission resolution uses the build-script manifests.
 
 ## Product direction
 

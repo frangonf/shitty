@@ -3,7 +3,7 @@
 **Status:** Implementation landed; physical acceptance pending
 **Date:** 2026-09-18
 **Updated:** 2026-09-20
-**Evaluated versions:** shitty `b0d5a00`, Pi `0.85.1`
+**Evaluation:** shitty revision `b0d5a00` and the [recorded Pi test setup](https://github.com/frangonf/shitty/blob/3a638191f96b1b97868cc5bc2990703e20855fa3/docs/pi-mvp-acceptance.md).
 
 ## Goal
 
@@ -86,13 +86,8 @@ zones, which collide with the shell lifecycle markers; that investigation and
 its presentation consequences are recorded in
 [Pi OSC 133 zone collision and primary-screen TUI presentation](learnings/pi-osc133-zone-collision.md).
 
-zmx is not a dependency of the Pi rendering MVP. Product work around persistent
-SSH sessions, detach/reattach, reconnect UX and session management belongs to a
-later transport milestone alongside mosh and related connection work. Saved
-server profiles are now a separate narrow exception in the
-[saved-server/key-management plan](server-key-management.md), not terminal
-session persistence. The probe remains valuable documentation and may inform
-that future phase.
+zmx is a development tool for the Pi rendering MVP. The [roadmap](roadmap.md)
+describes current in-app session switching and the deferred transport work.
 
 ## Evaluation evidence
 

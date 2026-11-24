@@ -11,11 +11,11 @@ production releases.
    `firebase/google-services.json` in this checkout. The file is ignored by
    Git. The task only reads the project ID and the matching Android app ID;
    it does not embed the file in the APK.
-3. Add your personal Google account to the local CLI without replacing the
-   work login:
+3. Install the [Firebase CLI](https://firebase.google.com/docs/cli) and add your
+   personal Google account alongside the work login.
 
    ```sh
-   mise exec firebase@15.34.1 -- firebase login:add you@example.com
+   firebase login:add you@example.com
    ```
 
 4. Name the personal login and either tester emails or a Firebase group alias
@@ -31,8 +31,8 @@ production releases.
    Explicit environment variables override the file. Use
    `SHITTY_FIREBASE_GROUPS` for comma-separated group aliases instead of or in
    addition to `SHITTY_FIREBASE_TESTERS`. There are no default recipients.
-   The task passes `--account` explicitly, so there's no need to change the
-   CLI's active account with `firebase login:use`.
+   The [distribution script](../scripts/android-distribute.ts) selects a pinned
+   CLI and supplies the account explicitly.
 
 The task checks the app registration before building and verifies the APK
 package and ARM64 ABI before upload. Release notes identify the Git revision

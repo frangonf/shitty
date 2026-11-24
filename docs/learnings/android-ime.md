@@ -32,7 +32,7 @@ textarea at the bottom of the workspace. Its HTML attributes request
 lowercase typing, disable autocorrection, autocomplete and spellcheck, and
 label the Enter key. WebView delivers keyboard and composition events.
 React sends keys, committed text and paste through Tauri, and Rust applies
-the session's terminal input rules. [Tauri WebView versions](https://v2.tauri.app/reference/webview-versions/)
+the session's terminal input rules. [Tauri WebView versions](https://tauri.app/reference/webview-versions/)
 [HTML input hints](https://html.spec.whatwg.org/multipage/interaction.html)
 
 The Android project setup script supplies the generated manifest and Kotlin

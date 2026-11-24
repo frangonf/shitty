@@ -29,7 +29,7 @@ pinned x86_64 Android emulator and the physical ARM64 target.
 
 ## Decision
 
-1. **Keep Tauri v2, React and a Rust-heavy core.** Rust owns SSH transport,
+1. **Keep Tauri, React and a Rust-heavy core.** Rust owns SSH transport,
    terminal state, effects and input encoding. React decodes versioned
    snapshots and renders reflowable lines, live primary-screen HTML VT surfaces
    or the rigid Canvas grid; it never parses escape bytes or talks directly to
