@@ -4,7 +4,7 @@ import {
   parseKeyRowVisibility,
   type KeyRowVisibility,
 } from "./keyRowVisibility";
-import type { TerminalViewMode } from "./terminalViewMode";
+import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 
 interface TerminalSettingsProps {
   session: {
@@ -14,6 +14,8 @@ interface TerminalSettingsProps {
     onMode: (mode: TerminalViewMode) => void;
     onDisconnect: () => void;
   } | null;
+  defaultView: TerminalViewMode;
+  onDefaultView: (view: TerminalViewMode) => void;
   headerVisible: boolean;
   orientation: LayoutOrientation;
   keyRowVisibility: KeyRowVisibility;
@@ -24,6 +26,8 @@ interface TerminalSettingsProps {
 
 export function TerminalSettings({
   session,
+  defaultView,
+  onDefaultView,
   headerVisible,
   orientation,
   keyRowVisibility,
@@ -80,6 +84,21 @@ export function TerminalSettings({
             />
           </div>
         )}
+
+        <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
+          <span>Default view</span>
+          <select
+            aria-label="Default view"
+            className="min-h-10 rounded border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100"
+            value={defaultView}
+            onChange={(event) =>
+              onDefaultView(parseDefaultView(event.currentTarget.value))
+            }
+          >
+            <option value="terminal">Terminal</option>
+            <option value="blocks">ShittyUI</option>
+          </select>
+        </label>
 
         <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
           <div>

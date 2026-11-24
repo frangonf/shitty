@@ -1,5 +1,11 @@
 export type TerminalViewMode = "blocks" | "terminal";
 
+export const DEFAULT_VIEW_STORAGE_KEY = "shitty:default-view";
+
+export function parseDefaultView(value: string | null): TerminalViewMode {
+  return value === "blocks" ? "blocks" : "terminal";
+}
+
 export function presentedTerminalViewMode(
   selected: TerminalViewMode,
   alternateScreen: boolean,

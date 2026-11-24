@@ -51,11 +51,12 @@ import {
 } from "./terminal/keyRowVisibility";
 import type { KeyInput, MouseInput } from "./terminal/terminalInput";
 import {
+  DEFAULT_VIEW_STORAGE_KEY,
   modeAfterHeaderSwipe,
+  parseDefaultView,
   presentedTerminalViewMode,
   presentsShittyUiFeed,
   shouldRevealLiveFeedForInput,
-  type TerminalViewMode,
 } from "./terminal/terminalViewMode";
 import { resolveTerminalViewport } from "./terminal/viewportLayout";
 import {
@@ -127,7 +128,23 @@ function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [liveVtFrame, setLiveVtFrame] = useState<LiveVtFrame | null>(null);
   const [uiSnapshot, setUiSnapshot] = useState<ShittyUiSnapshot | null>(null);
-  const [viewMode, setViewMode] = useState<TerminalViewMode>("blocks");
+  const [defaultView, setDefaultView] = useState(() => {
+    try {
+      return parseDefaultView(
+        window.localStorage.getItem(DEFAULT_VIEW_STORAGE_KEY),
+      );
+    } catch {
+      return parseDefaultView(null);
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DEFAULT_VIEW_STORAGE_KEY, defaultView);
+    } catch {
+      // Keep the preference usable for this app run if storage is denied.
+    }
+  }, [defaultView]);
+  const [viewMode, setViewMode] = useState(defaultView);
   const [connectedHost, setConnectedHost] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -698,6 +715,7 @@ function App() {
       });
       if (endedBeforeCommandReturned) return;
       sessionIdRef.current = id;
+      setViewMode(defaultView);
       setSessionId(id);
       setConnectedHost(options.host);
       setSnapshot(null);
@@ -921,6 +939,8 @@ function App() {
 
       {settingsOpen && (
         <TerminalSettings
+          defaultView={defaultView}
+          onDefaultView={setDefaultView}
           session={
             connected
               ? {

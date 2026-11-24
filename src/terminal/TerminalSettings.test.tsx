@@ -27,6 +27,8 @@ describe("terminal settings", () => {
             onMode,
             onDisconnect,
           }}
+          defaultView="terminal"
+          onDefaultView={vi.fn()}
           headerVisible={false}
           orientation="landscape"
           keyRowVisibility="always"

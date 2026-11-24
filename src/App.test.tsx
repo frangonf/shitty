@@ -77,6 +77,33 @@ async function connect() {
   expect(host.querySelector("form")).toBeNull();
 }
 
+it("starts in Terminal and remembers the default view for new connections", async () => {
+  const selectedView = () =>
+    host.querySelector('header [aria-pressed="true"]')?.textContent;
+  const defaultView = () =>
+    host.querySelector<HTMLSelectElement>('select[aria-label="Default view"]')!;
+
+  await connect();
+  expect(selectedView()).toBe("Terminal");
+
+  act(() => settings().click());
+  expect(defaultView().value).toBe("terminal");
+  act(() => {
+    defaultView().value = "blocks";
+    defaultView().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  closeSettings();
+  expect(selectedView()).toBe("Terminal");
+
+  act(() => root.render(null));
+  await act(() => Promise.resolve(root.render(<App />)));
+  act(() => settings().click());
+  expect(defaultView().value).toBe("blocks");
+  closeSettings();
+  await connect();
+  expect(selectedView()).toBe("ShittyUI");
+});
+
 it("sets key row visibility before connecting and keeps Settings reachable with both bars hidden", async () => {
   act(() => settings().click());
   expect(preference().value).toBe("always");
