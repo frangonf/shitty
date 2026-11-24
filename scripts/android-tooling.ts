@@ -7,13 +7,6 @@ export interface AndroidDevice {
 
 export type AndroidBuildTarget = "aarch64" | "x86_64";
 
-export interface AndroidDeviceIdentity {
-  manufacturer: string;
-  model: string;
-  product: string;
-  abi: string;
-}
-
 export function resolveAndroidAvdHome(
   configuredHome: string | undefined,
   xdgConfigHome: string | undefined,
@@ -102,23 +95,12 @@ export function parseAdbDevices(output: string): AndroidDevice[] {
 
 export function selectPhysicalAndroidTarget(
   devices: AndroidDevice[],
-  identities: ReadonlyMap<string, AndroidDeviceIdentity>,
-  expected: AndroidDeviceIdentity,
+  preferredSerial?: string,
 ): string | null {
-  const normalized = (value: string) => value.trim().toLowerCase();
-  const matches = devices.filter(({ serial }) => {
-    if (serial.startsWith("emulator-")) return false;
-    const identity = identities.get(serial);
-    return (
-      identity !== undefined &&
-      normalized(identity.manufacturer) === normalized(expected.manufacturer) &&
-      normalized(identity.model) === normalized(expected.model) &&
-      normalized(identity.product) === normalized(expected.product) &&
-      normalized(identity.abi) === normalized(expected.abi)
-    );
-  });
-
-  return matches.length === 1 ? matches[0].serial : null;
+  const phones = devices.filter(
+    ({ serial }) => !serial.startsWith("emulator-"),
+  );
+  return selectDeviceSerial(phones, preferredSerial);
 }
 
 export function selectRunningAvd(
