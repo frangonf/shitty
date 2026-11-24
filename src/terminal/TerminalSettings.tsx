@@ -22,6 +22,7 @@ interface TerminalSettingsProps {
   onKeyRowVisibility: (visibility: KeyRowVisibility) => void;
   onHeaderVisible: (visible: boolean) => void;
   onOpenSessions?: (() => void) | undefined;
+  onMinimize?: (() => void) | undefined;
   onClose: () => void;
 }
 
@@ -35,6 +36,7 @@ export function TerminalSettings({
   onKeyRowVisibility,
   onHeaderVisible,
   onOpenSessions,
+  onMinimize,
   onClose,
 }: TerminalSettingsProps) {
   const orientationLabel =
@@ -147,6 +149,15 @@ export function TerminalSettings({
             onClick={onOpenSessions}
           >
             Sessions
+          </button>
+        )}
+        {onMinimize && (
+          <button
+            type="button"
+            className="mt-2 min-h-11 w-full rounded border border-zinc-700 px-3 text-sm font-medium text-zinc-200 active:bg-zinc-800"
+            onClick={onMinimize}
+          >
+            Minimize app
           </button>
         )}
         {session && (

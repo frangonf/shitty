@@ -78,6 +78,39 @@ async function connect() {
   expect(host.querySelector("form")).toBeNull();
 }
 
+it("minimizes live sessions from the header and the session list", async () => {
+  let events: { onmessage: (event: SessionEvent) => void } | undefined;
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "session_connect") {
+      events = (args as { events: NonNullable<typeof events> }).events;
+    }
+    return fallback(command, args, options);
+  });
+  const minimize = () =>
+    host.querySelector<HTMLButtonElement>('header [aria-label="Minimize app"]');
+  expect(minimize()).toBeNull();
+  await connect();
+  expect(minimize()).toBeNull();
+  act(() => events?.onmessage({ type: "status", status: "connected" }));
+  expect(minimize()).not.toBeNull();
+  expect(minimize()?.querySelector("img")).toBeDefined();
+  await act(() => Promise.resolve(minimize()?.click()));
+  expect(invoke).toHaveBeenCalledWith("session_minimize");
+  expect(invoke).not.toHaveBeenCalledWith(
+    "session_disconnect",
+    expect.anything(),
+  );
+  act(() => {
+    [...host.querySelectorAll<HTMLButtonElement>("header button")]
+      .find((button) => button.textContent === "Sessions")
+      ?.click();
+  });
+  expect(minimize()).not.toBeNull();
+  act(() => events?.onmessage({ type: "status", status: "disconnected" }));
+  expect(minimize()).toBeNull();
+});
+
 it("starts in Terminal and remembers the default view for new connections", async () => {
   const selectedView = () =>
     host.querySelector('header [aria-pressed="true"]')?.textContent;

@@ -1,11 +1,11 @@
 # shitty
 
+![shitty app icon](src-tauri/icons/128x128.png)
+
 A hybrid SSH terminal: Rust core, Warp-style blocks, webbish UI
 
 > [!WARNING]
-> Full vibe-coded slop with high-level supervision and human QA, made to
-> explore tauri mobile dev, libghostty and vt shenanigans.
-> Provided as-is, not for production, breaking changes, shitty-experiment.
+> Full vibe-coded slop with high-level supervision and human QA, made to explore tauri mobile dev, libghostty and vt shenanigans. Provided as-is, not for production, breaking changes, shitty-experiment.
 
 > [!NOTE]
 > Pinned tool versions live in [`mise.toml`](mise.toml). CI runs on self-hosted Linux runners, and Android testing targets the Pixel 9 API 36 emulator plus a Motorola Moto G85 5G with Gboard.
@@ -125,6 +125,12 @@ device with the recorded Motorola identity and an ARM64 ABI. It passes the
 serial only to the install and launch subprocesses and redacts it from command
 output.
 
+While an SSH session is connected, tap the app icon in the top bar to
+minimize. If the top bar is hidden, choose **Minimize app** in Settings.
+Allow Android notifications to see the number of active sessions and tap
+the notification to return. Android keeps the app in a foreground service
+while sessions are active and clears the notification when the last one ends.
+
 ## Configuration
 
 `mise run deploy:android:test` pre-fills the debug connection form from the
@@ -209,8 +215,9 @@ test-fixtures/ deterministic VT fixtures shared by Rust and TypeScript tests
   during a session.
   [Android keyboard controls and layout](docs/learnings/android-ime.md)
 - **Android system bars.** On Android 15 the status bar stays visible to avoid
-  a white strip when Gboard opens. Other versions allow a transient top-swipe
-  reveal. The app header has its own **Settings → Top bar** control.
+  a white strip when Gboard opens. The status bar also stays visible while
+  SSH sessions are active. The app header has its own **Settings → Top bar**
+  control.
 - **Icons.** The app icon source is `shitty_logo.png`. After changing it, run
   `pnpm tauri icon icon-manifest.json` and commit the regenerated
   `src-tauri/icons/` assets. Android init and build copy those icons into the

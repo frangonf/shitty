@@ -11,6 +11,8 @@ import { dirname, resolve } from "node:path";
 
 export const ANDROID_MAIN_ACTIVITY = `package com.frangonf.shitty
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -19,6 +21,7 @@ import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -30,6 +33,11 @@ import androidx.core.view.updatePadding
 class MainActivity : TauriActivity() {
   private var workspaceWebView: WebView? = null
   private var imeVisible: Boolean? = null
+  private var sessionIndicatorActive = false
+  private val notificationPermission =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+      SessionIndicatorService.refreshNotification()
+    }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -42,6 +50,32 @@ class MainActivity : TauriActivity() {
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
     if (hasFocus) configureStatusBar()
+  }
+
+  override fun onPostResume() {
+    super.onPostResume()
+    SessionIndicatorService.sync(this)
+  }
+
+  override fun onDestroy() {
+    if (isFinishing) SessionIndicatorService.clear()
+    super.onDestroy()
+  }
+
+  internal fun setSessionIndicatorActive(active: Boolean) {
+    if (sessionIndicatorActive == active) return
+    sessionIndicatorActive = active
+    configureStatusBar()
+  }
+
+  internal fun requestSessionNotificationPermission() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    ) return
+    val preferences = getSharedPreferences("session-indicator", MODE_PRIVATE)
+    if (preferences.getBoolean("notification-prompted", false)) return
+    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    preferences.edit().putBoolean("notification-prompted", true).apply()
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -154,8 +188,8 @@ class MainActivity : TauriActivity() {
 
   private fun configureStatusBar() {
     WindowCompat.getInsetsController(window, window.decorView).apply {
-      if (Build.VERSION.SDK_INT == Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-        // A hidden status bar can expose Gboard's top surface on Android 15.
+      // A hidden status bar can expose Gboard's top surface on Android 15.
+      if (sessionIndicatorActive || Build.VERSION.SDK_INT == Build.VERSION_CODES.VANILLA_ICE_CREAM) {
         show(WindowInsetsCompat.Type.statusBars())
         return
       }
@@ -276,10 +310,33 @@ export function hardenAndroidManifest(manifest: string): string {
     configured = configured.replace(activity, themed);
   }
 
-  if (!configured.includes("android.permission.USE_BIOMETRIC")) {
+  for (const permission of [
+    "USE_BIOMETRIC",
+    "POST_NOTIFICATIONS",
+    "FOREGROUND_SERVICE",
+    "FOREGROUND_SERVICE_SPECIAL_USE",
+  ]) {
+    const name = `android.permission.${permission}`;
+    if (!configured.includes(`"${name}"`)) {
+      configured = configured.replace(
+        "<application",
+        `<uses-permission android:name="${name}" />\n  <application`,
+      );
+    }
+  }
+  if (!configured.includes('android:name=".SessionIndicatorService"')) {
     configured = configured.replace(
-      "<application",
-      '<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n  <application',
+      "</application>",
+      `  <service
+            android:name=".SessionIndicatorService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keep user-initiated interactive SSH sessions open while the app is minimized." />
+        </service>
+    </application>`,
     );
   }
   return configured;

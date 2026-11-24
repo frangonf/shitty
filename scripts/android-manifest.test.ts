@@ -46,6 +46,29 @@ await test("requests resize so Android delivers IME insets to the activity", () 
   assert.equal(hardenAndroidManifest(hardened), hardened);
 });
 
+await test("registers the private foreground service and notification permissions once", () => {
+  const manifest =
+    '<manifest><application android:label="shitty"></application></manifest>';
+  const configured = hardenAndroidManifest(manifest);
+  for (const permission of [
+    "FOREGROUND_SERVICE",
+    "FOREGROUND_SERVICE_SPECIAL_USE",
+    "POST_NOTIFICATIONS",
+  ]) {
+    assert.ok(configured.includes(`android.permission.${permission}"`));
+  }
+  const service =
+    /<service\b[^>]*android:name="\.SessionIndicatorService"[^>]*>[\s\S]*?<\/service>/u.exec(
+      configured,
+    )?.[0];
+  assert.ok(service);
+  assert.match(service, /android:exported="false"/u);
+  assert.match(service, /android:stopWithTask="true"/u);
+  assert.match(service, /android:foregroundServiceType="specialUse"/u);
+  assert.match(service, /android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE/u);
+  assert.equal(hardenAndroidManifest(configured), configured);
+});
+
 await test("hardening is idempotent when attributes are missing", () => {
   const manifest = `<manifest>
   <application android:label="shitty">
