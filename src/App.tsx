@@ -5,6 +5,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
@@ -42,6 +43,12 @@ import {
   updateHeaderVisibility,
   type HeaderVisibilityPreferences,
 } from "./terminal/headerVisibility";
+import {
+  KEY_ROW_VISIBILITY_STORAGE_KEY,
+  parseKeyRowVisibility,
+  readImeVisibility,
+  subscribeToImeVisibility,
+} from "./terminal/keyRowVisibility";
 import type { KeyInput, MouseInput } from "./terminal/terminalInput";
 import {
   modeAfterHeaderSwipe,
@@ -130,6 +137,19 @@ function App() {
   );
   const [headerVisibility, setHeaderVisibility] =
     useState<HeaderVisibilityPreferences>(loadStoredHeaderVisibility);
+  const [keyRowVisibility, setKeyRowVisibility] = useState(() => {
+    try {
+      return parseKeyRowVisibility(
+        window.localStorage.getItem(KEY_ROW_VISIBILITY_STORAGE_KEY),
+      );
+    } catch {
+      return "always";
+    }
+  });
+  const imeVisible = useSyncExternalStore(
+    subscribeToImeVisibility,
+    readImeVisibility,
+  );
   const sessionIdRef = useRef<number | null>(null);
   const [session, dispatch] = useReducer(
     reduceSessionEvent,
@@ -174,6 +194,10 @@ function App() {
     layoutOrientation,
     headerVisibility,
   );
+  const showKeyRow =
+    connected &&
+    (keyRowVisibility === "always" ||
+      (keyRowVisibility === "with-keyboard" && imeVisible));
   const presentedViewMode = presentedTerminalViewMode(
     viewMode,
     alternateScreen,
@@ -230,6 +254,24 @@ function App() {
       // A denied WebView store must not block the terminal.
     }
   }, [headerVisibility]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        KEY_ROW_VISIBILITY_STORAGE_KEY,
+        keyRowVisibility,
+      );
+    } catch {
+      // A denied WebView store must not block the terminal.
+    }
+  }, [keyRowVisibility]);
+
+  useEffect(() => {
+    if (keyRowVisibility !== "with-keyboard") return;
+    return subscribeToImeVisibility(() => {
+      if (!readImeVisibility()) setKeyModifiers(NO_MODIFIERS);
+    });
+  }, [keyRowVisibility]);
 
   useEffect(() => {
     document.getElementById("splash")?.remove();
@@ -721,6 +763,18 @@ function App() {
     }
   };
 
+  const settingsButton = (
+    <button
+      type="button"
+      aria-label="Settings"
+      aria-haspopup="dialog"
+      className={`min-h-11 min-w-11 touch-manipulation rounded border border-zinc-700 bg-zinc-950 text-zinc-300 active:bg-zinc-800 ${showTopBar ? "" : "absolute top-2 right-2 z-10"}`}
+      onClick={() => setSettingsOpen(true)}
+    >
+      ⚙
+    </button>
+  );
+
   return (
     <main
       className="fixed inset-0 flex min-h-0 flex-col overflow-clip bg-zinc-950 text-zinc-100"
@@ -762,8 +816,10 @@ function App() {
               </button>
             </>
           )}
+          {!showKeyRow && settingsButton}
         </header>
       )}
+      {!showTopBar && !showKeyRow && settingsButton}
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
         <TerminalView
@@ -838,7 +894,7 @@ function App() {
         />
       )}
 
-      {connected ? (
+      {showKeyRow && (
         <KeyBar
           modifiers={keyModifiers}
           onToggleModifier={toggleKeyModifier}
@@ -858,23 +914,35 @@ function App() {
           }}
           onOpenSettings={() => setSettingsOpen(true)}
         />
-      ) : (
-        <ConnectionForm disabled={false} onConnect={connect} />
+      )}
+      {!connected && (
+        <ConnectionForm disabled={settingsOpen} onConnect={connect} />
       )}
 
-      {connected && settingsOpen && (
+      {settingsOpen && (
         <TerminalSettings
-          host={connectedHost ?? "unknown host"}
-          mode={presentedViewMode}
-          modeDisabled={alternateScreen}
+          session={
+            connected
+              ? {
+                  host: connectedHost ?? "unknown host",
+                  mode: presentedViewMode,
+                  modeDisabled: alternateScreen,
+                  onMode: setViewMode,
+                  onDisconnect: () => {
+                    setSettingsOpen(false);
+                    disconnect();
+                  },
+                }
+              : null
+          }
           headerVisible={selectedHeaderVisible}
           orientation={layoutOrientation}
-          onMode={setViewMode}
-          onHeaderVisible={setCurrentHeaderVisibility}
-          onDisconnect={() => {
-            setSettingsOpen(false);
-            disconnect();
+          keyRowVisibility={keyRowVisibility}
+          onKeyRowVisibility={(visibility) => {
+            clearKeyModifiers();
+            setKeyRowVisibility(visibility);
           }}
+          onHeaderVisible={setCurrentHeaderVisibility}
           onClose={() => setSettingsOpen(false)}
         />
       )}

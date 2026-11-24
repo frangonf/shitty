@@ -1,28 +1,34 @@
 import { TerminalModeToggle } from "./TerminalModeToggle";
 import type { LayoutOrientation } from "./headerVisibility";
+import {
+  parseKeyRowVisibility,
+  type KeyRowVisibility,
+} from "./keyRowVisibility";
 import type { TerminalViewMode } from "./terminalViewMode";
 
 interface TerminalSettingsProps {
-  host: string;
-  mode: TerminalViewMode;
-  modeDisabled: boolean;
+  session: {
+    host: string;
+    mode: TerminalViewMode;
+    modeDisabled: boolean;
+    onMode: (mode: TerminalViewMode) => void;
+    onDisconnect: () => void;
+  } | null;
   headerVisible: boolean;
   orientation: LayoutOrientation;
-  onMode: (mode: TerminalViewMode) => void;
+  keyRowVisibility: KeyRowVisibility;
+  onKeyRowVisibility: (visibility: KeyRowVisibility) => void;
   onHeaderVisible: (visible: boolean) => void;
-  onDisconnect: () => void;
   onClose: () => void;
 }
 
 export function TerminalSettings({
-  host,
-  mode,
-  modeDisabled,
+  session,
   headerVisible,
   orientation,
-  onMode,
+  keyRowVisibility,
+  onKeyRowVisibility,
   onHeaderVisible,
-  onDisconnect,
   onClose,
 }: TerminalSettingsProps) {
   const orientationLabel =
@@ -43,7 +49,11 @@ export function TerminalSettings({
         <div className="mb-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-semibold">Settings</h2>
-            <p className="truncate text-xs text-zinc-400">connected · {host}</p>
+            {session && (
+              <p className="truncate text-xs text-zinc-400">
+                connected · {session.host}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -55,19 +65,21 @@ export function TerminalSettings({
           </button>
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
-          <div>
-            <p className="text-sm font-medium">Presentation</p>
-            <p className="text-xs text-zinc-500">
-              Alternate-screen apps always use Terminal.
-            </p>
+        {session && (
+          <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
+            <div>
+              <p className="text-sm font-medium">Presentation</p>
+              <p className="text-xs text-zinc-500">
+                Alternate-screen apps always use Terminal.
+              </p>
+            </div>
+            <TerminalModeToggle
+              mode={session.mode}
+              disabled={session.modeDisabled}
+              onMode={session.onMode}
+            />
           </div>
-          <TerminalModeToggle
-            mode={mode}
-            disabled={modeDisabled}
-            onMode={onMode}
-          />
-        </div>
+        )}
 
         <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
           <div>
@@ -89,13 +101,33 @@ export function TerminalSettings({
           </button>
         </div>
 
-        <button
-          type="button"
-          className="mt-2 min-h-11 w-full rounded border border-red-800 bg-red-950 px-3 text-sm font-medium text-red-200 active:bg-red-900"
-          onClick={onDisconnect}
-        >
-          Disconnect
-        </button>
+        <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
+          <span>Key row</span>
+          <select
+            aria-label="Key row"
+            className="min-h-10 rounded border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100"
+            value={keyRowVisibility}
+            onChange={(event) =>
+              onKeyRowVisibility(
+                parseKeyRowVisibility(event.currentTarget.value),
+              )
+            }
+          >
+            <option value="always">Always</option>
+            <option value="with-keyboard">With on-screen keyboard</option>
+            <option value="never">Never</option>
+          </select>
+        </label>
+
+        {session && (
+          <button
+            type="button"
+            className="mt-2 min-h-11 w-full rounded border border-red-800 bg-red-950 px-3 text-sm font-medium text-red-200 active:bg-red-900"
+            onClick={session.onDisconnect}
+          >
+            Disconnect
+          </button>
+        )}
       </section>
     </div>
   );

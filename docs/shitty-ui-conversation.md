@@ -428,7 +428,8 @@ The composer is a read-only semantic mirror of the remote zsh line editor:
   because the remote paste mode can change before input arrives;
 - terminal key-bar taps preserve hidden-input focus so Gboard stays open while
   the shell still expects input;
-- resizing the visual viewport keeps the live cursor visible while following;
+- resizing the workspace above the keyboard keeps the live cursor visible
+  while following;
 - tapping dimmed suggestion text focuses the composer without accepting or
   executing it;
 - the terminal key bar's Right Arrow preserves zsh's native suggestion

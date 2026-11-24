@@ -39,7 +39,7 @@ export function KeyBar({
 
   return (
     <div
-      className="flex items-center gap-1 border-t border-zinc-800 bg-zinc-900 px-2 py-2"
+      className="flex items-center gap-1 border-t border-zinc-800 bg-zinc-900 px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))]"
       role="toolbar"
       aria-label="Terminal keys"
     >

@@ -20,14 +20,18 @@ describe("terminal settings", () => {
     act(() => {
       root.render(
         <TerminalSettings
-          host="example.com"
-          mode="blocks"
-          modeDisabled={false}
+          session={{
+            host: "example.com",
+            mode: "blocks",
+            modeDisabled: false,
+            onMode,
+            onDisconnect,
+          }}
           headerVisible={false}
           orientation="landscape"
-          onMode={onMode}
+          keyRowVisibility="always"
+          onKeyRowVisibility={vi.fn()}
           onHeaderVisible={onHeaderVisible}
-          onDisconnect={onDisconnect}
           onClose={vi.fn()}
         />,
       );

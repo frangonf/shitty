@@ -6,6 +6,39 @@ Some of that output did not become reachable through scrollback until another
 key was typed. Moving the hidden textarea to the cursor made the prompt look
 better in isolated cases, but did not correct the terminal or remote PTY size.
 
+## Keyboard and bar controls
+
+- Android uses the selected system keyboard. Tap a connection field, the
+  Terminal grid or the ShittyUI composer to focus text input. Android Back
+  dismisses the keyboard. Language, theme and suggestion preferences live
+  in Gboard's own settings. [Set up Gboard](https://support.google.com/gboard/answer/6380730)
+  [Android keyboard visibility](https://developer.android.com/develop/ui/views/touch-and-input/keyboard-input/visibility)
+- **Settings → Key row** offers **Always**, **With on-screen keyboard** and
+  **Never**. **Always** is the default. Most keys preserve editor focus and
+  send terminal input directly. Arming Ctrl, Alt or Shift requests editor focus
+  so the next typed character can use that modifier. Physical keyboard input
+  works in every mode.
+- **Settings → Top bar** controls the app header separately for each
+  orientation. The connected view defaults to shown in portrait and hidden
+  in landscape. Open Settings from the connection screen, the key row, or
+  the gear that appears when the key row is hidden. When both bars are hidden,
+  the gear stays in the top-right corner. Android's system status bar follows
+  the native activity policy.
+
+## Tauri and input
+
+Tauri uses the device's Android WebView. The terminal focuses a hidden
+textarea at the bottom of the workspace. Its HTML attributes request
+lowercase typing, disable autocorrection, autocomplete and spellcheck, and
+label the Enter key. WebView delivers keyboard and composition events.
+React sends keys, committed text and paste through Tauri, and Rust applies
+the session's terminal input rules. [Tauri WebView versions](https://v2.tauri.app/reference/webview-versions/)
+[HTML input hints](https://html.spec.whatwg.org/multipage/interaction.html)
+
+The Android project setup script supplies the generated manifest and Kotlin
+activity. The mise Android tasks apply that configuration at init and build
+time. [Android project setup script](../../scripts/android-manifest.ts)
+
 ## Working model
 
 [Chuchu](https://github.com/jossephus/chuchu) (MIT) provided the behavioral
@@ -16,6 +49,7 @@ later, the activity follows the inset animation. The native window paints
 behind the system bars, and the WebView stays inside the status bar and camera
 cutout insets even when the status bar is temporarily hidden. This keeps
 Android's bar surfaces clear of the app's header.
+[Android keyboard insets](https://developer.android.com/develop/ui/views/layout/sw-keyboard)
 
 The Moto G85 on Android 15 drew a white strip over the cutout whenever Gboard
 opened with the status bar hidden. The WebView screenshot still showed an intact
@@ -27,6 +61,13 @@ form scrolls within the available space. In a terminal session, the Canvas,
 accessory bar and hidden textarea resize together. `ResizeObserver` computes
 the grid from the Canvas container. The browser demo uses
 `window.visualViewport` to fit the visible area.
+
+The activity clears the IME inset it already applied before passing insets
+to the WebView. The inset describes how much space the keyboard occupies
+at the bottom. The activity reports actual IME visibility separately for
+the key row preference. A floating keyboard can be visible with a zero inset.
+[WebView inset handling](https://developer.android.com/develop/ui/views/layout/webapps/understand-window-insets)
+[Android IME inset reference](https://developer.android.com/reference/android/view/WindowInsets.Type)
 
 Resize delivery is immediate but serialized. While one resize is in flight,
 new dimensions replace the pending dimensions. This preserves the final size
