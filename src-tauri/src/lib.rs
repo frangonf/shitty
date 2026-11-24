@@ -148,6 +148,19 @@ async fn session_paste(
 }
 
 #[tauri::command]
+async fn session_reuse_command(
+    session_id: u64,
+    text: String,
+    clear_draft: bool,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .reuse_command(session_id, text, clear_draft)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn session_focus(
     session_id: u64,
     focused: bool,
@@ -277,6 +290,7 @@ pub fn run() {
             session_key,
             session_text,
             session_paste,
+            session_reuse_command,
             session_focus,
             session_scroll,
             session_scroll_bottom,

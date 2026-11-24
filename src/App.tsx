@@ -522,15 +522,11 @@ function App() {
     if (!plan) return;
     feed.current?.revealLive();
     terminalInput.current?.focus();
-    const paste = (): Promise<void> =>
-      invoke("session_paste", { sessionId: activeSession, text: plan.command });
-    const send = plan.clearDraft
-      ? invoke("session_key", {
-          sessionId: activeSession,
-          input: makeCharacterInput("u", { control: true }),
-        }).then(paste)
-      : paste();
-    void send.catch((error) => setConnectError(String(error)));
+    void invoke("session_reuse_command", {
+      sessionId: activeSession,
+      text: plan.command,
+      clearDraft: plan.clearDraft,
+    }).catch((error) => setConnectError(String(error)));
   }, []);
 
   const insertCompletion = useCallback((candidate: string): void => {

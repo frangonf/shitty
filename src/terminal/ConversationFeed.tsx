@@ -553,16 +553,19 @@ function CommandCard({
               {collapsed ? "Expand output" : "Collapse output"}
             </button>
           )}
-          {canReuseCommand && item.command !== "" && (
-            <button
-              type="button"
-              className={ACTION_BUTTON}
-              aria-label="Edit command at the live prompt"
-              onClick={() => onReuseCommand(item.command)}
-            >
-              Edit
-            </button>
-          )}
+          {canReuseCommand &&
+            !item.commandTruncated &&
+            item.command !== "" &&
+            !/[\r\n]/u.test(item.command) && (
+              <button
+                type="button"
+                className={ACTION_BUTTON}
+                aria-label="Edit command at the live prompt"
+                onClick={() => onReuseCommand(item.command)}
+              >
+                Edit
+              </button>
+            )}
         </div>
       )}
 

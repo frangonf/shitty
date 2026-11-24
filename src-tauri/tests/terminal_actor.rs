@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use shitty_lib::blocks::{FeedItem, Integration, Phase};
-use shitty_lib::engine::actor::{TerminalActor, TerminalEvent};
+use shitty_lib::engine::actor::{ActorError, TerminalActor, TerminalEvent};
 use shitty_lib::engine::ghostty::{
     KeyAction, KeyCode, KeyInput, KeyModifiers, MouseAction, MouseButton, MouseInput,
     ViewportScroll,
@@ -24,6 +24,135 @@ async fn next_frame_ready(actor: &mut TerminalActor) -> TerminalEvent {
         }
         assert!(matches!(event, TerminalEvent::ShittyUiRevision));
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn command_reuse_without_bracketed_paste_never_writes_or_clears_the_draft() {
+    let mut actor = TerminalActor::spawn(40, 8, 100).unwrap();
+
+    for (command, clear_draft) in [
+        ("echo first\necho second", true),
+        ("echo first\recho second", true),
+        ("echo first\r\necho second", false),
+    ] {
+        let error = actor
+            .reuse_command(command.to_owned(), clear_draft)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("multiline"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), actor.next_event())
+                .await
+                .is_err(),
+            "unsafe reuse must not send even the draft-clearing key"
+        );
+    }
+    actor.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn multiline_command_reuse_never_writes_even_when_bracketed_paste_was_enabled() {
+    let mut actor = TerminalActor::spawn(40, 8, 100).unwrap();
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2004h"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        next_frame_ready(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+
+    let error = actor
+        .reuse_command("echo first\necho second".to_owned(), true)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("multiline"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), actor.next_event())
+            .await
+            .is_err()
+    );
+    actor.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn single_line_command_reuse_works_without_bracketed_paste() {
+    let mut actor = TerminalActor::spawn(40, 8, 100).unwrap();
+
+    actor
+        .reuse_command("echo first".to_owned(), true)
+        .await
+        .unwrap();
+    assert_eq!(
+        next_event(&mut actor).await,
+        TerminalEvent::TransportWrite(b"\x15echo first".to_vec())
+    );
+    actor.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn single_line_command_reuse_is_pasted_without_enter() {
+    let mut actor = TerminalActor::spawn(40, 8, 100).unwrap();
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2004h"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        next_frame_ready(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+
+    actor
+        .reuse_command("echo first".to_owned(), true)
+        .await
+        .unwrap();
+    assert_eq!(
+        next_event(&mut actor).await,
+        TerminalEvent::TransportWrite(b"\x15\x1b[200~echo first\x1b[201~".to_vec())
+    );
+    actor.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn single_line_command_reuse_clears_the_draft_in_the_active_keyboard_mode()
+-> Result<(), ActorError> {
+    let mut actor = TerminalActor::spawn(40, 8, 100)?;
+    actor.feed(Bytes::from_static(b"\x1b[>1u")).await?;
+    assert!(matches!(
+        next_frame_ready(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+
+    actor.reuse_command("echo first".to_owned(), true).await?;
+    assert_eq!(
+        next_event(&mut actor).await,
+        TerminalEvent::TransportWrite(b"\x1b[117;5uecho first".to_vec())
+    );
+    actor.close().await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn ordinary_multiline_paste_remains_mode_aware() {
+    let mut actor = TerminalActor::spawn(40, 8, 100).unwrap();
+    actor.paste("first\nsecond".to_owned()).await.unwrap();
+    assert_eq!(
+        next_event(&mut actor).await,
+        TerminalEvent::TransportWrite(b"first\rsecond".to_vec())
+    );
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2004h"))
+        .await
+        .unwrap();
+    assert!(matches!(
+        next_frame_ready(&mut actor).await,
+        TerminalEvent::FrameReady
+    ));
+    actor.paste("first\nsecond".to_owned()).await.unwrap();
+    assert_eq!(
+        next_event(&mut actor).await,
+        TerminalEvent::TransportWrite(b"\x1b[200~first\nsecond\x1b[201~".to_vec())
+    );
+    actor.close().await.unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]

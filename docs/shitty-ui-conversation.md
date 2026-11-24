@@ -422,8 +422,10 @@ The composer is a read-only semantic mirror of the remote zsh line editor:
   and editing;
 - React does not predict edits or modify the remote buffer;
 - Enter is never synthesized by a reuse action;
-- command reuse inserts through semantic paste and leaves execution to the
-  user;
+- command reuse inserts single-line text through mode-aware paste and leaves
+  execution to the user; multiline or truncated commands can be copied, but do
+  not offer **Edit**. Rust rejects multiline reuse before changing the draft
+  because the remote paste mode can change before input arrives;
 - terminal key-bar taps preserve hidden-input focus so Gboard stays open while
   the shell still expects input;
 - resizing the visual viewport keeps the live cursor visible while following;
@@ -507,7 +509,7 @@ Every completed command provides touch-sized actions for:
 - copy output;
 - copy complete result;
 - collapse or expand output;
-- edit command at the live prompt.
+- edit a single-line, untruncated command at the live prompt.
 
 Copy formatting is deterministic and tested for Unicode, multiline commands,
 blank lines and truncation markers. Editing a previous command inserts it into

@@ -7,7 +7,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::blocks::ShittyUiSnapshot;
 
-use super::ghostty::{EngineEffect, GhosttyEngine, KeyInput, MouseInput, ViewportScroll};
+use super::ghostty::{
+    EngineEffect, GhosttyEngine, KeyAction, KeyCode, KeyInput, KeyModifiers, MouseInput,
+    ViewportScroll,
+};
 
 const COMMAND_CAPACITY: usize = 64;
 const EVENT_CAPACITY: usize = 64;
@@ -55,6 +58,7 @@ enum TerminalCommand {
     Key(KeyInput, Reply<()>),
     Text(String, Reply<()>),
     Paste(String, Reply<()>),
+    ReuseCommand(String, bool, Reply<()>),
     Focus(bool, Reply<()>),
     Mouse(MouseInput, Reply<()>),
     Scroll(ViewportScroll, Reply<()>),
@@ -174,6 +178,10 @@ impl TerminalActor {
         self.handle.paste(text).await
     }
 
+    pub async fn reuse_command(&self, text: String, clear_draft: bool) -> Result<(), ActorError> {
+        self.handle.reuse_command(text, clear_draft).await
+    }
+
     pub async fn focus(&self, focused: bool) -> Result<(), ActorError> {
         self.handle.focus(focused).await
     }
@@ -257,6 +265,13 @@ impl TerminalHandle {
     pub async fn paste(&self, text: String) -> Result<(), ActorError> {
         let (reply, receive) = oneshot::channel();
         self.send(TerminalCommand::Paste(text, reply)).await?;
+        receive_reply(receive).await
+    }
+
+    pub async fn reuse_command(&self, text: String, clear_draft: bool) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::ReuseCommand(text, clear_draft, reply))
+            .await?;
         receive_reply(receive).await
     }
 
@@ -399,6 +414,43 @@ fn run(
                             .map_err(|error| ActorError::new(error.to_string()))
                             .and_then(|bytes| emit_write(&events, bytes))
                     });
+                let _ = reply.send(result);
+            }
+            TerminalCommand::ReuseCommand(text, clear_draft, reply) => {
+                // Check and encode in the same actor turn, before clearing anything.
+                // Unbracketed paste turns newlines into Enter and may execute them.
+                let result = if text.contains(['\r', '\n']) {
+                    Err(ActorError::new(
+                        "Cannot safely reuse a multiline command. Copy it instead.",
+                    ))
+                } else {
+                    Ok(())
+                }
+                .and_then(|()| {
+                    let mut bytes = if clear_draft {
+                        engine
+                            .encode_key(&KeyInput {
+                                code: KeyCode::Character('u'),
+                                action: KeyAction::Press,
+                                modifiers: KeyModifiers {
+                                    control: true,
+                                    ..KeyModifiers::default()
+                                },
+                                text: None,
+                                unshifted: None,
+                            })
+                            .map_err(|error| ActorError::new(error.to_string()))?
+                    } else {
+                        Vec::new()
+                    };
+                    bytes.extend(
+                        engine
+                            .encode_paste(&text)
+                            .map_err(|error| ActorError::new(error.to_string()))?,
+                    );
+                    snap_to_live(&mut engine, &events, &mut frame_notified)?;
+                    emit_write(&events, bytes)
+                });
                 let _ = reply.send(result);
             }
             TerminalCommand::Focus(focused, reply) => {
