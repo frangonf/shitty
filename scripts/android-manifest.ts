@@ -80,6 +80,9 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      configureWorkspaceAutofill(webView, Build.MANUFACTURER, Build.VERSION.SDK_INT)
+    }
     workspaceWebView = webView
   }
 
@@ -136,25 +139,26 @@ class MainActivity : TauriActivity() {
   private fun fitContentInsideInsets() {
     val content = findViewById<View>(android.R.id.content)
     content.setBackgroundResource(R.color.shitty_splash_background)
-    val topObstructions = WindowInsetsCompat.Type.statusBars() or
-      WindowInsetsCompat.Type.captionBar() or WindowInsetsCompat.Type.displayCutout()
+    val systemObstructions = WindowInsetsCompat.Type.systemBars() or
+      WindowInsetsCompat.Type.displayCutout()
     val ime = WindowInsetsCompat.Type.ime()
     var imeAnimation: WindowInsetsAnimationCompat? = null
-    var finalBottomInset = 0
+    var finalInsets: WindowInsetsCompat? = null
 
     fun insetContent(insets: WindowInsetsCompat, keyboardBottom: Int): WindowInsetsCompat {
       // Keep the header out of the status bar area even during transient reveal.
-      val safe = insets.getInsetsIgnoringVisibility(topObstructions)
-      content.updatePadding(left = safe.left, top = safe.top, right = safe.right, bottom = keyboardBottom)
-      return WindowInsetsCompat.Builder(insets.inset(safe.left, safe.top, safe.right, keyboardBottom))
+      val safe = insets.getInsetsIgnoringVisibility(systemObstructions)
+      val bottom = maxOf(safe.bottom, keyboardBottom)
+      content.updatePadding(left = safe.left, top = safe.top, right = safe.right, bottom = bottom)
+      return WindowInsetsCompat.Builder(insets.inset(safe.left, safe.top, safe.right, bottom))
         .setInsets(ime, Insets.NONE)
         .build()
     }
 
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
       reportImeVisibility(insets.isVisible(ime))
-      finalBottomInset = insets.getInsets(ime).bottom
-      insetContent(insets, if (imeAnimation == null) finalBottomInset else view.paddingBottom)
+      finalInsets = insets
+      insetContent(insets, if (imeAnimation == null) insets.getInsets(ime).bottom else view.paddingBottom)
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -171,14 +175,14 @@ class MainActivity : TauriActivity() {
             insets: WindowInsetsCompat,
             runningAnimations: MutableList<WindowInsetsAnimationCompat>,
           ): WindowInsetsCompat {
-            val bottom = if (imeAnimation != null) insets.getInsets(ime).bottom else finalBottomInset
-            return insetContent(insets, bottom)
+            val keyboard = if (imeAnimation != null) insets else finalInsets ?: insets
+            return insetContent(insets, keyboard.getInsets(ime).bottom)
           }
 
           override fun onEnd(animation: WindowInsetsAnimationCompat) {
             if (imeAnimation != animation) return
             imeAnimation = null
-            content.updatePadding(bottom = finalBottomInset)
+            finalInsets?.let { insetContent(it, it.getInsets(ime).bottom) }
           }
         },
       )
