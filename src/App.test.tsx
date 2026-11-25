@@ -169,6 +169,64 @@ it("opts into E-ink from Settings and remembers the choice on restart", async ()
   expect(documentUsesEInk()).toBe(false);
 });
 
+it("requests a display refresh from the E-ink settings after closing the sheet", async () => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  let settingsWasOpen: boolean | undefined;
+  const dialog = () => host.querySelector('[aria-label="Terminal settings"]');
+  const refreshButton = () =>
+    [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Refresh display",
+    );
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "display_refresh_available") return Promise.resolve(true);
+    if (command === "refresh_display") {
+      settingsWasOpen = dialog() !== null;
+      return Promise.resolve();
+    }
+    return fallback(command, args, options);
+  });
+
+  act(() => settings().click());
+  expect(refreshButton()).toBeUndefined();
+  expect(invoke).not.toHaveBeenCalledWith("display_refresh_available");
+  await act(() =>
+    Promise.resolve(
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="E-ink mode"]')
+        ?.click(),
+    ),
+  );
+  expect(refreshButton()).toBeDefined();
+  expect(invoke).not.toHaveBeenCalledWith("refresh_display");
+  act(() => refreshButton()?.click());
+
+  await act(() =>
+    vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("refresh_display")),
+  );
+  expect(settingsWasOpen).toBe(false);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "refresh_display"),
+  ).toHaveLength(1);
+});
+
+it("keeps the display refresh action hidden when native support is unavailable", async () => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "display_refresh_available"
+      ? Promise.resolve(false)
+      : fallback(command, args, options),
+  );
+  localStorage.setItem("shitty:renderer:eInk", "1");
+  act(() => root.render(null));
+  await act(() => Promise.resolve(root.render(<App />)));
+  await act(() => Promise.resolve(settings().click()));
+
+  expect(invoke).toHaveBeenCalledWith("display_refresh_available");
+  expect(host.textContent).not.toContain("Refresh display");
+});
+
 it("unlocks saved servers and connects by profile ID without a saved secret in the request", async () => {
   const fallback = vi.mocked(invoke).getMockImplementation()!;
   const profiles = [

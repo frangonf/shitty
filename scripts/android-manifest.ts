@@ -342,6 +342,52 @@ export function hardenAndroidManifest(manifest: string): string {
   return configured;
 }
 
+const BOOX_ANDROID_GRADLE_BLOCK =
+  /\n\/\/ BEGIN ShittyUI BOOX trial\n[\s\S]*?\/\/ END ShittyUI BOOX trial\n/u;
+const BOOX_ANDROID_GRADLE = `
+// BEGIN ShittyUI BOOX trial
+val shittyBooxSdk = providers.environmentVariable("SHITTY_ANDROID_BOOX_SDK").orNull == "1"
+android.sourceSets.named("debug") {
+    java.srcDir(if (shittyBooxSdk) "src/boox/java" else "src/standard/java")
+    if (shittyBooxSdk) manifest.srcFile("src/boox/AndroidManifest.xml")
+}
+if (shittyBooxSdk) {
+    repositories {
+        exclusiveContent {
+            forRepository {
+                maven { url = uri("https://repo.boox.com/repository/maven-public/") }
+            }
+            filter { includeModule("com.onyx.android.sdk", "onyxsdk-device") }
+        }
+    }
+    dependencies {
+        add("debugImplementation", "com.onyx.android.sdk:onyxsdk-device:1.3.7")
+    }
+}
+// END ShittyUI BOOX trial
+`;
+
+function booxDebugManifest(debugManifest: string): string {
+  const permissionRemovals = [
+    "ACCESS_WIFI_STATE",
+    "CHANGE_WIFI_STATE",
+    "BLUETOOTH",
+    "DUMP",
+  ].map(
+    (permission) =>
+      `    <uses-permission android:name="android.permission.${permission}" tools:node="remove" />`,
+  );
+  return debugManifest
+    .replace(
+      "<manifest ",
+      '<manifest xmlns:tools="http://schemas.android.com/tools" ',
+    )
+    .replace(
+      "    <application>",
+      `${permissionRemovals.join("\n")}\n    <application android:allowBackup="false" tools:replace="android:allowBackup">`,
+    );
+}
+
 /**
  * Post-process the Tauri-generated Android project after `tauri android
  * init`: nothing sensitive (SSH keys, known hosts, scrollback) may leak
@@ -371,18 +417,37 @@ export function configureGeneratedAndroidProject(
     "src-tauri/gen/android/app/build.gradle.kts",
   );
   if (existsSync(gradlePath)) {
-    const gradle = readFileSync(gradlePath, "utf8");
+    const originalGradle = readFileSync(gradlePath, "utf8");
+    let gradle = originalGradle;
     if (!gradle.includes("testInstrumentationRunner")) {
       if (!gradle.includes("defaultConfig {"))
         throw new Error("Generated Android build has no defaultConfig.");
-      writeFileSync(
-        gradlePath,
-        gradle.replace(
-          "defaultConfig {",
-          'defaultConfig {\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"',
-        ),
+      gradle = gradle.replace(
+        "defaultConfig {",
+        'defaultConfig {\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"',
       );
     }
+    gradle = BOOX_ANDROID_GRADLE_BLOCK.test(gradle)
+      ? gradle.replace(BOOX_ANDROID_GRADLE_BLOCK, BOOX_ANDROID_GRADLE)
+      : gradle + BOOX_ANDROID_GRADLE;
+    if (gradle !== originalGradle) writeFileSync(gradlePath, gradle);
+  }
+
+  const debugManifest = readFileSync(
+    resolve(projectRoot, "src-tauri/android/debug/AndroidManifest.xml"),
+    "utf8",
+  );
+  const booxManifestPath = resolve(
+    projectRoot,
+    "src-tauri/gen/android/app/src/boox/AndroidManifest.xml",
+  );
+  const booxManifest = booxDebugManifest(debugManifest);
+  if (
+    !existsSync(booxManifestPath) ||
+    readFileSync(booxManifestPath, "utf8") !== booxManifest
+  ) {
+    mkdirSync(dirname(booxManifestPath), { recursive: true });
+    writeFileSync(booxManifestPath, booxManifest);
   }
 
   const original = readFileSync(manifestPath, "utf8");
