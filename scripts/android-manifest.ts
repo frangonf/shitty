@@ -351,6 +351,10 @@ android.sourceSets.named("debug") {
     java.srcDir(if (shittyBooxSdk) "src/boox/java" else "src/standard/java")
     if (shittyBooxSdk) manifest.srcFile("src/boox/AndroidManifest.xml")
 }
+// Compile app debug Kotlin together so switching source sets keeps the JNI-loaded plugin in DEX.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    if (name.endsWith("DebugKotlin")) incremental = false
+}
 if (shittyBooxSdk) {
     repositories {
         exclusiveContent {
