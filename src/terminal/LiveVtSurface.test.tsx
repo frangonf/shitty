@@ -31,6 +31,7 @@ function renderSurface(
   snapshot: Snapshot,
   metrics = new RendererMetrics(),
   onFocusInput?: () => void,
+  eInk = false,
 ) {
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -51,6 +52,7 @@ function renderSurface(
         cellHeight={20}
         metrics={metrics}
         onFocusInput={onFocusInput}
+        eInk={eInk}
       />,
     );
   });
@@ -133,6 +135,23 @@ describe("live VT HTML surface", () => {
     expect(grid?.style.width).toBe("256px");
     expect(grid?.style.gridTemplateRows).toBe("repeat(8, 18px)");
     expect(metrics.snapshot().framesCommitted).toBe(2);
+  });
+
+  it("renders live VT output on white with dark text in E-ink mode", () => {
+    const { container } = renderSurface(
+      loadPiSnapshot(),
+      new RendererMetrics(),
+      undefined,
+      true,
+    );
+
+    const grid = container.querySelector<HTMLElement>('[role="grid"]');
+    const heading = grid?.querySelector<HTMLElement>('[data-vt-run="0:0"]');
+    expect(grid?.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(grid?.style.color).toBe("rgb(17, 17, 17)");
+    expect(heading?.textContent).toContain("Pi regular");
+    expect(heading?.style.fontWeight).toBe("700");
+    expect(heading?.style.backgroundColor).toBe("rgb(255, 255, 255)");
   });
 
   it("focuses the terminal input only after a deliberate tap", () => {

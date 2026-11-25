@@ -33,6 +33,7 @@ export interface ConversationFeedHandle {
 
 interface ConversationFeedProps {
   snapshot: ShittyUiSnapshot | null;
+  eInk?: boolean;
   liveVtFrame: LiveVtFrame | null;
   cellWidth: number;
   cellHeight: number;
@@ -56,6 +57,7 @@ export const ConversationFeed = forwardRef<
 >(function ConversationFeed(
   {
     snapshot,
+    eInk = false,
     liveVtFrame,
     cellWidth,
     cellHeight,
@@ -300,6 +302,7 @@ export const ConversationFeed = forwardRef<
                 copied={copied}
                 canReuseCommand={canReuseCommand}
                 liveVtFrame={liveVtFrame}
+                eInk={eInk}
                 cellWidth={cellWidth}
                 cellHeight={cellHeight}
                 rendererMetrics={rendererMetrics}
@@ -352,6 +355,7 @@ function CommandCard({
   copied,
   canReuseCommand,
   liveVtFrame,
+  eInk,
   cellWidth,
   cellHeight,
   rendererMetrics,
@@ -369,6 +373,7 @@ function CommandCard({
   copied: string | null;
   canReuseCommand: boolean;
   liveVtFrame: LiveVtFrame | null;
+  eInk: boolean;
   cellWidth: number;
   cellHeight: number;
   rendererMetrics: RendererMetrics;
@@ -584,6 +589,7 @@ function CommandCard({
           metrics={rendererMetrics}
           lineHeight={cellHeight}
           cellWidth={cellWidth}
+          eInk={eInk}
         />
       )}
 
@@ -593,6 +599,7 @@ function CommandCard({
           cellWidth={cellWidth}
           cellHeight={cellHeight}
           metrics={rendererMetrics}
+          eInk={eInk}
           onFocusInput={onFocusLiveOutput}
         />
       )}

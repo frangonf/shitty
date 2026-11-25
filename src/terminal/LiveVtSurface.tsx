@@ -14,7 +14,7 @@ import {
   FLAG_HIDDEN,
   type CursorStyle,
 } from "./snapshot";
-import { cssColor, runColoring } from "./vtStyles";
+import { runColoring, terminalPalette } from "./vtStyles";
 
 export interface LiveVtFrame {
   model: LiveVtModel;
@@ -29,6 +29,7 @@ interface LiveVtSurfaceProps {
   cellWidth: number;
   cellHeight: number;
   metrics: RendererMetrics;
+  eInk?: boolean;
   onFocusInput?: (() => void) | undefined;
 }
 
@@ -38,12 +39,11 @@ const TAP_MAX_DURATION_MS = 500;
 
 function runStyle(
   run: LiveVtRun,
-  defaultFg: number,
-  defaultBg: number,
+  palette: ReturnType<typeof terminalPalette>,
   row: number,
   cellHeight: number,
 ): CSSProperties {
-  const coloring = runColoring(run.fg, run.bg, run.flags, defaultFg, defaultBg);
+  const coloring = runColoring(run.fg, run.bg, run.flags, palette);
   return {
     ...coloring,
     color: (run.flags & FLAG_HIDDEN) !== 0 ? "transparent" : coloring.color,
@@ -66,6 +66,7 @@ function cursorStyle(
   row: number,
   cellHeight: number,
   foreground: string,
+  eInk: boolean,
 ): CSSProperties {
   const base: CSSProperties = {
     gridColumn: col + 1,
@@ -76,17 +77,19 @@ function cursorStyle(
     pointerEvents: "none",
     whiteSpace: "pre",
   };
+  const color = eInk ? "#fff" : foreground;
+  if (eInk) base.mixBlendMode = "difference";
   switch (style) {
     case 1:
-      return { ...base, borderLeft: `2px solid ${foreground}` };
+      return { ...base, borderLeft: `2px solid ${color}` };
     case 2:
-      return { ...base, borderBottom: `2px solid ${foreground}` };
+      return { ...base, borderBottom: `2px solid ${color}` };
     case 3:
-      return { ...base, border: `1px solid ${foreground}` };
+      return { ...base, border: `1px solid ${color}` };
     case 0:
       return {
         ...base,
-        backgroundColor: foreground,
+        backgroundColor: color,
         mixBlendMode: "difference",
       };
   }
@@ -98,6 +101,7 @@ export function LiveVtSurface({
   cellWidth,
   cellHeight,
   metrics,
+  eInk = false,
   onFocusInput,
 }: LiveVtSurfaceProps) {
   const { model } = frame;
@@ -156,8 +160,9 @@ export function LiveVtSurface({
 
   if (model.altScreen) return null;
 
-  const foreground = cssColor(DEFAULT_COLOR, model.defaultFg);
-  const background = cssColor(DEFAULT_COLOR, model.defaultBg);
+  const palette = terminalPalette(model.defaultFg, model.defaultBg, eInk);
+  const foreground = palette.foreground(DEFAULT_COLOR);
+  const background = palette.background(DEFAULT_COLOR);
   return (
     <div
       ref={observeCommit}
@@ -202,13 +207,7 @@ export function LiveVtSurface({
                 className={
                   (run.flags & FLAG_BLINK) !== 0 ? "vt-blink" : undefined
                 }
-                style={runStyle(
-                  run,
-                  model.defaultFg,
-                  model.defaultBg,
-                  rowIndex,
-                  cellHeight,
-                )}
+                style={runStyle(run, palette, rowIndex, cellHeight)}
               >
                 {run.text}
               </span>
@@ -226,6 +225,7 @@ export function LiveVtSurface({
               model.cursor.row,
               cellHeight,
               foreground,
+              eInk,
             )}
           />
         )}

@@ -3,6 +3,7 @@ import shittyLogo from "../src-tauri/icons/128x128.png";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -29,6 +30,7 @@ import { KeyBar } from "./terminal/KeyBar";
 import type { LiveVtFrame } from "./terminal/LiveVtSurface";
 import { deriveLiveVtModel } from "./terminal/liveVtModel";
 import { RendererMetrics, skippedFrameCount } from "./terminal/renderMetrics";
+import { getRendererFlag, RENDERER_FLAGS } from "./terminal/rendererFlags";
 import { newlineInputForShittyUi } from "./terminal/shittyUiInput";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
 import { TerminalSettings } from "./terminal/TerminalSettings";
@@ -154,6 +156,22 @@ function App() {
     error: null,
   });
   const [connecting, setConnecting] = useState(false);
+  const [eInk, setEInk] = useState(() => getRendererFlag("eInk"));
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-eink", eInk);
+    return () => root.removeAttribute("data-eink");
+  }, [eInk]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        RENDERER_FLAGS.eInk.localStorageKey,
+        eInk ? "1" : "0",
+      );
+    } catch {
+      // Keep the preference usable for this app run if storage is denied.
+    }
+  }, [eInk]);
   const [defaultView, setDefaultView] = useState(() => {
     try {
       return parseDefaultView(
@@ -401,6 +419,8 @@ function App() {
       connecting={connecting}
       defaultView={defaultView}
       onDefaultView={setDefaultView}
+      eInk={eInk}
+      onEInk={setEInk}
       onConnect={connect}
       takeStartupUnlock={takeStartupUnlock}
       onOpenSessions={sessions.length || connecting ? openSessions : undefined}
@@ -446,6 +466,8 @@ interface TerminalWorkspaceProps {
   connecting: boolean;
   defaultView: TerminalViewMode;
   onDefaultView: (view: TerminalViewMode) => void;
+  eInk: boolean;
+  onEInk: (enabled: boolean) => void;
   takeStartupUnlock: () => boolean;
   onConnect: (
     options: ConnectionRequest,
@@ -464,6 +486,8 @@ function TerminalWorkspace({
   connecting,
   defaultView,
   onDefaultView,
+  eInk,
+  onEInk,
   onConnect,
   takeStartupUnlock,
   onOpenSessions,
@@ -1164,6 +1188,7 @@ function TerminalWorkspace({
         <TerminalView
           snapshot={snapshot}
           inactive={connected && feedPresented}
+          eInk={eInk}
           onGridSize={onGridSize}
           onFocusInput={() => terminalInput.current?.focus()}
           onMouse={sendMouse}
@@ -1179,6 +1204,7 @@ function TerminalWorkspace({
             <ConversationFeed
               ref={feed}
               snapshot={uiSnapshot}
+              eInk={eInk}
               liveVtFrame={liveVtFrame}
               cellWidth={gridDimensions.cellWidth}
               cellHeight={gridDimensions.cellHeight}
@@ -1269,6 +1295,8 @@ function TerminalWorkspace({
         <TerminalSettings
           defaultView={defaultView}
           onDefaultView={onDefaultView}
+          eInk={eInk}
+          onEInk={onEInk}
           session={
             connected
               ? {
