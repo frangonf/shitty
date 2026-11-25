@@ -18,6 +18,7 @@ interface TerminalSettingsProps {
   onDefaultView: (view: TerminalViewMode) => void;
   eInk: boolean;
   onEInk: (enabled: boolean) => void;
+  onRefreshDisplay?: (() => void) | undefined;
   headerVisible: boolean;
   orientation: LayoutOrientation;
   keyRowVisibility: KeyRowVisibility;
@@ -34,6 +35,7 @@ export function TerminalSettings({
   onDefaultView,
   eInk,
   onEInk,
+  onRefreshDisplay,
   headerVisible,
   orientation,
   keyRowVisibility,
@@ -169,6 +171,15 @@ export function TerminalSettings({
           </button>
         </div>
 
+        {onRefreshDisplay && (
+          <button
+            type="button"
+            className="mt-2 min-h-11 w-full rounded border border-zinc-700 px-3 text-sm font-medium text-zinc-200 active:bg-zinc-800"
+            onClick={onRefreshDisplay}
+          >
+            Refresh display
+          </button>
+        )}
         {onOpenSessions && (
           <button
             type="button"

@@ -6,6 +6,7 @@
 //! bytes. See `docs/ADR-0001-architecture.md` for the full decision record.
 
 pub mod blocks;
+mod display_refresh;
 pub mod engine;
 pub mod key_store;
 pub mod osc;
@@ -296,6 +297,8 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(key_store::init());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(session_indicator::init());
+    #[cfg(all(target_os = "android", debug_assertions))]
+    let builder = builder.plugin(display_refresh::init());
     builder
         .setup(|app| {
             let known_hosts_path = app.path().app_data_dir()?.join("known-hosts.json");
@@ -316,6 +319,8 @@ pub fn run() {
             key_store_save,
             key_store_delete,
             demo_snapshot,
+            display_refresh::display_refresh_available,
+            display_refresh::refresh_display,
             session_connect,
             session_indicator::session_minimize,
             session_frame,

@@ -505,6 +505,8 @@ function TerminalWorkspace({
   const startedAt = liveSession?.startedAt;
   const session = liveSession?.state ?? initialSessionState;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [displayRefreshAvailable, setDisplayRefreshAvailable] = useState(false);
+  const refreshingDisplay = useRef(false);
   const [integrationWaitElapsed, setIntegrationWaitElapsed] = useState(false);
   const [layoutOrientation, setLayoutOrientation] = useState(
     currentLayoutOrientation,
@@ -612,6 +614,19 @@ function TerminalWorkspace({
       pendingResize.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!settingsOpen || !eInk || !isTauri()) return;
+    let active = true;
+    void invoke<boolean>("display_refresh_available")
+      .catch(() => false)
+      .then((available) => {
+        if (active) setDisplayRefreshAvailable(available === true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [settingsOpen, eInk]);
 
   useEffect(() => {
     const onBack = (event: Event): void => {
@@ -1095,6 +1110,26 @@ function TerminalWorkspace({
     );
   };
 
+  const refreshDisplay = (): void => {
+    if (refreshingDisplay.current) return;
+    refreshingDisplay.current = true;
+    setSettingsOpen(false);
+    // Present the workspace again before asking Android to refresh the panel.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!activeWorkspace.current) return;
+        void invoke("refresh_display")
+          .catch(() => {
+            if (activeWorkspace.current)
+              setToast("Could not refresh the display.");
+          })
+          .finally(() => {
+            refreshingDisplay.current = false;
+          });
+      });
+    });
+  };
+
   const beginHeaderSwipe = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (!connected || alternateScreen || event.pointerType !== "touch") return;
     headerSwipe.current = {
@@ -1297,6 +1332,9 @@ function TerminalWorkspace({
           onDefaultView={onDefaultView}
           eInk={eInk}
           onEInk={onEInk}
+          onRefreshDisplay={
+            eInk && displayRefreshAvailable ? refreshDisplay : undefined
+          }
           session={
             connected
               ? {
