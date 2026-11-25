@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TerminalView } from "./TerminalView";
+import { demoSnapshot } from "./snapshot";
 import { TERMINAL_FONT_LOAD_TIMEOUT_MS } from "./terminalFont";
 
 (
@@ -83,5 +84,50 @@ describe("terminal font readiness", () => {
 
     act(() => root.unmount());
     host.remove();
+  });
+
+  it("repaints clean canvas rows when the E-ink palette changes", async () => {
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: { load: () => Promise.resolve([]), ready: Promise.resolve() },
+    });
+    const colors: string[] = [];
+    const context = {
+      fillStyle: "",
+      measureText: () => ({
+        width: 90,
+        actualBoundingBoxAscent: 13,
+        actualBoundingBoxDescent: 3,
+      }),
+      setTransform() {},
+      fillRect() {
+        colors.push(this.fillStyle);
+      },
+      fillText() {},
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      context as unknown as CanvasRenderingContext2D,
+    );
+    const snapshot = demoSnapshot();
+    Object.defineProperty(snapshot, "fullDamage", { value: false });
+    vi.spyOn(snapshot, "rowFlags").mockReturnValue(0);
+    const root = createRoot(document.createElement("div"));
+
+    try {
+      await act(() =>
+        Promise.resolve(root.render(<TerminalView snapshot={snapshot} />)),
+      );
+      expect(colors[0]).toBe("rgb(10, 10, 10)");
+      colors.length = 0;
+
+      act(() => root.render(<TerminalView snapshot={snapshot} eInk />));
+      expect(colors[0]).toBe("rgb(255, 255, 255)");
+      colors.length = 0;
+
+      act(() => root.render(<TerminalView snapshot={snapshot} />));
+      expect(colors[0]).toBe("rgb(10, 10, 10)");
+    } finally {
+      act(() => root.unmount());
+    }
   });
 });

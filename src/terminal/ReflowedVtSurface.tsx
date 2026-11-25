@@ -4,11 +4,12 @@ import type { LiveVtFrame } from "./LiveVtSurface";
 import { reflowLiveVtLines } from "./liveVtModel";
 import { RendererMetrics } from "./renderMetrics";
 import { TERMINAL_FONT_SIZE } from "./terminalFont";
-import { runColoring } from "./vtStyles";
+import { runColoring, terminalPalette } from "./vtStyles";
 
 interface ReflowedVtSurfaceProps {
   frame: LiveVtFrame;
   metrics: RendererMetrics;
+  eInk: boolean;
   /** Terminal cell height, so a full screen reflows into the same space. */
   lineHeight: number;
   /** Terminal cell width, so reflowed rows keep the grid's column pitch. */
@@ -25,6 +26,7 @@ interface ReflowedVtSurfaceProps {
 export function ReflowedVtSurface({
   frame,
   metrics,
+  eInk,
   lineHeight,
   cellWidth,
 }: ReflowedVtSurfaceProps) {
@@ -80,6 +82,7 @@ export function ReflowedVtSurface({
   if (model.altScreen) return null;
 
   const lines = reflowLiveVtLines(model);
+  const palette = terminalPalette(model.defaultFg, model.defaultBg, eInk);
   return (
     <div
       ref={observeCommit}
@@ -105,8 +108,7 @@ export function ReflowedVtSurface({
                     segment.fg,
                     segment.bg,
                     segment.flags,
-                    model.defaultFg,
-                    model.defaultBg,
+                    palette,
                   )}
                 >
                   {segment.text}

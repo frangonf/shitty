@@ -18,6 +18,7 @@ import {
   ROW_DIRTY,
   type Snapshot,
 } from "./snapshot";
+import { terminalPalette } from "./vtStyles";
 
 export interface GridMetrics {
   cellWidth: number;
@@ -100,14 +101,6 @@ export function deriveRowRuns(snapshot: Snapshot, row: number): PaintRun[] {
   return runs;
 }
 
-function cssColor(packed: number, fallback: number): string {
-  const value = packed === DEFAULT_COLOR ? fallback : packed;
-  const red = (value >>> 16) & 0xff;
-  const green = (value >>> 8) & 0xff;
-  const blue = value & 0xff;
-  return `rgb(${red}, ${green}, ${blue})`;
-}
-
 function setRunFont(
   context: CanvasRenderingContext2D,
   metrics: GridMetrics,
@@ -178,11 +171,13 @@ export function paintGrid(
   metrics: GridMetrics,
   forceFullDamage = false,
   hiddenRows = 0,
+  eInk = false,
 ): void {
   context.textBaseline = "alphabetic";
   if ("fontKerning" in context) context.fontKerning = "none";
   const width = snapshot.cols * metrics.cellWidth;
-  const defaultBackground = cssColor(DEFAULT_COLOR, snapshot.defaultBg);
+  const palette = terminalPalette(snapshot.defaultFg, snapshot.defaultBg, eInk);
+  const defaultBackground = palette.background(DEFAULT_COLOR);
 
   if (snapshot.fullDamage || forceFullDamage) {
     context.fillStyle = defaultBackground;
@@ -219,11 +214,11 @@ export function paintGrid(
       const columnSpan = (flags & FLAG_WIDE) !== 0 ? 2 : 1;
       const reversed = (flags & FLAG_REVERSE) !== 0;
       const foreground = reversed
-        ? cssColor(rawBackground, snapshot.defaultBg)
-        : cssColor(rawForeground, snapshot.defaultFg);
+        ? palette.background(rawBackground)
+        : palette.foreground(rawForeground);
       const background = reversed
-        ? cssColor(rawForeground, snapshot.defaultFg)
-        : cssColor(rawBackground, snapshot.defaultBg);
+        ? palette.foreground(rawForeground)
+        : palette.background(rawBackground);
       if (reversed || rawBackground !== DEFAULT_COLOR) {
         context.fillStyle = background;
         context.fillRect(
@@ -236,7 +231,7 @@ export function paintGrid(
       if (codepoint !== 0 && (flags & FLAG_HIDDEN) === 0) {
         setRunFont(context, metrics, flags);
         context.fillStyle = foreground;
-        context.globalAlpha = (flags & FLAG_DIM) !== 0 ? 0.65 : 1;
+        context.globalAlpha = (flags & FLAG_DIM) !== 0 ? palette.dimOpacity : 1;
         context.fillText(
           snapshot.graphemeAt(index),
           col * metrics.cellWidth,
@@ -259,7 +254,13 @@ export function paintGrid(
   if (!snapshot.cursorVisible || snapshot.cursorY < hiddenRows) return;
   const cursorX = snapshot.cursorX * metrics.cellWidth;
   const cursorY = snapshot.cursorY * metrics.cellHeight;
-  context.fillStyle = cssColor(DEFAULT_COLOR, snapshot.defaultFg);
+  const cursorIndex = snapshot.cursorY * snapshot.cols + snapshot.cursorX;
+  const cursorFlags = snapshot.cellFlags(cursorIndex);
+  const reversedCursorCell = eInk && (cursorFlags & FLAG_REVERSE) !== 0;
+  const defaultForeground = palette.foreground(DEFAULT_COLOR);
+  context.fillStyle = reversedCursorCell
+    ? defaultBackground
+    : defaultForeground;
   context.strokeStyle = context.fillStyle;
   switch (snapshot.cursorStyle) {
     case 1:
@@ -275,16 +276,15 @@ export function paintGrid(
       break;
     case 0: {
       context.fillRect(cursorX, cursorY, metrics.cellWidth, metrics.cellHeight);
-      const index = snapshot.cursorY * snapshot.cols + snapshot.cursorX;
-      const flags = snapshot.cellFlags(index);
-      if ((flags & (FLAG_SPACER_HEAD | FLAG_SPACER_TAIL)) === 0) {
-        const text = snapshot.graphemeAt(index);
+      if ((cursorFlags & (FLAG_SPACER_HEAD | FLAG_SPACER_TAIL)) === 0) {
+        const text = snapshot.graphemeAt(cursorIndex);
         if (text !== "") {
-          setRunFont(context, metrics, flags);
-          context.fillStyle = cssColor(
-            snapshot.cellBg(index),
-            snapshot.defaultBg,
-          );
+          setRunFont(context, metrics, cursorFlags);
+          context.fillStyle = reversedCursorCell
+            ? defaultForeground
+            : eInk
+              ? defaultBackground
+              : palette.background(snapshot.cellBg(cursorIndex));
           context.fillText(text, cursorX, cursorY + metrics.baseline);
         }
       }

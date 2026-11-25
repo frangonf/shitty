@@ -16,6 +16,8 @@ interface TerminalSettingsProps {
   } | null;
   defaultView: TerminalViewMode;
   onDefaultView: (view: TerminalViewMode) => void;
+  eInk: boolean;
+  onEInk: (enabled: boolean) => void;
   headerVisible: boolean;
   orientation: LayoutOrientation;
   keyRowVisibility: KeyRowVisibility;
@@ -30,6 +32,8 @@ export function TerminalSettings({
   session,
   defaultView,
   onDefaultView,
+  eInk,
+  onEInk,
   headerVisible,
   orientation,
   keyRowVisibility,
@@ -141,6 +145,29 @@ export function TerminalSettings({
             <option value="never">Never</option>
           </select>
         </label>
+
+        <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
+          <div>
+            <p className="text-sm font-medium">E-ink mode</p>
+            <p className="text-xs text-zinc-500">
+              Light, high-contrast display with steady text and controls.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="E-ink mode"
+            aria-checked={eInk}
+            className={`min-h-10 min-w-16 rounded border px-3 text-sm ${
+              eInk
+                ? "border-amber-500 bg-amber-600 text-zinc-950"
+                : "border-zinc-700 bg-zinc-950 text-zinc-300"
+            }`}
+            onClick={() => onEInk(!eInk)}
+          >
+            {eInk ? "On" : "Off"}
+          </button>
+        </div>
 
         {onOpenSessions && (
           <button

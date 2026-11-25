@@ -37,6 +37,7 @@
 }
 
 :root {
+  --workspace-background: #0a0a0a;
   font-family:
     Inter,
     ui-sans-serif,
@@ -54,7 +55,50 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background-color: #0a0a0a;
+  background-color: var(--workspace-background);
+}
+
+:root[data-eink] {
+  color-scheme: light;
+  --workspace-background: #fff;
+  --color-zinc-100: #111;
+  --color-zinc-200: #1a1a1a;
+  --color-zinc-300: #262626;
+  --color-zinc-400: #333;
+  --color-zinc-500: #484848;
+  --color-zinc-700: #888;
+  --color-zinc-800: #e0e0e0;
+  --color-zinc-900: #f4f4f4;
+  --color-zinc-950: #fff;
+  --color-amber-300: #242424;
+  --color-amber-400: #303030;
+  --color-amber-500: #343434;
+  --color-amber-600: #242424;
+  --color-amber-700: #171717;
+  --color-amber-800: #575757;
+  --color-amber-950: #e8e8e8;
+  --color-emerald-300: #222;
+  --color-emerald-950: #eee;
+  --color-red-200: #222;
+  --color-red-300: #262626;
+  --color-red-400: #303030;
+  --color-red-600: #333;
+  --color-red-700: #292929;
+  --color-red-800: #666;
+  --color-red-900: #444;
+  --color-red-950: #eee;
+}
+
+:root[data-eink] *,
+:root[data-eink] *::before,
+:root[data-eink] *::after {
+  animation: none;
+  transition: none;
+  scroll-behavior: auto;
+}
+
+:root[data-eink] .active\:bg-red-900:active {
+  color: white;
 }
 
 button,

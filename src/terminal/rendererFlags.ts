@@ -8,7 +8,7 @@
  */
 
 export interface FlagDef {
-  queryParam: string;
+  queryParam?: string;
   localStorageKey: string;
   legacyAliases?: readonly string[];
 }
@@ -26,13 +26,16 @@ export const RENDERER_FLAGS = {
     queryParam: "legacyCursorlessGrid",
     localStorageKey: "shitty:renderer:legacyCursorlessGrid",
   },
+  eInk: {
+    localStorageKey: "shitty:renderer:eInk",
+  },
 } as const satisfies Record<string, FlagDef>;
 
 export type RendererFlagName = keyof typeof RENDERER_FLAGS;
 
 function flagEnabled(def: FlagDef): boolean {
   const params = new URLSearchParams(window.location.search);
-  if (params.get(def.queryParam) === "1") {
+  if (def.queryParam && params.get(def.queryParam) === "1") {
     return true;
   }
   for (const alias of def.legacyAliases ?? []) {

@@ -138,6 +138,36 @@ it("starts in Terminal and remembers the default view for new connections", asyn
   expect(selectedView()).toBe("ShittyUI");
 });
 
+it("opts into E-ink from Settings and remembers the choice on restart", async () => {
+  const eInkSwitch = () =>
+    host.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="E-ink mode"]',
+    );
+  const documentUsesEInk = () =>
+    document.documentElement.hasAttribute("data-eink");
+
+  expect(documentUsesEInk()).toBe(false);
+  act(() => settings().click());
+  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("false");
+  act(() => eInkSwitch()?.click());
+  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("true");
+  expect(documentUsesEInk()).toBe(true);
+
+  act(() => root.render(null));
+  await act(() => Promise.resolve(root.render(<App />)));
+  expect(documentUsesEInk()).toBe(true);
+  await connect();
+  act(() => settings().click());
+  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("true");
+  act(() => eInkSwitch()?.click());
+  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("false");
+  expect(documentUsesEInk()).toBe(false);
+
+  act(() => root.render(null));
+  await act(() => Promise.resolve(root.render(<App />)));
+  expect(documentUsesEInk()).toBe(false);
+});
+
 it("unlocks saved servers and connects by profile ID without a saved secret in the request", async () => {
   const fallback = vi.mocked(invoke).getMockImplementation()!;
   const profiles = [
