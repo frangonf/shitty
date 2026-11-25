@@ -225,6 +225,10 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
       gradle,
       /add\("debugImplementation", "com\.onyx\.android\.sdk:onyxsdk-device:1\.3\.7"\)/,
     );
+    assert.match(
+      gradle,
+      /tasks\.withType<org\.jetbrains\.kotlin\.gradle\.tasks\.KotlinCompile>\(\)\.configureEach \{\s+if \(name\.endsWith\("DebugKotlin"\)\) incremental = false/,
+    );
     assert.equal(configureGeneratedAndroidProject(untouched), true);
     assert.equal(readFileSync(gradlePath, "utf8"), gradle);
     assert.equal(
