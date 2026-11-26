@@ -5,6 +5,7 @@
 
 use std::cell::{Cell as ValueCell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 
 use libghostty_vt::color::Rgb;
 use libghostty_vt::effect::{
@@ -199,6 +200,7 @@ pub struct GhosttyEngine {
     mouse_encoder: MouseEncoder<'static>,
     effects: Rc<EffectQueue>,
     size: Rc<ValueCell<SizeReportSize>>,
+    render_hold: Rc<ValueCell<Option<Instant>>>,
     observer: OscObserver,
     capture: SemanticCapture,
     completion_requested: bool,
@@ -245,6 +247,7 @@ impl GhosttyEngine {
         token: Option<String>,
     ) -> Result<Self, Error> {
         let effects = Rc::new(EffectQueue::default());
+        let render_hold = Rc::new(ValueCell::new(None));
         let size = Rc::new(ValueCell::new(SizeReportSize {
             rows,
             columns: cols,
@@ -300,6 +303,10 @@ impl GhosttyEngine {
                 let size = Rc::clone(&size);
                 move |_terminal| Some(size.get())
             })?
+            .on_render_hold({
+                let render_hold = Rc::clone(&render_hold);
+                move |_terminal, held| render_hold.set(held.then(Instant::now))
+            })?
             .on_color_scheme(|_terminal| Some(ColorScheme::Dark))?
             .on_xtversion(|_terminal| Some("shitty 0.1"))?
             .on_device_attributes(|_terminal| {
@@ -332,6 +339,7 @@ impl GhosttyEngine {
             mouse_encoder: MouseEncoder::new()?,
             effects,
             size,
+            render_hold,
             observer: token.map_or_else(OscObserver::new, OscObserver::with_token),
             capture: SemanticCapture::Idle,
             completion_requested: false,
@@ -354,6 +362,16 @@ impl GhosttyEngine {
         }
         self.terminal.vt_write(&bytes[offset..]);
         self.semantic_revision = self.semantic_revision.wrapping_add(1);
+    }
+
+    pub(super) fn render_hold_started(&self) -> Option<Instant> {
+        self.render_hold.get()
+    }
+
+    pub(super) fn expire_render_hold(&mut self) -> Result<(), Error> {
+        self.render_hold.set(None);
+        self.terminal.set_mode(Mode::SYNC_OUTPUT, false)?;
+        Ok(())
     }
 
     #[must_use]

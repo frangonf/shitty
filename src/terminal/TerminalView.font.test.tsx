@@ -130,4 +130,44 @@ describe("terminal font readiness", () => {
       act(() => root.unmount());
     }
   });
+
+  it("erases a hidden cursor even when Ghostty reports no dirty rows", async () => {
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: { load: () => Promise.resolve([]), ready: Promise.resolve() },
+    });
+    const fillRect = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      measureText: () => ({
+        width: 90,
+        actualBoundingBoxAscent: 13,
+        actualBoundingBoxDescent: 3,
+      }),
+      setTransform() {},
+      fillRect,
+      fillText() {},
+    } as unknown as CanvasRenderingContext2D);
+    const visible = demoSnapshot();
+    const hidden = demoSnapshot();
+    for (const snapshot of [visible, hidden]) {
+      Object.defineProperties(snapshot, {
+        fullDamage: { value: false },
+        cursorVisible: { value: snapshot === visible },
+        cursorY: { value: 19 },
+      });
+      vi.spyOn(snapshot, "rowFlags").mockReturnValue(0);
+    }
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(() =>
+        Promise.resolve(root.render(<TerminalView snapshot={visible} eInk />)),
+      );
+      fillRect.mockClear();
+      act(() => root.render(<TerminalView snapshot={hidden} eInk />));
+      expect(fillRect).toHaveBeenCalledTimes(1);
+      expect(fillRect).toHaveBeenCalledWith(0, 380, 432, 20);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
 });

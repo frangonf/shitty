@@ -1,6 +1,7 @@
 //! Dedicated-thread owner for Ghostty's `!Send + !Sync` handles.
 
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
@@ -14,6 +15,7 @@ use super::ghostty::{
 
 const COMMAND_CAPACITY: usize = 64;
 const EVENT_CAPACITY: usize = 64;
+const RENDER_HOLD_TIMEOUT: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalEvent {
@@ -55,6 +57,7 @@ type Reply<T> = oneshot::Sender<Result<T, ActorError>>;
 
 enum TerminalCommand {
     Feed(Bytes),
+    RenderHoldTimeout,
     Key(KeyInput, Reply<()>),
     Text(String, Reply<()>),
     Paste(String, Reply<()>),
@@ -133,11 +136,18 @@ impl TerminalActor {
                     Some(token) => GhosttyEngine::with_token(cols, rows, max_scrollback, token),
                     None => GhosttyEngine::new(cols, rows, max_scrollback),
                 }
-                .map_err(|error| ActorError::new(error.to_string()));
+                .map_err(|error| ActorError::new(error.to_string()))
+                .and_then(|engine| {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_time()
+                        .build()
+                        .map(|timer| (engine, timer))
+                        .map_err(|error| ActorError::new(error.to_string()))
+                });
                 match engine {
-                    Ok(engine) => {
+                    Ok((engine, timer)) => {
                         let _ = ready_tx.send(Ok(()));
-                        run(engine, command_rx, event_tx);
+                        run(engine, command_rx, event_tx, timer);
                     }
                     Err(error) => {
                         let _ = ready_tx.send(Err(error));
@@ -362,11 +372,27 @@ fn run(
     mut engine: GhosttyEngine,
     mut commands: mpsc::Receiver<TerminalCommand>,
     events: mpsc::Sender<TerminalEvent>,
+    timer: tokio::runtime::Runtime,
 ) {
     let mut frame_notified = false;
+    let mut frame_waiters: Vec<Reply<Vec<u8>>> = Vec::new();
     let mut ui_notified = false;
     let mut ui_revision = engine.semantic_revision();
-    while let Some(command) = commands.blocking_recv() {
+    loop {
+        let command = match engine.render_hold_started() {
+            Some(started) if started.elapsed() >= RENDER_HOLD_TIMEOUT => {
+                Some(TerminalCommand::RenderHoldTimeout)
+            }
+            Some(started) => timer
+                .block_on(async {
+                    tokio::time::timeout_at((started + RENDER_HOLD_TIMEOUT).into(), commands.recv())
+                        .await
+                })
+                .unwrap_or(Some(TerminalCommand::RenderHoldTimeout)),
+            None => commands.blocking_recv(),
+        };
+        let Some(command) = command else { break };
+        frame_waiters.retain(|waiter| !waiter.is_closed());
         match command {
             TerminalCommand::Feed(bytes) => {
                 engine.feed(&bytes);
@@ -384,11 +410,21 @@ fn run(
                         ui_notified = true;
                     }
                 }
-                if !frame_notified {
-                    if events.blocking_send(TerminalEvent::FrameReady).is_err() {
-                        break;
-                    }
-                    frame_notified = true;
+                if notify_frame(
+                    engine.render_hold_started().is_none() && frame_waiters.is_empty(),
+                    &events,
+                    &mut frame_notified,
+                )
+                .is_err()
+                {
+                    break;
+                }
+            }
+            TerminalCommand::RenderHoldTimeout => {
+                if engine.expire_render_hold().is_err()
+                    || notify_frame(frame_waiters.is_empty(), &events, &mut frame_notified).is_err()
+                {
+                    break;
                 }
             }
             TerminalCommand::Key(input, reply) => {
@@ -494,23 +530,13 @@ fn run(
                             })
                             .map_err(|_| ActorError::new("terminal event receiver closed"))
                     });
-                if result.is_ok()
-                    && !frame_notified
-                    && events.blocking_send(TerminalEvent::FrameReady).is_ok()
-                {
-                    frame_notified = true;
-                }
+                let result = result.and_then(|()| {
+                    notify_frame(frame_waiters.is_empty(), &events, &mut frame_notified)
+                });
                 let _ = reply.send(result);
             }
             TerminalCommand::Frame(reply) => {
-                let result = engine
-                    .snapshot()
-                    .map(|snapshot| snapshot.encode())
-                    .map_err(|error| ActorError::new(error.to_string()));
-                if result.is_ok() {
-                    frame_notified = false;
-                }
-                let _ = reply.send(result);
+                frame_waiters.push(reply);
             }
             TerminalCommand::Semantic(reply) => {
                 let _ = reply.send(Ok(engine.semantic_snapshot()));
@@ -520,6 +546,21 @@ fn run(
                 let _ = reply.send(());
                 break;
             }
+        }
+        if engine.render_hold_started().is_none()
+            && let Some(last_waiter) = frame_waiters.pop()
+        {
+            let result = engine
+                .snapshot()
+                .map(|snapshot| snapshot.encode())
+                .map_err(|error| ActorError::new(error.to_string()));
+            if result.is_ok() {
+                frame_notified = false;
+            }
+            for waiter in frame_waiters.drain(..) {
+                let _ = waiter.send(result.clone());
+            }
+            let _ = last_waiter.send(result);
         }
     }
 }
