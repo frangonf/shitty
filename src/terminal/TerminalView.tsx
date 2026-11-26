@@ -62,6 +62,7 @@ export function TerminalView({
 }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const paintedSnapshot = useRef<Snapshot | null>(null);
   const lastGrid = useRef("");
   const paintedFontRevision = useRef(0);
   const paintedEInk = useRef(eInk);
@@ -181,13 +182,30 @@ export function TerminalView({
     }
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     const started = performance.now();
-    const repaintAll = resized || fontChanged || paletteChanged;
-    paintGrid(context, snapshot, metrics, repaintAll, 0, eInk);
+    const previous = paintedSnapshot.current;
+    paintedSnapshot.current = snapshot;
+    const cursorChanged =
+      !previous ||
+      snapshot.cursorVisible !== previous.cursorVisible ||
+      snapshot.cursorX !== previous.cursorX ||
+      snapshot.cursorY !== previous.cursorY ||
+      snapshot.cursorStyle !== previous.cursorStyle;
+    const cursorRepairRow =
+      cursorChanged && previous?.cursorVisible ? previous.cursorY : -1;
+    const skippedFrame =
+      previous !== null && snapshot.sequence > previous.sequence + 1;
+    const repaintAll = resized || fontChanged || paletteChanged || skippedFrame;
+    paintGrid(context, snapshot, metrics, repaintAll, 0, eInk, cursorRepairRow);
     if (onRefreshRegion && !inactive && !repaintAll && !snapshot.fullDamage) {
-      let first = snapshot.cursorVisible ? snapshot.cursorY : snapshot.rows;
-      let last = snapshot.cursorVisible ? snapshot.cursorY : -1;
+      let first = snapshot.rows;
+      let last = -1;
       for (let row = 0; row < snapshot.rows; row += 1) {
-        if ((snapshot.rowFlags(row) & ROW_DIRTY) === 0) continue;
+        if (
+          (snapshot.rowFlags(row) & ROW_DIRTY) === 0 &&
+          row !== cursorRepairRow &&
+          !(cursorChanged && snapshot.cursorVisible && row === snapshot.cursorY)
+        )
+          continue;
         first = Math.min(first, row);
         last = Math.max(last, row);
       }
