@@ -9,6 +9,7 @@ pub mod blocks;
 pub mod engine;
 pub mod key_store;
 pub mod osc;
+mod server_bookmarks;
 mod server_profiles;
 mod session_indicator;
 pub mod ssh;
@@ -298,13 +299,19 @@ pub fn run() {
     let builder = builder.plugin(session_indicator::init());
     builder
         .setup(|app| {
-            let known_hosts_path = app.path().app_data_dir()?.join("known-hosts.json");
+            let data_dir = app.path().app_data_dir()?;
+            let known_hosts_path = data_dir.join("known-hosts.json");
             let known_hosts = KnownHosts::load(&known_hosts_path)?;
             app.manage(SessionManager::new(known_hosts, Some(known_hosts_path)));
+            app.manage(std::sync::Arc::new(server_bookmarks::BookmarkStore::new(
+                data_dir.join("server-bookmarks.json"),
+            )));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_info_cmd,
+            server_bookmarks::server_bookmarks,
+            server_bookmarks::server_bookmarks_update,
             server_profiles::server_vault_status,
             server_profiles::server_vault_unlock,
             server_profiles::server_vault_lock,

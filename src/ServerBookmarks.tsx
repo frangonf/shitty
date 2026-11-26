@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState, type FormEvent } from "react";
 
 export interface ServerBookmark {
   id: string;
@@ -8,55 +9,14 @@ export interface ServerBookmark {
   username: string;
 }
 
-const storageKey = "shitty:ssh:bookmarks";
+type BookmarkChange =
+  { type: "save"; bookmark: ServerBookmark } | { type: "delete"; id: string };
 const button =
   "min-h-11 rounded border border-zinc-700 px-3 text-sm text-zinc-200 active:bg-zinc-800";
 const primary =
   "min-h-11 rounded bg-amber-600 px-3 text-sm font-medium text-zinc-950 active:bg-amber-500";
 const field =
   "min-w-0 rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-base text-zinc-100 focus:border-amber-500";
-const encoder = new TextEncoder();
-
-function readText(value: unknown, maxBytes: number): string {
-  const text = typeof value === "string" ? value.trim() : "";
-  if (!text || encoder.encode(text).length > maxBytes || /\p{Cc}/u.test(text)) {
-    throw new Error("Invalid bookmark text.");
-  }
-  return text;
-}
-
-function readBookmark(value: unknown): ServerBookmark {
-  if (typeof value !== "object" || value === null) {
-    throw new Error("Invalid bookmark.");
-  }
-  const { id, name, host, port, username } = value as Partial<ServerBookmark>;
-  if (
-    typeof port !== "number" ||
-    !Number.isInteger(port) ||
-    port < 1 ||
-    port > 65535
-  ) {
-    throw new Error("Invalid bookmark port.");
-  }
-  return {
-    id: readText(id, 36),
-    name: readText(name, 100),
-    host: readText(host, 1024),
-    port,
-    username: readText(username, 256),
-  };
-}
-
-function loadBookmarks(): ServerBookmark[] | null {
-  try {
-    const stored: unknown = JSON.parse(
-      window.localStorage.getItem(storageKey) ?? "[]",
-    );
-    return Array.isArray(stored) ? stored.map(readBookmark) : null;
-  } catch {
-    return null;
-  }
-}
 
 export function ServerBookmarks({
   disabled,
@@ -71,46 +31,64 @@ export function ServerBookmarks({
   onEdit: (bookmark?: ServerBookmark | null) => void;
   onClose: () => void;
 }) {
-  const [bookmarks, setBookmarks] = useState(loadBookmarks);
+  const [bookmarks, setBookmarks] = useState<ServerBookmark[] | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const actionsDisabled = disabled || busy;
+
+  useEffect(() => {
+    let active = true;
+    void invoke<ServerBookmark[]>("server_bookmarks")
+      .then((loaded) => {
+        if (active) setBookmarks(loaded);
+      })
+      .catch((reason) => {
+        if (active) setError(String(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function edit(bookmark?: ServerBookmark | null) {
     setError(null);
     onEdit(bookmark);
   }
 
-  function write(next: ServerBookmark[]) {
+  async function write(change: BookmarkChange) {
+    if (actionsDisabled) return;
+    setBusy(true);
+    setError(null);
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(next));
-      setBookmarks(next);
-      edit();
-    } catch {
-      setError("Could not save changes to server bookmarks.");
+      const saved = await invoke<ServerBookmark[]>("server_bookmarks_update", {
+        change,
+      });
+      setBookmarks(saved);
+      onEdit();
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
     }
   }
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled || !bookmarks) return;
     const data = new FormData(event.currentTarget);
-    let bookmark: ServerBookmark;
-    try {
-      bookmark = readBookmark({
+    const text = (key: string): string => {
+      const value = data.get(key);
+      return typeof value === "string" ? value : "";
+    };
+    void write({
+      type: "save",
+      bookmark: {
         id: editing?.id ?? crypto.randomUUID(),
-        name: data.get("name"),
-        host: data.get("host"),
-        port: Number(data.get("port")),
-        username: data.get("username"),
-      });
-    } catch {
-      setError("Enter a valid name, host, port, and username.");
-      return;
-    }
-    write(
-      editing
-        ? bookmarks.map((item) => (item.id === bookmark.id ? bookmark : item))
-        : [...bookmarks, bookmark],
-    );
+        name: text("name"),
+        host: text("host"),
+        port: Number(text("port")),
+        username: text("username"),
+      },
+    });
   }
 
   return (
@@ -125,9 +103,9 @@ export function ServerBookmarks({
             ? "Edit bookmark"
             : "Add bookmark"}
       </h2>
-      {(bookmarks === null || error) && (
+      {error && (
         <p role="alert" className="text-sm text-red-300">
-          {bookmarks === null ? "Could not load server bookmarks." : error}
+          {error}
         </p>
       )}
       {editing === undefined ? (
@@ -136,7 +114,7 @@ export function ServerBookmarks({
             <button
               type="button"
               className={primary}
-              disabled={disabled || !bookmarks}
+              disabled={actionsDisabled || !bookmarks}
               onClick={() => edit(null)}
             >
               Add bookmark
@@ -144,7 +122,7 @@ export function ServerBookmarks({
             <button
               type="button"
               className={button}
-              disabled={disabled}
+              disabled={actionsDisabled}
               onClick={onClose}
             >
               Back
@@ -160,7 +138,7 @@ export function ServerBookmarks({
                   type="button"
                   aria-label={`Open ${bookmark.name}`}
                   className="min-h-11 min-w-0 flex-1 rounded px-2 text-left active:bg-zinc-800"
-                  disabled={disabled}
+                  disabled={actionsDisabled}
                   onClick={() => onOpen(bookmark)}
                 >
                   <span className="block truncate text-sm font-medium">
@@ -175,7 +153,7 @@ export function ServerBookmarks({
                   type="button"
                   className={button}
                   aria-label={`Edit ${bookmark.name}`}
-                  disabled={disabled}
+                  disabled={actionsDisabled}
                   onClick={() => edit(bookmark)}
                 >
                   Edit
@@ -186,7 +164,10 @@ export function ServerBookmarks({
         </>
       ) : (
         <form key={editing?.id ?? "new"} onSubmit={save} autoComplete="off">
-          <fieldset disabled={disabled || !bookmarks} className="grid gap-2">
+          <fieldset
+            disabled={actionsDisabled || !bookmarks}
+            className="grid gap-2"
+          >
             <label className="grid gap-1 text-sm">
               Name
               <input
@@ -245,9 +226,7 @@ export function ServerBookmarks({
                 <button
                   type="button"
                   className={button}
-                  onClick={() =>
-                    write(bookmarks.filter((item) => item.id !== editing.id))
-                  }
+                  onClick={() => void write({ type: "delete", id: editing.id })}
                 >
                   Delete bookmark
                 </button>

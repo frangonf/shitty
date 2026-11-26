@@ -193,7 +193,13 @@ export function SavedServers({
         disabled={actionsDisabled}
         editing={page.editing}
         onOpen={(bookmark) => setPage({ type: "quick", bookmark })}
-        onEdit={(editing) => setPage({ type: "bookmarks", editing })}
+        onEdit={(editing) =>
+          setPage((current) =>
+            current.type === "bookmarks"
+              ? { type: "bookmarks", editing }
+              : current,
+          )
+        }
         onClose={showHome}
       />
     );

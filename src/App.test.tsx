@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import App from "./App";
+import type { ServerBookmark } from "./ServerBookmarks";
 import type { SessionEvent } from "./sessionState";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -229,17 +230,36 @@ it.each([false, true])(
   "creates, edits and uses bookmarks with no Android screen lock (existing vault: %s)",
   async (vaultExists) => {
     const fallback = vi.mocked(invoke).getMockImplementation()!;
-    vi.mocked(invoke).mockImplementation((command, args, options) =>
-      command === "server_vault_status"
-        ? Promise.resolve({
-            available: false,
-            exists: vaultExists,
-            unlocked: false,
-            profiles: [],
-            keys: [],
-          })
-        : fallback(command, args, options),
-    );
+    let stored: ServerBookmark[] = [];
+    vi.mocked(invoke).mockImplementation((command, args, options) => {
+      if (command === "server_vault_status") {
+        return Promise.resolve({
+          available: false,
+          exists: vaultExists,
+          unlocked: false,
+          profiles: [],
+          keys: [],
+        });
+      }
+      if (command === "server_bookmarks") return Promise.resolve([...stored]);
+      if (command === "server_bookmarks_update") {
+        const { change } = args as {
+          change:
+            | { type: "save"; bookmark: ServerBookmark }
+            | { type: "delete"; id: string };
+        };
+        if (change.type === "save") {
+          stored = [
+            ...stored.filter((item) => item.id !== change.bookmark.id),
+            change.bookmark,
+          ];
+        } else {
+          stored = stored.filter((item) => item.id !== change.id);
+        }
+        return Promise.resolve([...stored]);
+      }
+      return fallback(command, args, options);
+    });
     const restart = async () => {
       act(() => root.render(null));
       await act(() => Promise.resolve(root.render(<App />)));
@@ -280,13 +300,10 @@ it.each([false, true])(
     enter("Port", "2222");
     enter("Username", "fran");
     await click("Save bookmark");
-    const stored = JSON.parse(
-      window.localStorage.getItem("shitty:ssh:bookmarks")!,
-    ) as [{ id: string }];
-    expect(typeof stored[0].id).toBe("string");
+    expect(typeof stored[0]?.id).toBe("string");
     expect(stored).toEqual([
       {
-        id: stored[0].id,
+        id: stored[0]?.id,
         name: "Workstation",
         host: "workstation.example",
         port: 2222,
@@ -334,12 +351,13 @@ it.each([false, true])(
     expect(Object.values(window.localStorage).join(" ")).not.toContain(
       "test-only-credential",
     );
+    expect(JSON.stringify(stored)).not.toContain("test-only-credential");
     await restart();
     await click("Server bookmarks");
     await click("Edit Office");
     await click("Delete bookmark");
     expect(host.textContent).toContain("No server bookmarks");
-    expect(window.localStorage.getItem("shitty:ssh:bookmarks")).toBe("[]");
+    expect(stored).toEqual([]);
   },
 );
 
