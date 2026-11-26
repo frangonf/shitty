@@ -1,0 +1,85 @@
+import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef } from "react";
+
+export type RefreshBounds = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
+
+const SCROLL_REPORT_INTERVAL_MS = 90;
+const REGION_BATCH_INTERVAL_MS = 65;
+
+export function clipRefreshBounds(
+  area: RefreshBounds,
+  clip: RefreshBounds,
+): RefreshBounds {
+  return {
+    left: Math.max(area.left, clip.left),
+    top: Math.max(area.top, clip.top),
+    right: Math.min(area.right, clip.right),
+    bottom: Math.min(area.bottom, clip.bottom),
+  };
+}
+
+export function useBooxRefresh(fastScroll: boolean, regional: boolean) {
+  const lastScroll = useRef(-Infinity);
+  const pending = useRef<RefreshBounds | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+
+  const reportScroll = useCallback(() => {
+    const now = performance.now();
+    if (now - lastScroll.current < SCROLL_REPORT_INTERVAL_MS) return;
+    lastScroll.current = now;
+    void invoke("update_display", { update: { kind: "scroll" } }).catch(
+      () => {},
+    );
+  }, []);
+
+  const reportRegion = useCallback((region: RefreshBounds) => {
+    const bounds = clipRefreshBounds(region, {
+      left: 0,
+      top: 0,
+      right: window.innerWidth,
+      bottom: window.innerHeight,
+    });
+    if (bounds.left >= bounds.right || bounds.top >= bounds.bottom) return;
+
+    const previous = pending.current;
+    pending.current = previous
+      ? {
+          left: Math.min(previous.left, bounds.left),
+          top: Math.min(previous.top, bounds.top),
+          right: Math.max(previous.right, bounds.right),
+          bottom: Math.max(previous.bottom, bounds.bottom),
+        }
+      : bounds;
+    if (timer.current !== undefined) return;
+    timer.current = window.setTimeout(() => {
+      timer.current = undefined;
+      const area = pending.current;
+      pending.current = null;
+      if (!area) return;
+      const scale = window.devicePixelRatio || 1;
+      void invoke("update_display", {
+        update: {
+          kind: "region",
+          left: Math.floor(area.left * scale),
+          top: Math.floor(area.top * scale),
+          right: Math.ceil(area.right * scale),
+          bottom: Math.ceil(area.bottom * scale),
+        },
+      }).catch(() => {});
+    }, REGION_BATCH_INTERVAL_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      timer.current = undefined;
+      pending.current = null;
+    },
+    [regional],
+  );
+
+  return {
+    reportScroll: fastScroll ? reportScroll : undefined,
+    reportRegion: regional ? reportRegion : undefined,
+  };
+}

@@ -321,6 +321,7 @@ pub fn run() {
             demo_snapshot,
             display_refresh::display_refresh_available,
             display_refresh::refresh_display,
+            display_refresh::update_display,
             session_connect,
             session_indicator::session_minimize,
             session_frame,

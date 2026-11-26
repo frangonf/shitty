@@ -235,9 +235,8 @@ it("requests a display refresh from the E-ink settings after closing the sheet",
     return fallback(command, args, options);
   });
 
-  act(() => settings().click());
+  await act(() => Promise.resolve(settings().click()));
   expect(refreshButton()).toBeUndefined();
-  expect(invoke).not.toHaveBeenCalledWith("display_refresh_available");
   await act(() => Promise.resolve(changeAppearance("eink")));
   expect(refreshButton()).toBeDefined();
   expect(invoke).not.toHaveBeenCalledWith("refresh_display");
@@ -254,6 +253,37 @@ it("requests a display refresh from the E-ink settings after closing the sheet",
   ).toHaveLength(1);
 });
 
+it("keeps BOOX scroll and regional refresh as independent opt-ins across restarts", async () => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "display_refresh_available"
+      ? Promise.resolve(true)
+      : fallback(command, args, options),
+  );
+  const toggle = (label: string) =>
+    host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const fastScroll = () => toggle("Fast refresh while scrolling");
+  const regional = () => toggle("Regional refresh");
+
+  await act(() => Promise.resolve(settings().click()));
+  expect(fastScroll().checked).toBe(false);
+  expect(regional().checked).toBe(false);
+  await act(() => Promise.resolve(fastScroll().click()));
+  expect(regional().checked).toBe(false);
+
+  await restartApp();
+  await act(() => Promise.resolve(settings().click()));
+  expect(fastScroll().checked).toBe(true);
+  expect(regional().checked).toBe(false);
+  await act(() => Promise.resolve(fastScroll().click()));
+  await act(() => Promise.resolve(regional().click()));
+
+  await restartApp();
+  await act(() => Promise.resolve(settings().click()));
+  expect(fastScroll().checked).toBe(false);
+  expect(regional().checked).toBe(true);
+});
+
 it("keeps the display refresh action hidden when native support is unavailable", async () => {
   const fallback = vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation((command, args, options) =>
@@ -268,6 +298,8 @@ it("keeps the display refresh action hidden when native support is unavailable",
 
   expect(invoke).toHaveBeenCalledWith("display_refresh_available");
   expect(host.textContent).not.toContain("Refresh display");
+  expect(host.textContent).not.toContain("Fast refresh while scrolling");
+  expect(host.textContent).not.toContain("Regional refresh");
 });
 
 it("unlocks saved servers and connects by profile ID without a saved secret in the request", async () => {

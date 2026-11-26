@@ -1,5 +1,6 @@
 package com.frangonf.shitty
 
+import android.graphics.Rect
 import android.os.Build
 import android.webkit.WebView
 import com.onyx.android.sdk.api.device.epd.EpdController
@@ -17,5 +18,15 @@ internal object BooxDisplay {
         }
         EpdController.refreshScreen(webView, UpdateMode.GC)
         return true
+    }
+
+    fun enterFastScroll(): Boolean = EpdController.applyTransientUpdate(UpdateMode.ANIMATION_QUALITY)
+
+    fun leaveFastScroll(): Boolean = Device.currentDevice().clearTransientUpdate(false)
+
+    fun refreshRegion(webView: WebView, region: Rect) {
+        EpdController.refreshScreenRegion(
+            webView, region.left, region.top, region.width(), region.height(), UpdateMode.GU,
+        )
     }
 }
