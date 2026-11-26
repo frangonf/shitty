@@ -3,7 +3,8 @@ import { act, createRef, useImperativeHandle } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { useBooxRefresh } from "./booxRefresh";
+import { useBooxRefresh, useCleanDisplayRefresh } from "./booxRefresh";
+import type { RefreshFrame } from "./cleanRefresh";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -84,4 +85,47 @@ it("clips and combines dirty regions in native pixels and drops pending work on 
   vi.advanceTimersByTime(100);
   expect(reports.current?.reportRegion).toBeUndefined();
   expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("sends one clean refresh after paint and cancels pending work when disabled", () => {
+  vi.useFakeTimers({
+    toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+  });
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const primary = {
+    altScreen: false,
+    atBottom: true,
+    cols: 80,
+    rows: 24,
+    fullDamage: false,
+    rowFlags: () => 0,
+  };
+  const alternate = { ...primary, altScreen: true };
+  function CleanTrial({
+    enabled,
+    frame,
+  }: {
+    enabled: boolean;
+    frame: RefreshFrame;
+  }) {
+    useCleanDisplayRefresh(enabled, frame, null);
+    return null;
+  }
+  const render = (frame: RefreshFrame, enabled = true) =>
+    act(() => root.render(<CleanTrial enabled={enabled} frame={frame} />));
+
+  render(alternate);
+  render(primary);
+  vi.advanceTimersToNextFrame();
+  expect(invoke).not.toHaveBeenCalled();
+  render({ ...primary });
+  vi.advanceTimersToNextFrame();
+  expect(vi.mocked(invoke).mock.calls).toEqual([["refresh_display"]]);
+
+  render(alternate);
+  render(primary);
+  render(primary, false);
+  vi.advanceTimersByTime(100);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  vi.restoreAllMocks();
 });

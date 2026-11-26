@@ -35,6 +35,9 @@ export const RENDERER_FLAGS = {
   booxRegionalRefresh: {
     localStorageKey: "shitty:renderer:booxRegionalRefresh",
   },
+  booxCleanRefresh: {
+    localStorageKey: "shitty:renderer:booxCleanRefresh",
+  },
 } as const satisfies Record<string, FlagDef>;
 
 export type RendererFlagName = keyof typeof RENDERER_FLAGS;
