@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef } from "react";
 
+import { CleanRefreshPolicy, type RefreshFrame } from "./cleanRefresh";
+import type { ShittyUiSnapshot } from "./semanticSnapshot";
+
 export type RefreshBounds = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
 
 const SCROLL_REPORT_INTERVAL_MS = 90;
@@ -82,4 +85,42 @@ export function useBooxRefresh(fastScroll: boolean, regional: boolean) {
     reportScroll: fastScroll ? reportScroll : undefined,
     reportRegion: regional ? reportRegion : undefined,
   };
+}
+
+export function useCleanDisplayRefresh(
+  enabled: boolean,
+  frame: RefreshFrame | null,
+  ui: ShittyUiSnapshot | null,
+): void {
+  const policy = useRef<CleanRefreshPolicy | null>(null);
+  const scheduled = useRef<number | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      if (scheduled.current !== undefined)
+        cancelAnimationFrame(scheduled.current);
+      scheduled.current = undefined;
+      policy.current = null;
+    },
+    [enabled],
+  );
+
+  useEffect(() => {
+    if (!enabled) return;
+    policy.current ??= new CleanRefreshPolicy();
+    const refresh = policy.current.observe(frame, ui);
+    if (frame?.altScreen && scheduled.current !== undefined) {
+      cancelAnimationFrame(scheduled.current);
+      scheduled.current = undefined;
+    }
+    if (!refresh || scheduled.current !== undefined) return;
+
+    // Let the WebView paint the restored primary screen before refreshing it.
+    scheduled.current = requestAnimationFrame(() => {
+      scheduled.current = requestAnimationFrame(() => {
+        scheduled.current = undefined;
+        if (!document.hidden) void invoke("refresh_display").catch(() => {});
+      });
+    });
+  }, [enabled, frame, ui]);
 }

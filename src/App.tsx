@@ -37,7 +37,7 @@ import {
   subscribeToSystemTheme,
   type AppearancePreference,
 } from "./terminal/appearance";
-import { useBooxRefresh } from "./terminal/booxRefresh";
+import { useBooxRefresh, useCleanDisplayRefresh } from "./terminal/booxRefresh";
 import { newlineInputForShittyUi } from "./terminal/shittyUiInput";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
 import {
@@ -172,6 +172,9 @@ function App() {
   const [booxRegionalRefresh, setBooxRegionalRefresh] = useState(() =>
     getRendererFlag("booxRegionalRefresh"),
   );
+  const [booxCleanRefresh, setBooxCleanRefresh] = useState(() =>
+    getRendererFlag("booxCleanRefresh"),
+  );
   useEffect(() => {
     try {
       window.localStorage.setItem(
@@ -182,10 +185,14 @@ function App() {
         RENDERER_FLAGS.booxRegionalRefresh.localStorageKey,
         booxRegionalRefresh ? "1" : "0",
       );
+      window.localStorage.setItem(
+        RENDERER_FLAGS.booxCleanRefresh.localStorageKey,
+        booxCleanRefresh ? "1" : "0",
+      );
     } catch {
       // The BOOX trials can still be toggled for this app run.
     }
-  }, [booxFastScroll, booxRegionalRefresh]);
+  }, [booxFastScroll, booxRegionalRefresh, booxCleanRefresh]);
   const [appearance, setAppearance] = useState(() => {
     try {
       return parseAppearance(
@@ -469,8 +476,10 @@ function App() {
       booxRefresh={{
         fastScroll: booxFastScroll,
         regional: booxRegionalRefresh,
+        clean: booxCleanRefresh,
         onFastScroll: setBooxFastScroll,
         onRegional: setBooxRegionalRefresh,
+        onClean: setBooxCleanRefresh,
       }}
       onConnect={connect}
       takeStartupUnlock={takeStartupUnlock}
@@ -670,14 +679,18 @@ function TerminalWorkspace({
     };
   }, []);
 
-  const { fastScroll, regional } = booxRefresh;
+  const { fastScroll, regional, clean } = booxRefresh;
+  const refreshAvailable =
+    displayRefreshAvailable && connected && !settingsOpen;
   const { reportScroll, reportRegion } = useBooxRefresh(
-    displayRefreshAvailable && connected && !settingsOpen && fastScroll,
-    displayRefreshAvailable && connected && !settingsOpen && regional,
+    refreshAvailable && fastScroll,
+    refreshAvailable && regional,
   );
+  useCleanDisplayRefresh(refreshAvailable && clean, snapshot, uiSnapshot);
 
   useEffect(() => {
-    if ((!settingsOpen && !fastScroll && !regional) || !isTauri()) return;
+    if ((!settingsOpen && !fastScroll && !regional && !clean) || !isTauri())
+      return;
     let active = true;
     void invoke<boolean>("display_refresh_available")
       .catch(() => false)
@@ -687,7 +700,7 @@ function TerminalWorkspace({
     return () => {
       active = false;
     };
-  }, [settingsOpen, fastScroll, regional]);
+  }, [settingsOpen, fastScroll, regional, clean]);
 
   useEffect(() => {
     const onBack = (event: Event): void => {

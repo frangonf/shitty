@@ -10,8 +10,10 @@ import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 export interface BooxRefreshSettings {
   fastScroll: boolean;
   regional: boolean;
+  clean: boolean;
   onFastScroll: (enabled: boolean) => void;
   onRegional: (enabled: boolean) => void;
+  onClean: (enabled: boolean) => void;
 }
 
 interface TerminalSettingsProps {
@@ -195,6 +197,17 @@ export function TerminalSettings({
                 checked={booxRefresh.regional}
                 onChange={(event) =>
                   booxRefresh.onRegional(event.currentTarget.checked)
+                }
+              />
+            </label>
+            <label className="flex min-h-11 items-center justify-between gap-3 border-t border-zinc-800 py-2 text-sm">
+              Clean refresh after large redraws
+              <input
+                type="checkbox"
+                aria-label="Clean refresh after large redraws"
+                checked={booxRefresh.clean}
+                onChange={(event) =>
+                  booxRefresh.onClean(event.currentTarget.checked)
                 }
               />
             </label>
