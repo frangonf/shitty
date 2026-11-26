@@ -9,6 +9,8 @@ internal object BooxDisplay {
     @Suppress("UNUSED_PARAMETER")
     fun refresh(webView: WebView): Boolean = false
 
+    fun repaint(): Boolean = false
+
     fun enterFastScroll(): Boolean = false
 
     fun leaveFastScroll(): Boolean = false

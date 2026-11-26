@@ -2,6 +2,7 @@ package com.frangonf.shitty
 
 import android.app.Activity
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -66,6 +67,10 @@ class DisplayRefreshPlugin(private val activity: Activity) : Plugin(activity) {
                 val update = invoke.getArgs()
                 when (update.getString("kind")) {
                     "scroll" -> if (fastScrollAvailable) pulseFastScroll()
+                    "clean" -> {
+                        repaintAfterDraw(view, invoke)
+                        return@runOnUiThread
+                    }
                     "region" -> if (!fastScrollActive) {
                         val bounds = Rect(
                             update.getInt("left"), update.getInt("top"),
@@ -102,6 +107,40 @@ class DisplayRefreshPlugin(private val activity: Activity) : Plugin(activity) {
     private fun foregroundWorkspace(): WebView? {
         if (!BooxDisplay.available || activity.isFinishing || !activity.hasWindowFocus()) return null
         return workspace?.get()?.takeIf { it.isAttachedToWindow && it.isShown }
+    }
+
+    private fun repaintAfterDraw(view: WebView, invoke: Invoke) {
+        val repaint = Runnable {
+            if (foregroundWorkspace() !== view) {
+                invoke.reject("Display refresh is unavailable.")
+                return@Runnable
+            }
+            try {
+                stopFastScroll()
+                if (BooxDisplay.repaint()) {
+                    Log.d("DisplayRefresh", "BOOX clean repaint requested")
+                    invoke.resolve()
+                } else invoke.reject("Display refresh is unavailable.")
+            } catch (error: Exception) {
+                Log.w("DisplayRefresh", "BOOX rejected the clean repaint", error)
+                invoke.reject("Could not request display refresh.")
+            } catch (error: LinkageError) {
+                Log.w("DisplayRefresh", "BOOX clean repaint API unavailable", error)
+                invoke.reject("Display refresh is unavailable.")
+            }
+        }
+        view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                if (foregroundWorkspace() !== view) {
+                    invoke.reject("Display refresh is unavailable.")
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && view.isHardwareAccelerated) {
+                    view.viewTreeObserver.registerFrameCommitCallback(repaint)
+                    view.invalidate()
+                } else {
+                    view.postOnAnimation { view.postOnAnimation(repaint) }
+                }
+            }
+        })
     }
 
     private fun pulseFastScroll() {

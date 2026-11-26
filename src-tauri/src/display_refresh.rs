@@ -18,6 +18,7 @@ struct Availability {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DisplayUpdate {
     Scroll,
+    Clean,
     Region {
         left: i32,
         top: i32,
