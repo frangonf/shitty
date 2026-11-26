@@ -30,7 +30,13 @@ import { KeyBar } from "./terminal/KeyBar";
 import type { LiveVtFrame } from "./terminal/LiveVtSurface";
 import { deriveLiveVtModel } from "./terminal/liveVtModel";
 import { RendererMetrics, skippedFrameCount } from "./terminal/renderMetrics";
-import { getRendererFlag, RENDERER_FLAGS } from "./terminal/rendererFlags";
+import { RENDERER_FLAGS } from "./terminal/rendererFlags";
+import {
+  parseAppearance,
+  readSystemLightTheme,
+  subscribeToSystemTheme,
+  type AppearancePreference,
+} from "./terminal/appearance";
 import { newlineInputForShittyUi } from "./terminal/shittyUiInput";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
 import { TerminalSettings } from "./terminal/TerminalSettings";
@@ -156,7 +162,21 @@ function App() {
     error: null,
   });
   const [connecting, setConnecting] = useState(false);
-  const [eInk, setEInk] = useState(() => getRendererFlag("eInk"));
+  const [appearance, setAppearance] = useState(() => {
+    try {
+      return parseAppearance(
+        window.localStorage.getItem(RENDERER_FLAGS.eInk.localStorageKey),
+      );
+    } catch {
+      return "system";
+    }
+  });
+  const systemLight = useSyncExternalStore(
+    subscribeToSystemTheme,
+    readSystemLightTheme,
+  );
+  const eInk =
+    appearance === "eink" || (appearance === "system" && systemLight);
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.toggleAttribute("data-eink", eInk);
@@ -166,12 +186,12 @@ function App() {
     try {
       window.localStorage.setItem(
         RENDERER_FLAGS.eInk.localStorageKey,
-        eInk ? "1" : "0",
+        appearance === "eink" ? "1" : appearance,
       );
     } catch {
       // Keep the preference usable for this app run if storage is denied.
     }
-  }, [eInk]);
+  }, [appearance]);
   const [defaultView, setDefaultView] = useState(() => {
     try {
       return parseDefaultView(
@@ -420,7 +440,8 @@ function App() {
       defaultView={defaultView}
       onDefaultView={setDefaultView}
       eInk={eInk}
-      onEInk={setEInk}
+      appearance={appearance}
+      onAppearance={setAppearance}
       onConnect={connect}
       takeStartupUnlock={takeStartupUnlock}
       onOpenSessions={sessions.length || connecting ? openSessions : undefined}
@@ -467,7 +488,8 @@ interface TerminalWorkspaceProps {
   defaultView: TerminalViewMode;
   onDefaultView: (view: TerminalViewMode) => void;
   eInk: boolean;
-  onEInk: (enabled: boolean) => void;
+  appearance: AppearancePreference;
+  onAppearance: (appearance: AppearancePreference) => void;
   takeStartupUnlock: () => boolean;
   onConnect: (
     options: ConnectionRequest,
@@ -487,7 +509,8 @@ function TerminalWorkspace({
   defaultView,
   onDefaultView,
   eInk,
-  onEInk,
+  appearance,
+  onAppearance,
   onConnect,
   takeStartupUnlock,
   onOpenSessions,
@@ -1330,8 +1353,8 @@ function TerminalWorkspace({
         <TerminalSettings
           defaultView={defaultView}
           onDefaultView={onDefaultView}
-          eInk={eInk}
-          onEInk={onEInk}
+          appearance={appearance}
+          onAppearance={onAppearance}
           onRefreshDisplay={
             eInk && displayRefreshAvailable ? refreshDisplay : undefined
           }

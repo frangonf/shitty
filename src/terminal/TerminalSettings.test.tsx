@@ -29,8 +29,8 @@ describe("terminal settings", () => {
           }}
           defaultView="terminal"
           onDefaultView={vi.fn()}
-          eInk={false}
-          onEInk={vi.fn()}
+          appearance="system"
+          onAppearance={vi.fn()}
           headerVisible={false}
           orientation="landscape"
           keyRowVisibility="always"
