@@ -38,8 +38,12 @@ export class CleanRefreshPolicy {
 
     const id = this.pendingId ?? this.runningId ?? this.editingId;
     if (newFrame && previous && id !== null) {
-      if (redrewScreen(previous, frame)) this.damagedId = id;
-      else if (this.damagedId === this.editingId && this.editingId !== null) {
+      if (
+        sameLiveGrid(previous, frame) &&
+        redrewRows(frame, Math.ceil(frame.rows / 2))
+      ) {
+        this.damagedId = id;
+      } else if (this.damagedId === this.editingId && this.editingId !== null) {
         this.damagedId = null;
       }
     }
@@ -97,21 +101,25 @@ export class CleanRefreshPolicy {
   }
 }
 
-function redrewScreen(previous: RefreshFrame, frame: RefreshFrame): boolean {
-  if (
-    !previous.atBottom ||
-    !frame.atBottom ||
-    frame.cols !== previous.cols ||
-    frame.rows !== previous.rows
-  ) {
-    return false;
-  }
+export function sameLiveGrid(
+  previous: RefreshFrame,
+  frame: RefreshFrame,
+): boolean {
+  return (
+    previous.atBottom &&
+    frame.atBottom &&
+    frame.cols === previous.cols &&
+    frame.rows === previous.rows
+  );
+}
+
+export function redrewRows(frame: RefreshFrame, threshold: number): boolean {
   if (frame.fullDamage) return true;
-  const threshold = Math.ceil(frame.rows / 2);
   let dirty = 0;
   for (let row = 0; row < frame.rows; row += 1) {
-    if ((frame.rowFlags(row) & ROW_DIRTY) !== 0 && ++dirty >= threshold)
-      return true;
+    if ((frame.rowFlags(row) & ROW_DIRTY) === 0) continue;
+    dirty += 1;
+    if (dirty >= threshold) return true;
   }
   return false;
 }

@@ -1,13 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef } from "react";
 
-import { CleanRefreshPolicy, type RefreshFrame } from "./cleanRefresh";
+import {
+  CleanRefreshPolicy,
+  redrewRows,
+  sameLiveGrid,
+  type RefreshFrame,
+} from "./cleanRefresh";
 import type { ShittyUiSnapshot } from "./semanticSnapshot";
 
 export type RefreshBounds = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
 
 const SCROLL_REPORT_INTERVAL_MS = 90;
 const REGION_BATCH_INTERVAL_MS = 65;
+const CLEAN_REFRESH_IDLE_MS = 200;
 
 export function clipRefreshBounds(
   area: RefreshBounds,
@@ -94,12 +100,17 @@ export function useCleanDisplayRefresh(
 ): void {
   const policy = useRef<CleanRefreshPolicy | null>(null);
   const scheduled = useRef<number | undefined>(undefined);
+  const previousFrame = useRef<RefreshFrame | null>(null);
+  const idle = useRef<number | undefined>(undefined);
 
   useEffect(
     () => () => {
       if (scheduled.current !== undefined)
         cancelAnimationFrame(scheduled.current);
       scheduled.current = undefined;
+      window.clearTimeout(idle.current);
+      idle.current = undefined;
+      previousFrame.current = null;
       policy.current = null;
     },
     [enabled],
@@ -109,6 +120,32 @@ export function useCleanDisplayRefresh(
     if (!enabled) return;
     policy.current ??= new CleanRefreshPolicy();
     const refresh = policy.current.observe(frame, ui);
+    const previous = previousFrame.current;
+    if (frame !== previous) {
+      previousFrame.current = frame;
+      if (
+        !frame?.altScreen ||
+        !previous?.altScreen ||
+        !sameLiveGrid(previous, frame)
+      ) {
+        window.clearTimeout(idle.current);
+        idle.current = undefined;
+      } else if (
+        redrewRows(
+          frame,
+          idle.current === undefined ? Math.ceil(frame.rows / 2) : 1,
+        )
+      ) {
+        window.clearTimeout(idle.current);
+        idle.current = window.setTimeout(() => {
+          idle.current = undefined;
+          if (!document.hidden)
+            void invoke("update_display", { update: { kind: "clean" } }).catch(
+              () => {},
+            );
+        }, CLEAN_REFRESH_IDLE_MS);
+      }
+    }
     if (frame?.altScreen && scheduled.current !== undefined) {
       cancelAnimationFrame(scheduled.current);
       scheduled.current = undefined;

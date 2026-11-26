@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useBooxRefresh, useCleanDisplayRefresh } from "./booxRefresh";
 import type { RefreshFrame } from "./cleanRefresh";
+import { ROW_DIRTY } from "./snapshot";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -126,6 +127,50 @@ it("sends one clean refresh after paint and cancels pending work when disabled",
   render(primary);
   render(primary, false);
   vi.advanceTimersByTime(100);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  vi.restoreAllMocks();
+});
+
+it("requests a single clean refresh once a large alternate-screen redraw settles", () => {
+  vi.useFakeTimers({
+    toFake: [
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "setTimeout",
+      "clearTimeout",
+    ],
+  });
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const alternate: RefreshFrame = {
+    altScreen: true,
+    atBottom: true,
+    cols: 80,
+    rows: 24,
+    fullDamage: false,
+    rowFlags: (row) => (row === 0 ? ROW_DIRTY : 0),
+  };
+  function Trial({ frame }: { frame: RefreshFrame }) {
+    useCleanDisplayRefresh(true, frame, null);
+    return null;
+  }
+  act(() => root.render(<Trial frame={alternate} />));
+  vi.advanceTimersByTime(1000);
+  expect(invoke).not.toHaveBeenCalled();
+
+  act(() => root.render(<Trial frame={{ ...alternate, fullDamage: true }} />));
+  vi.advanceTimersByTime(100);
+  act(() => root.render(<Trial frame={{ ...alternate }} />));
+  vi.advanceTimersByTime(100);
+  expect(invoke).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1000);
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ["update_display", { update: { kind: "clean" } }],
+  ]);
+
+  act(() =>
+    root.render(<Trial frame={{ ...alternate, cols: 85, fullDamage: true }} />),
+  );
+  vi.advanceTimersByTime(1000);
   expect(invoke).toHaveBeenCalledTimes(1);
   vi.restoreAllMocks();
 });

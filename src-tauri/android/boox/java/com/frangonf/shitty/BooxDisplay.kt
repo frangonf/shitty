@@ -20,6 +20,14 @@ internal object BooxDisplay {
         return true
     }
 
+    fun repaint(): Boolean {
+        if (!available || Device.currentDevice().javaClass == BaseDevice::class.java) {
+            return false
+        }
+        EpdController.repaintEveryThing(UpdateMode.GC)
+        return true
+    }
+
     fun enterFastScroll(): Boolean = EpdController.applyTransientUpdate(UpdateMode.ANIMATION_QUALITY)
 
     fun leaveFastScroll(): Boolean = Device.currentDevice().clearTransientUpdate(false)
