@@ -30,16 +30,20 @@ import { KeyBar } from "./terminal/KeyBar";
 import type { LiveVtFrame } from "./terminal/LiveVtSurface";
 import { deriveLiveVtModel } from "./terminal/liveVtModel";
 import { RendererMetrics, skippedFrameCount } from "./terminal/renderMetrics";
-import { RENDERER_FLAGS } from "./terminal/rendererFlags";
+import { getRendererFlag, RENDERER_FLAGS } from "./terminal/rendererFlags";
 import {
   parseAppearance,
   readSystemLightTheme,
   subscribeToSystemTheme,
   type AppearancePreference,
 } from "./terminal/appearance";
+import { useBooxRefresh } from "./terminal/booxRefresh";
 import { newlineInputForShittyUi } from "./terminal/shittyUiInput";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
-import { TerminalSettings } from "./terminal/TerminalSettings";
+import {
+  TerminalSettings,
+  type BooxRefreshSettings,
+} from "./terminal/TerminalSettings";
 import {
   TerminalInput,
   type TerminalInputHandle,
@@ -162,6 +166,26 @@ function App() {
     error: null,
   });
   const [connecting, setConnecting] = useState(false);
+  const [booxFastScroll, setBooxFastScroll] = useState(() =>
+    getRendererFlag("booxFastScroll"),
+  );
+  const [booxRegionalRefresh, setBooxRegionalRefresh] = useState(() =>
+    getRendererFlag("booxRegionalRefresh"),
+  );
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        RENDERER_FLAGS.booxFastScroll.localStorageKey,
+        booxFastScroll ? "1" : "0",
+      );
+      window.localStorage.setItem(
+        RENDERER_FLAGS.booxRegionalRefresh.localStorageKey,
+        booxRegionalRefresh ? "1" : "0",
+      );
+    } catch {
+      // The BOOX trials can still be toggled for this app run.
+    }
+  }, [booxFastScroll, booxRegionalRefresh]);
   const [appearance, setAppearance] = useState(() => {
     try {
       return parseAppearance(
@@ -442,6 +466,12 @@ function App() {
       eInk={eInk}
       appearance={appearance}
       onAppearance={setAppearance}
+      booxRefresh={{
+        fastScroll: booxFastScroll,
+        regional: booxRegionalRefresh,
+        onFastScroll: setBooxFastScroll,
+        onRegional: setBooxRegionalRefresh,
+      }}
       onConnect={connect}
       takeStartupUnlock={takeStartupUnlock}
       onOpenSessions={sessions.length || connecting ? openSessions : undefined}
@@ -490,6 +520,7 @@ interface TerminalWorkspaceProps {
   eInk: boolean;
   appearance: AppearancePreference;
   onAppearance: (appearance: AppearancePreference) => void;
+  booxRefresh: BooxRefreshSettings;
   takeStartupUnlock: () => boolean;
   onConnect: (
     options: ConnectionRequest,
@@ -511,6 +542,7 @@ function TerminalWorkspace({
   eInk,
   appearance,
   onAppearance,
+  booxRefresh,
   onConnect,
   takeStartupUnlock,
   onOpenSessions,
@@ -638,8 +670,14 @@ function TerminalWorkspace({
     };
   }, []);
 
+  const { fastScroll, regional } = booxRefresh;
+  const { reportScroll, reportRegion } = useBooxRefresh(
+    displayRefreshAvailable && connected && !settingsOpen && fastScroll,
+    displayRefreshAvailable && connected && !settingsOpen && regional,
+  );
+
   useEffect(() => {
-    if (!settingsOpen || !eInk || !isTauri()) return;
+    if ((!settingsOpen && !fastScroll && !regional) || !isTauri()) return;
     let active = true;
     void invoke<boolean>("display_refresh_available")
       .catch(() => false)
@@ -649,7 +687,7 @@ function TerminalWorkspace({
     return () => {
       active = false;
     };
-  }, [settingsOpen, eInk]);
+  }, [settingsOpen, fastScroll, regional]);
 
   useEffect(() => {
     const onBack = (event: Event): void => {
@@ -1050,22 +1088,29 @@ function TerminalWorkspace({
     (input: MouseInput): void => {
       terminalInput.current?.reset();
       if (sessionId === null) return;
+      if (
+        input.action === "press" &&
+        (input.button === "four" || input.button === "five")
+      ) {
+        reportScroll?.();
+      }
       void invoke("session_mouse", { sessionId, input }).catch((error) =>
         setActionError(String(error)),
       );
     },
-    [sessionId],
+    [reportScroll, sessionId],
   );
 
   const scrollTerminal = useCallback(
     (deltaRows: number): void => {
       if (sessionId === null || deltaRows === 0) return;
+      reportScroll?.();
       void invoke("session_scroll", {
         sessionId,
         deltaRows,
       }).catch((error) => setActionError(String(error)));
     },
-    [sessionId],
+    [reportScroll, sessionId],
   );
 
   const scrollTerminalToBottom = useCallback((): void => {
@@ -1251,6 +1296,7 @@ function TerminalWorkspace({
           onFocusInput={() => terminalInput.current?.focus()}
           onMouse={sendMouse}
           onScroll={scrollTerminal}
+          onRefreshRegion={feedPresented ? undefined : reportRegion}
         />
         {connected && (
           <div
@@ -1258,6 +1304,7 @@ function TerminalWorkspace({
               feedPresented ? "absolute inset-0" : "invisible absolute inset-0"
             }
             aria-hidden={!feedPresented}
+            onScrollCapture={feedPresented ? reportScroll : undefined}
           >
             <ConversationFeed
               ref={feed}
@@ -1271,6 +1318,7 @@ function TerminalWorkspace({
               onReuseCommand={reuseCommand}
               onInsertCompletion={insertCompletion}
               onCopy={copy}
+              onRefreshRegion={feedPresented ? reportRegion : undefined}
             />
           </div>
         )}
@@ -1314,6 +1362,7 @@ function TerminalWorkspace({
           onFocus={() => terminalInput.current?.focus()}
           onRun={submitCommand}
           onStop={stopCommand}
+          onRefreshRegion={reportRegion}
         />
       )}
 
@@ -1355,6 +1404,7 @@ function TerminalWorkspace({
           onDefaultView={onDefaultView}
           appearance={appearance}
           onAppearance={onAppearance}
+          booxRefresh={displayRefreshAvailable ? booxRefresh : undefined}
           onRefreshDisplay={
             eInk && displayRefreshAvailable ? refreshDisplay : undefined
           }

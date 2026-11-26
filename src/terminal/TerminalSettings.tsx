@@ -7,6 +7,13 @@ import {
 } from "./keyRowVisibility";
 import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 
+export interface BooxRefreshSettings {
+  fastScroll: boolean;
+  regional: boolean;
+  onFastScroll: (enabled: boolean) => void;
+  onRegional: (enabled: boolean) => void;
+}
+
 interface TerminalSettingsProps {
   session: {
     host: string;
@@ -19,6 +26,7 @@ interface TerminalSettingsProps {
   onDefaultView: (view: TerminalViewMode) => void;
   appearance: AppearancePreference;
   onAppearance: (appearance: AppearancePreference) => void;
+  booxRefresh?: BooxRefreshSettings | undefined;
   onRefreshDisplay?: (() => void) | undefined;
   headerVisible: boolean;
   orientation: LayoutOrientation;
@@ -36,6 +44,7 @@ export function TerminalSettings({
   onDefaultView,
   appearance,
   onAppearance,
+  booxRefresh,
   onRefreshDisplay,
   headerVisible,
   orientation,
@@ -164,6 +173,33 @@ export function TerminalSettings({
             <option value="eink">Light (E-ink)</option>
           </select>
         </label>
+
+        {booxRefresh && (
+          <>
+            <label className="flex min-h-11 items-center justify-between gap-3 border-t border-zinc-800 py-2 text-sm">
+              Fast refresh while scrolling
+              <input
+                type="checkbox"
+                aria-label="Fast refresh while scrolling"
+                checked={booxRefresh.fastScroll}
+                onChange={(event) =>
+                  booxRefresh.onFastScroll(event.currentTarget.checked)
+                }
+              />
+            </label>
+            <label className="flex min-h-11 items-center justify-between gap-3 border-t border-zinc-800 py-2 text-sm">
+              Regional refresh
+              <input
+                type="checkbox"
+                aria-label="Regional refresh"
+                checked={booxRefresh.regional}
+                onChange={(event) =>
+                  booxRefresh.onRegional(event.currentTarget.checked)
+                }
+              />
+            </label>
+          </>
+        )}
 
         {onRefreshDisplay && (
           <button

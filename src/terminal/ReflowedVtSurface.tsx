@@ -97,6 +97,7 @@ export function ReflowedVtSurface({
       {lines.map((line, index) => (
         <div
           key={index}
+          data-vt-row={index}
           className="terminal-font min-w-0 break-words whitespace-pre-wrap"
         >
           {line.segments.length === 0
