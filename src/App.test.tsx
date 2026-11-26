@@ -69,6 +69,33 @@ function closeSettings() {
   act(() => host.querySelector<HTMLButtonElement>("section button")?.click());
 }
 
+const appearance = () =>
+  host.querySelector<HTMLSelectElement>('select[aria-label="Appearance"]')!;
+
+function changeAppearance(value: string) {
+  appearance().value = value;
+  appearance().dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function mockSystemTheme(light: boolean) {
+  const media = Object.assign(new EventTarget(), { matches: light });
+  vi.stubGlobal("matchMedia", () => media);
+  return (light: boolean) => {
+    media.matches = light;
+    act(() => {
+      media.dispatchEvent(new Event("change"));
+    });
+  };
+}
+
+const documentUsesEInk = () =>
+  document.documentElement.hasAttribute("data-eink");
+
+async function restartApp() {
+  act(() => root.render(null));
+  await act(() => Promise.resolve(root.render(<App />)));
+}
+
 async function connect() {
   await act(() => {
     host
@@ -139,34 +166,57 @@ it("starts in Terminal and remembers the default view for new connections", asyn
   expect(selectedView()).toBe("ShittyUI");
 });
 
-it("opts into E-ink from Settings and remembers the choice on restart", async () => {
-  const eInkSwitch = () =>
-    host.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="E-ink mode"]',
-    );
-  const documentUsesEInk = () =>
-    document.documentElement.hasAttribute("data-eink");
-
+it("defaults to dark without a system preference and follows system theme changes", async () => {
   expect(documentUsesEInk()).toBe(false);
+  const setSystemLight = mockSystemTheme(true);
+  await restartApp();
+  expect(documentUsesEInk()).toBe(true);
   act(() => settings().click());
-  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("false");
-  act(() => eInkSwitch()?.click());
-  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("true");
+  expect(appearance().value).toBe("system");
+  setSystemLight(false);
+  expect(documentUsesEInk()).toBe(false);
+  setSystemLight(true);
+  expect(documentUsesEInk()).toBe(true);
+});
+
+it("uses System for a previous default and retains a previous E-ink opt-in", async () => {
+  mockSystemTheme(true);
+  localStorage.setItem("shitty:renderer:eInk", "0");
+  await restartApp();
+  act(() => settings().click());
+  expect(appearance().value).toBe("system");
   expect(documentUsesEInk()).toBe(true);
 
-  act(() => root.render(null));
-  await act(() => Promise.resolve(root.render(<App />)));
-  expect(documentUsesEInk()).toBe(true);
-  await connect();
+  mockSystemTheme(false);
+  localStorage.setItem("shitty:renderer:eInk", "1");
+  await restartApp();
   act(() => settings().click());
-  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("true");
-  act(() => eInkSwitch()?.click());
-  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("false");
+  expect(appearance().value).toBe("eink");
+  expect(documentUsesEInk()).toBe(true);
+});
+
+it("remembers explicit dark and E-ink choices and can return to System", async () => {
+  const setSystemLight = mockSystemTheme(true);
+  await restartApp();
+  act(() => settings().click());
+  act(() => changeAppearance("dark"));
+  expect(documentUsesEInk()).toBe(false);
+  await restartApp();
+  act(() => settings().click());
+  expect(appearance().value).toBe("dark");
   expect(documentUsesEInk()).toBe(false);
 
-  act(() => root.render(null));
-  await act(() => Promise.resolve(root.render(<App />)));
+  setSystemLight(false);
+  act(() => changeAppearance("eink"));
+  expect(documentUsesEInk()).toBe(true);
+  await restartApp();
+  act(() => settings().click());
+  expect(appearance().value).toBe("eink");
+  expect(documentUsesEInk()).toBe(true);
+  act(() => changeAppearance("system"));
   expect(documentUsesEInk()).toBe(false);
+  setSystemLight(true);
+  expect(documentUsesEInk()).toBe(true);
 });
 
 it("requests a display refresh from the E-ink settings after closing the sheet", async () => {
@@ -189,13 +239,7 @@ it("requests a display refresh from the E-ink settings after closing the sheet",
   act(() => settings().click());
   expect(refreshButton()).toBeUndefined();
   expect(invoke).not.toHaveBeenCalledWith("display_refresh_available");
-  await act(() =>
-    Promise.resolve(
-      host
-        .querySelector<HTMLButtonElement>('[aria-label="E-ink mode"]')
-        ?.click(),
-    ),
-  );
+  await act(() => Promise.resolve(changeAppearance("eink")));
   expect(refreshButton()).toBeDefined();
   expect(invoke).not.toHaveBeenCalledWith("refresh_display");
   act(() => refreshButton()?.click());
