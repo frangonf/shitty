@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   useCallback,
   useEffect,
@@ -9,6 +9,7 @@ import {
 
 import { ConnectionForm } from "./ConnectionForm";
 import type { ConnectOptions, SavedKey } from "./connection";
+import { ServerBookmarks, type ServerBookmark } from "./ServerBookmarks";
 
 export interface SavedServer {
   id: string;
@@ -31,7 +32,9 @@ interface VaultStatus {
 }
 
 type Page =
-  | { type: "home" | "quick" }
+  | { type: "home" }
+  | { type: "quick"; bookmark?: ServerBookmark }
+  | { type: "bookmarks"; editing: ServerBookmark | null | undefined }
   | { type: "edit"; server: SavedServer | null }
   | { type: "credential"; server: SavedServer };
 
@@ -44,6 +47,7 @@ const field =
 const panel =
   "min-h-0 flex-1 overflow-y-auto bg-zinc-950 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]";
 const home: Page = { type: "home" };
+const bookmarkList: Page = { type: "bookmarks", editing: undefined };
 
 export function SavedServers({
   disabled,
@@ -130,12 +134,19 @@ export function SavedServers({
   useEffect(() => {
     const back = (event: Event): void => {
       if (disabled || busy || page.type === "home") return;
-      showHome();
+      if (
+        (page.type === "bookmarks" && page.editing !== undefined) ||
+        (page.type === "quick" && page.bookmark)
+      ) {
+        setPage(bookmarkList);
+      } else {
+        showHome();
+      }
       event.preventDefault();
     };
     window.addEventListener("shitty:back", back, true);
     return () => window.removeEventListener("shitty:back", back, true);
-  }, [busy, disabled, page.type, showHome]);
+  }, [busy, disabled, page, showHome]);
 
   const run = async (
     command: string,
@@ -165,8 +176,37 @@ export function SavedServers({
     else void run("server_vault_unlock", undefined, editor);
   };
   const actionsDisabled = disabled || busy;
+  const bookmarksButton = isTauri() && (
+    <button
+      type="button"
+      className={button}
+      disabled={actionsDisabled}
+      onClick={() => setPage(bookmarkList)}
+    >
+      Server bookmarks
+    </button>
+  );
+
+  if (page.type === "bookmarks") {
+    return (
+      <ServerBookmarks
+        disabled={actionsDisabled}
+        editing={page.editing}
+        onOpen={(bookmark) => setPage({ type: "quick", bookmark })}
+        onEdit={(editing) =>
+          setPage((current) =>
+            current.type === "bookmarks"
+              ? { type: "bookmarks", editing }
+              : current,
+          )
+        }
+        onClose={showHome}
+      />
+    );
+  }
 
   if ((!vault?.exists && page.type !== "edit") || page.type === "quick") {
+    const bookmark = page.type === "quick" ? page.bookmark : undefined;
     return (
       <>
         {error && (
@@ -174,17 +214,20 @@ export function SavedServers({
             {error}
           </p>
         )}
-        {vault?.available && (
+        {(vault?.available || bookmarksButton) && (
           <div className="flex shrink-0 items-center gap-2 px-3 py-1">
-            <button
-              type="button"
-              className={button}
-              disabled={actionsDisabled}
-              onClick={beginAdd}
-            >
-              Add server
-            </button>
-            {vault.exists && (
+            {bookmarksButton}
+            {vault?.available && (
+              <button
+                type="button"
+                className={button}
+                disabled={actionsDisabled}
+                onClick={beginAdd}
+              >
+                Add server
+              </button>
+            )}
+            {vault?.available && vault.exists && (
               <button
                 type="button"
                 className={button}
@@ -196,7 +239,20 @@ export function SavedServers({
             )}
           </div>
         )}
-        <ConnectionForm disabled={actionsDisabled} onConnect={onConnect} />
+        <ConnectionForm
+          disabled={actionsDisabled}
+          onConnect={onConnect}
+          {...(bookmark
+            ? {
+                defaults: {
+                  host: bookmark.host,
+                  port: String(bookmark.port),
+                  username: bookmark.username,
+                  configured: false,
+                },
+              }
+            : {})}
+        />
       </>
     );
   }
@@ -213,7 +269,7 @@ export function SavedServers({
           <h2 className="text-lg font-semibold">Saved servers</h2>
           {!vault?.available && (
             <p className="text-sm text-zinc-400">
-              Saved servers require Android 11 or later and a secure screen
+              The server vault requires Android 11 or later and a secure screen
               lock.
             </p>
           )}
@@ -237,6 +293,7 @@ export function SavedServers({
             >
               Quick connect
             </button>
+            {bookmarksButton}
           </div>
           {(error || !vault?.available || confirmReset) &&
             (confirmReset ? (
@@ -313,6 +370,7 @@ export function SavedServers({
             >
               Quick connect
             </button>
+            {bookmarksButton}
             <button
               type="button"
               className={button}

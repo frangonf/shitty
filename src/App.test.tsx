@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import App from "./App";
+import type { ServerBookmark } from "./ServerBookmarks";
 import type { SessionEvent } from "./sessionState";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -224,6 +225,141 @@ it("unlocks saved servers and connects by profile ID without a saved secret in t
     "Terminal",
   );
 });
+
+it.each([false, true])(
+  "creates, edits and uses bookmarks with no Android screen lock (existing vault: %s)",
+  async (vaultExists) => {
+    const fallback = vi.mocked(invoke).getMockImplementation()!;
+    let stored: ServerBookmark[] = [];
+    vi.mocked(invoke).mockImplementation((command, args, options) => {
+      if (command === "server_vault_status") {
+        return Promise.resolve({
+          available: false,
+          exists: vaultExists,
+          unlocked: false,
+          profiles: [],
+          keys: [],
+        });
+      }
+      if (command === "server_bookmarks") return Promise.resolve([...stored]);
+      if (command === "server_bookmarks_update") {
+        const { change } = args as {
+          change:
+            | { type: "save"; bookmark: ServerBookmark }
+            | { type: "delete"; id: string };
+        };
+        if (change.type === "save") {
+          stored = [
+            ...stored.filter((item) => item.id !== change.bookmark.id),
+            change.bookmark,
+          ];
+        } else {
+          stored = stored.filter((item) => item.id !== change.id);
+        }
+        return Promise.resolve([...stored]);
+      }
+      return fallback(command, args, options);
+    });
+    const restart = async () => {
+      act(() => root.render(null));
+      await act(() => Promise.resolve(root.render(<App />)));
+    };
+    const click = async (name: string) => {
+      const button = [...host.querySelectorAll("button")].find(
+        (element) =>
+          (element.getAttribute("aria-label") ??
+            element.textContent?.trim()) === name,
+      );
+      expect(button, name).toBeDefined();
+      await act(() => Promise.resolve(button!.click()));
+    };
+    const input = (label: string) => {
+      const field = [...host.querySelectorAll("label")]
+        .find((element) => element.textContent?.trim() === label)
+        ?.querySelector("input");
+      expect(field, label).toBeDefined();
+      return field!;
+    };
+    const enter = (label: string, value: string) => {
+      const element = input(label);
+      act(() => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(element, value);
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    await restart();
+    await click("Server bookmarks");
+    await click("Add bookmark");
+    expect(host.querySelector('input[type="password"]')).toBeNull();
+    enter("Name", "Workstation");
+    enter("Host", "workstation.example");
+    enter("Port", "2222");
+    enter("Username", "fran");
+    await click("Save bookmark");
+    expect(typeof stored[0]?.id).toBe("string");
+    expect(stored).toEqual([
+      {
+        id: stored[0]?.id,
+        name: "Workstation",
+        host: "workstation.example",
+        port: 2222,
+        username: "fran",
+      },
+    ]);
+    expect(invoke).not.toHaveBeenCalledWith("server_vault_unlock");
+    expect(invoke).not.toHaveBeenCalledWith(
+      "server_profile_save",
+      expect.anything(),
+    );
+
+    await restart();
+    await click("Server bookmarks");
+    await click("Edit Workstation");
+    enter("Name", "Office");
+    await click("Save bookmark");
+    await click("Open Office");
+    expect(input("Host").value).toBe("workstation.example");
+    expect(input("Port").value).toBe("2222");
+    expect(input("Username").value).toBe("fran");
+    expect(input("Password").value).toBe("");
+    expect(invoke).not.toHaveBeenCalledWith(
+      "session_connect",
+      expect.anything(),
+    );
+
+    enter("Password", "test-only-credential");
+    await click("Connect");
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.find(([command]) => command === "session_connect")?.[1],
+    ).toMatchObject({
+      options: {
+        host: "workstation.example",
+        port: 2222,
+        username: "fran",
+        authentication: {
+          type: "password",
+          password: "test-only-credential",
+        },
+      },
+    });
+    expect(Object.values(window.localStorage).join(" ")).not.toContain(
+      "test-only-credential",
+    );
+    expect(JSON.stringify(stored)).not.toContain("test-only-credential");
+    await restart();
+    await click("Server bookmarks");
+    await click("Edit Office");
+    await click("Delete bookmark");
+    expect(host.textContent).toContain("No server bookmarks");
+    expect(stored).toEqual([]);
+  },
+);
 
 it("sets key row visibility before connecting and keeps Settings reachable with both bars hidden", async () => {
   act(() => settings().click());

@@ -6,6 +6,10 @@ Use **Add server** to save a name, host, port and username with password or
 private-key authentication. Passwords and key passphrases are saved only when
 you opt in. **Quick connect** opens the same form for an unsaved login.
 
+**Server bookmarks** save a name, host, port, and username in local app storage.
+They work without an Android screen lock. Opening a bookmark fills in Quick
+Connect, where you supply the SSH password or private key for that connection.
+
 With a saved-servers vault, the app asks Android to unlock it once on startup.
 Use a strong biometric or the device PIN, pattern or password. Once the vault
 is open, tap a trusted server with saved credentials to connect. A new or
