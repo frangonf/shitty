@@ -15,7 +15,7 @@ concurrency:
 jobs:
   workflow-policy:
     name: Workflow policy
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       MISE_AUTO_INSTALL: "false"
@@ -41,11 +41,13 @@ jobs:
         run: mise run actions:lint
 
       - name: Audit workflows
+        env:
+          ZIZMOR_GITHUB_TOKEN: ${{ github.token }}
         run: mise run actions:audit
 
   web:
     name: Web checks (native mise)
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       MISE_AUTO_INSTALL: "false"
@@ -96,8 +98,8 @@ jobs:
 
   rust:
     name: Rust checks (native mise)
-    runs-on: self-hosted
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     env:
       MISE_AUTO_INSTALL: "false"
       # Scope receipts to one job attempt: old failed exports can reference
@@ -110,6 +112,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
 
       - name: Install Linux desktop dependencies
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
