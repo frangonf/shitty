@@ -172,6 +172,7 @@ export function paintGrid(
   forceFullDamage = false,
   hiddenRows = 0,
   eInk = false,
+  cursorRepairRow = -1,
 ): void {
   context.textBaseline = "alphabetic";
   if ("fontKerning" in context) context.fontKerning = "none";
@@ -188,6 +189,7 @@ export function paintGrid(
     if (
       !snapshot.fullDamage &&
       !forceFullDamage &&
+      row !== cursorRepairRow &&
       (snapshot.rowFlags(row) & ROW_DIRTY) === 0
     ) {
       continue;
