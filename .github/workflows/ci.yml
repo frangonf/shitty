@@ -1,7 +1,6 @@
 name: CI
 
 on:
-  pull_request:
   push:
     branches: [main]
   workflow_dispatch:
@@ -9,7 +8,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,6 +40,8 @@ jobs:
         run: mise run actions:lint
 
       - name: Audit workflows
+        env:
+          ZIZMOR_GITHUB_TOKEN: ${{ github.token }}
         run: mise run actions:audit
 
   web:
