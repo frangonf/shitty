@@ -116,6 +116,14 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
       join(nativeDir, "KeyStorePlugin.kt"),
       "// native source fixture",
     );
+    const debugDir = join(untouched, "src-tauri/android/debug");
+    mkdirSync(debugDir, { recursive: true });
+    const debugManifest = `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".KeyVaultTestActivity" android:exported="false" />
+    </application>
+</manifest>`;
+    writeFileSync(join(debugDir, "AndroidManifest.xml"), debugManifest);
 
     assert.equal(configureGeneratedAndroidProject(untouched), true);
     assert.match(
@@ -182,7 +190,59 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
       modernSplashTheme,
       /name="android:windowBackground">@color\/shitty_splash_background</,
     );
+    const appDir = join(untouched, "src-tauri/gen/android/app");
+    const booxManifest = readFileSync(
+      join(appDir, "src/boox/AndroidManifest.xml"),
+      "utf8",
+    );
+    assert.equal(
+      readFileSync(join(appDir, "src/debug/AndroidManifest.xml"), "utf8"),
+      debugManifest,
+    );
+    assert.match(booxManifest, /android:name="\.KeyVaultTestActivity"/);
+    assert.match(
+      booxManifest,
+      /android:allowBackup="false" tools:replace="android:allowBackup"/,
+    );
+    for (const permission of [
+      "ACCESS_WIFI_STATE",
+      "CHANGE_WIFI_STATE",
+      "BLUETOOTH",
+      "DUMP",
+    ]) {
+      assert.ok(
+        booxManifest.includes(
+          `android:name="android.permission.${permission}" tools:node="remove" />`,
+        ),
+      );
+    }
+    const gradle = readFileSync(gradlePath, "utf8");
+    assert.match(
+      gradle,
+      /providers\.environmentVariable\("SHITTY_ANDROID_BOOX_SDK"\)/,
+    );
+    assert.match(
+      gradle,
+      /add\("debugImplementation", "com\.onyx\.android\.sdk:onyxsdk-device:1\.3\.7"\)/,
+    );
+    assert.match(
+      gradle,
+      /tasks\.withType<org\.jetbrains\.kotlin\.gradle\.tasks\.KotlinCompile>\(\)\.configureEach \{\s+if \(name\.endsWith\("DebugKotlin"\)\) incremental = false/,
+    );
     assert.equal(configureGeneratedAndroidProject(untouched), true);
+    assert.equal(readFileSync(gradlePath, "utf8"), gradle);
+    assert.equal(
+      readFileSync(join(appDir, "src/boox/AndroidManifest.xml"), "utf8"),
+      booxManifest,
+    );
+    const otherGradleConfig = "// Local Gradle configuration\n";
+    writeFileSync(
+      gradlePath,
+      gradle.replace("onyxsdk-device:1.3.7", "onyxsdk-device:1.3.6") +
+        otherGradleConfig,
+    );
+    assert.equal(configureGeneratedAndroidProject(untouched), true);
+    assert.equal(readFileSync(gradlePath, "utf8"), gradle + otherGradleConfig);
   } finally {
     rmSync(untouched, { recursive: true, force: true });
   }

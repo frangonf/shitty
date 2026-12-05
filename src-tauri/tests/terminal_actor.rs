@@ -27,6 +27,67 @@ async fn next_frame_ready(actor: &mut TerminalActor) -> TerminalEvent {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn synchronized_output_defers_an_in_flight_frame_until_the_redraw_finishes() {
+    let mut actor = TerminalActor::spawn(20, 4, 100).unwrap();
+    actor
+        .feed(Bytes::from_static(b"\x1b[?1049h"))
+        .await
+        .unwrap();
+    next_frame_ready(&mut actor).await;
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2026h\x1b[1;1Hpartial"))
+        .await
+        .unwrap();
+    let pending = actor.frame();
+    tokio::pin!(pending);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), &mut pending)
+            .await
+            .is_err()
+    );
+
+    actor
+        .feed(Bytes::from_static(b"\x1b[1;1Hcomplete\x1b[?2026l"))
+        .await
+        .unwrap();
+    let frame = tokio::time::timeout(Duration::from_secs(1), &mut pending)
+        .await
+        .unwrap()
+        .unwrap();
+    let snapshot = Snapshot::decode(&frame).unwrap();
+    assert_eq!(snapshot.cells[0].cp, u32::from('c'));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn synchronized_output_recovers_when_the_end_marker_never_arrives() {
+    let mut actor = TerminalActor::spawn(20, 4, 100).unwrap();
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2026hvisible on timeout"))
+        .await
+        .unwrap();
+    assert_eq!(
+        next_event(&mut actor).await,
+        TerminalEvent::ShittyUiRevision
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), actor.next_event())
+            .await
+            .is_err()
+    );
+    next_frame_ready(&mut actor).await;
+    let snapshot = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    assert_eq!(snapshot.cells[0].cp, u32::from('v'));
+
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2026h\x1b[1;1Hnext\x1b[?2026l"))
+        .await
+        .unwrap();
+    next_frame_ready(&mut actor).await;
+    let snapshot = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    assert_eq!(snapshot.cells[0].cp, u32::from('n'));
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn command_reuse_without_bracketed_paste_never_writes_or_clears_the_draft() {
     let mut actor = TerminalActor::spawn(40, 8, 100).unwrap();
 

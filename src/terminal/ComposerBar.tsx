@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+import type { RefreshBounds } from "./booxRefresh";
 import { splitCommandAtCursor } from "./semanticSnapshot";
 
 export type ComposerPhase = "idle" | "editing" | "running";
@@ -9,6 +11,7 @@ export interface ComposerBarProps {
   onFocus: () => void;
   onRun: () => void;
   onStop: () => void;
+  onRefreshRegion?: ((region: RefreshBounds) => void) | undefined;
 }
 
 const PILL =
@@ -28,10 +31,18 @@ export function ComposerBar({
   onFocus,
   onRun,
   onStop,
+  onRefreshRegion,
 }: ComposerBarProps) {
+  const composer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (composer.current)
+      onRefreshRegion?.(composer.current.getBoundingClientRect());
+  }, [phase, command, cursorOffset, onRefreshRegion]);
+
   if (phase === "running") {
     return (
       <div
+        ref={composer}
         className="border-t border-zinc-800 bg-zinc-900 px-2 py-2"
         role="group"
         aria-label="Command composer"
@@ -73,6 +84,7 @@ export function ComposerBar({
 
   return (
     <div
+      ref={composer}
       className="border-t border-zinc-800 bg-zinc-900 px-2 py-2"
       role="group"
       aria-label="Command composer"

@@ -1,10 +1,20 @@
 import { TerminalModeToggle } from "./TerminalModeToggle";
+import { parseAppearance, type AppearancePreference } from "./appearance";
 import type { LayoutOrientation } from "./headerVisibility";
 import {
   parseKeyRowVisibility,
   type KeyRowVisibility,
 } from "./keyRowVisibility";
 import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
+
+export interface BooxRefreshSettings {
+  fastScroll: boolean;
+  regional: boolean;
+  clean: boolean;
+  onFastScroll: (enabled: boolean) => void;
+  onRegional: (enabled: boolean) => void;
+  onClean: (enabled: boolean) => void;
+}
 
 interface TerminalSettingsProps {
   session: {
@@ -16,8 +26,10 @@ interface TerminalSettingsProps {
   } | null;
   defaultView: TerminalViewMode;
   onDefaultView: (view: TerminalViewMode) => void;
-  eInk: boolean;
-  onEInk: (enabled: boolean) => void;
+  appearance: AppearancePreference;
+  onAppearance: (appearance: AppearancePreference) => void;
+  booxRefresh?: BooxRefreshSettings | undefined;
+  onRefreshDisplay?: (() => void) | undefined;
   headerVisible: boolean;
   orientation: LayoutOrientation;
   keyRowVisibility: KeyRowVisibility;
@@ -32,8 +44,10 @@ export function TerminalSettings({
   session,
   defaultView,
   onDefaultView,
-  eInk,
-  onEInk,
+  appearance,
+  onAppearance,
+  booxRefresh,
+  onRefreshDisplay,
   headerVisible,
   orientation,
   keyRowVisibility,
@@ -146,29 +160,69 @@ export function TerminalSettings({
           </select>
         </label>
 
-        <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
-          <div>
-            <p className="text-sm font-medium">E-ink mode</p>
-            <p className="text-xs text-zinc-500">
-              Light, high-contrast display with steady text and controls.
-            </p>
-          </div>
+        <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
+          <span>Appearance</span>
+          <select
+            aria-label="Appearance"
+            className="min-h-10 rounded border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100"
+            value={appearance}
+            onChange={(event) =>
+              onAppearance(parseAppearance(event.currentTarget.value))
+            }
+          >
+            <option value="system">System</option>
+            <option value="dark">Dark</option>
+            <option value="eink">Light (E-ink)</option>
+          </select>
+        </label>
+
+        {booxRefresh && (
+          <>
+            <label className="flex min-h-11 items-center justify-between gap-3 border-t border-zinc-800 py-2 text-sm">
+              Fast refresh while scrolling
+              <input
+                type="checkbox"
+                aria-label="Fast refresh while scrolling"
+                checked={booxRefresh.fastScroll}
+                onChange={(event) =>
+                  booxRefresh.onFastScroll(event.currentTarget.checked)
+                }
+              />
+            </label>
+            <label className="flex min-h-11 items-center justify-between gap-3 border-t border-zinc-800 py-2 text-sm">
+              Regional refresh
+              <input
+                type="checkbox"
+                aria-label="Regional refresh"
+                checked={booxRefresh.regional}
+                onChange={(event) =>
+                  booxRefresh.onRegional(event.currentTarget.checked)
+                }
+              />
+            </label>
+            <label className="flex min-h-11 items-center justify-between gap-3 border-t border-zinc-800 py-2 text-sm">
+              Clean refresh after large redraws
+              <input
+                type="checkbox"
+                aria-label="Clean refresh after large redraws"
+                checked={booxRefresh.clean}
+                onChange={(event) =>
+                  booxRefresh.onClean(event.currentTarget.checked)
+                }
+              />
+            </label>
+          </>
+        )}
+
+        {onRefreshDisplay && (
           <button
             type="button"
-            role="switch"
-            aria-label="E-ink mode"
-            aria-checked={eInk}
-            className={`min-h-10 min-w-16 rounded border px-3 text-sm ${
-              eInk
-                ? "border-amber-500 bg-amber-600 text-zinc-950"
-                : "border-zinc-700 bg-zinc-950 text-zinc-300"
-            }`}
-            onClick={() => onEInk(!eInk)}
+            className="mt-2 min-h-11 w-full rounded border border-zinc-700 px-3 text-sm font-medium text-zinc-200 active:bg-zinc-800"
+            onClick={onRefreshDisplay}
           >
-            {eInk ? "On" : "Off"}
+            Refresh display
           </button>
-        </div>
-
+        )}
         {onOpenSessions && (
           <button
             type="button"
