@@ -46,12 +46,12 @@ local shellcheck = new Step {
 }
 
 local workflowLint = new Step {
-  glob = List(".github/workflows/*.yml", ".github/workflows/*.yaml")
+  glob = List(".github/actionlint.yaml", ".github/workflows/*.yml", ".github/workflows/*.yaml")
   check = "mise run actions:lint"
 }
 
 local workflowAudit = new Step {
-  glob = List(".github/workflows/*.yml", ".github/workflows/*.yaml")
+  glob = List(".github/**/*.yml", ".github/**/*.yaml")
   check = "mise run actions:audit"
 }
 

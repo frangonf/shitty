@@ -308,8 +308,8 @@ description = "Lint GitHub Actions workflows"
 run = "actionlint .github/workflows/*.yml"
 
 [tasks."actions:audit"]
-description = "Audit GitHub Actions workflows with strict zizmor settings"
-run = "zizmor --pedantic --no-ignores .github/workflows"
+description = "Audit GitHub Actions workflows and Dependabot config with strict zizmor settings"
+run = "zizmor --pedantic --no-ignores .github"
 
 [tasks.lint]
 description = "Run all static analysis"

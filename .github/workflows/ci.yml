@@ -15,7 +15,7 @@ concurrency:
 jobs:
   workflow-policy:
     name: Workflow policy
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     env:
       MISE_AUTO_INSTALL: "false"
@@ -47,7 +47,7 @@ jobs:
 
   web:
     name: Web checks (native mise)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
       MISE_AUTO_INSTALL: "false"
@@ -100,7 +100,7 @@ jobs:
 
   rust:
     name: Rust checks (native mise)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
       MISE_AUTO_INSTALL: "false"
@@ -184,7 +184,7 @@ jobs:
         run: mise exec -- mbx cache export --group "$MBX_CACHE_EXPORT_GROUP" "$RUNNER_TEMP/mbx-closure.tar"
 
       - name: Save mbx closure
-        if: steps.export-mbx.outcome == 'success'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.export-mbx.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/mbx-closure.tar

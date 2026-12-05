@@ -2,6 +2,7 @@ packages:
   - .
 
 minimumReleaseAge: 1440
+trustPolicy: no-downgrade
 blockExoticSubdeps: true
 strictPeerDependencies: true
 strictDepBuilds: true
@@ -10,7 +11,6 @@ strictStorePkgContentCheck: true
 preferFrozenLockfile: true
 saveExact: true
 engineStrict: true
-trustLockfile: true
 
 allowBuilds:
   esbuild: true
