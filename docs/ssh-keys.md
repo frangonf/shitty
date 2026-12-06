@@ -6,9 +6,10 @@ Use **Add server** to save a name, host, port and username with password or
 private-key authentication. Passwords and key passphrases are saved only when
 you opt in. **Quick connect** opens the same form for an unsaved login.
 
-**Server bookmarks** save a name, host, port, and username in local app storage.
-They work without an Android screen lock. Opening a bookmark fills in Quick
-Connect, where you supply the SSH password or private key for that connection.
+**Server bookmarks** save a name, host, port, and username in local app
+storage on desktop and Android Tauri builds without requiring an Android
+screen lock. Opening a bookmark fills in **Quick connect**, where you supply
+the SSH password or private key for that connection.
 
 With a saved-servers vault, the app asks Android to unlock it once on startup.
 Use a strong biometric or the device PIN, pattern or password. Once the vault
@@ -32,8 +33,7 @@ See the [saved servers and key management plan](server-key-management.md).
 In the connection form, choose **Private key**, then **Import private-key file**
 or paste the key. Import accepts OpenSSH/PEM private-key envelopes up to 1 MiB;
 Rust parses the actual key before saving or SSH authentication. Public keys are
-not connection credentials. Prefer Ed25519; the existing RSA dependency caveat
-is recorded in [dependency maintenance](dependency-maintenance.md).
+not connection credentials. Prefer Ed25519 (`RUSTSEC-2023-0071` on `rsa` is resolved in `Cargo.lock`; see [dependency maintenance](dependency-maintenance.md)).
 
 For an encrypted key, enter its passphrase. Import alone does not save anything
 in shitty. The original file remains where you selected it; the app neither

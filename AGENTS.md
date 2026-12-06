@@ -13,14 +13,14 @@ mise run install
 mise run hooks:install
 ```
 
-The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Use `mise run verify` before opening a PR. GitHub Actions runs native mise-driven jobs. The Dagger module in `ci/` is a best-effort local runner.
+The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Use `mise run verify` before opening a PR; note that GitHub Actions runs `pnpm audit -r` in `Web checks (native mise)` and `ci:dagger` (not in `mise run verify`), across three required `ubuntu-26.04` jobs (`Workflow policy`, `Web checks (native mise)`, and `Rust checks (native mise)`), using `.github/actionlint.yaml` until `actionlint` includes `ubuntu-26.04` natively. The Dagger module in `ci/` is a best-effort local runner.
 
 ## Development and checks
 
 - `mise run dev` — run the Tauri desktop development shell.
 - `mise run dev:web` — run the React UI in a browser (snapshot demo falls back to the client-side twin).
 - `mise run format` — format frontend, documentation and Rust files.
-- `mise run lint` — run Oxlint, Clippy, shellcheck, actionlint and zizmor.
+- `mise run lint` — run Oxlint, Clippy, shellcheck, `zsh -n`, actionlint and strict `zizmor --pedantic --no-ignores .github`.
 - `mise run typecheck` — type-check the frontend and repository scripts.
 - `mise run test` — run frontend, tooling and Rust tests.
 - `mise run build` — build the frontend and Rust/Tauri crate.
@@ -67,7 +67,7 @@ After changing `shitty_logo.png`, regenerate `src-tauri/icons/` with `mise exec 
 
 ## Product direction
 
-- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until ShittyUI is proven; broader SSH work resumes alongside mosh. The approved narrow exception covers private-key import, Android device-authenticated storage, Rust-generated Ed25519 keys, public-key management/install and saved server profiles with explicitly saved passwords/passphrases. Follow `docs/ssh-keys.md` for shipped behavior and `docs/server-key-management.md` for the unified implementation and UX plan; do not broaden this into transport or session restoration work.
+- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until ShittyUI is proven; broader SSH work resumes alongside mosh. The approved narrow exception covers private-key import, Android device-authenticated vault storage and credential saving, cross-platform `Server bookmarks`, in-app multi-session switching (`Sessions` and Android's `SessionIndicatorService` in `src-tauri/src/session_indicator.rs`, `src-tauri/android/`, and `scripts/android-manifest.ts`), plus planned Rust-generated Ed25519 keys and public-key management/install. Follow `docs/ssh-keys.md` for shipped behavior and `docs/server-key-management.md` for the unified implementation and UX plan; do not broaden this into transport persistence or session restoration work.
 - ShittyUI is the user-facing name and core differentiator: a full-height, conversation-style mobile command workspace with reliable touch/Gboard interaction and addressable, reflowable primary-screen command results. Follow `docs/shitty-ui-conversation.md`; “block” remains an internal implementation term.
 - Zsh is the only active ShittyUI integration for the MVP. Keep the existing Bash integration inactive for future shell selection, and fall back to the untouched login shell when zsh is unavailable.
 - Keep classic Ghostty scrollback as the compatibility path for unsupported or unintegrated shells.
@@ -80,4 +80,4 @@ After changing `shitty_logo.png`, regenerate `src-tauri/icons/` with `mise exec 
 - Alt-screen content is always rendered as a rigid grid and never reflowed. Resizes preserve existing cells, blank newly exposed cells and let the remote application repaint.
 - Keep the single-crate, single-frontend layout until measured needs justify another package.
 - Keep Android end-to-end coverage small. Prefer Rust and React tests for domain behavior, and reserve Maestro for critical installed-app journeys. Maestro stories are written for the pinned Pixel 9 AVD only; use visible text or stable accessibility identifiers, never coordinates or fixed sleeps.
-- Renderer experiments go through named feature flags in `src/terminal/rendererFlags.ts` (`shitty:renderer:*`), never ad-hoc query-param reads in components.
+- Renderer experiments and display modes (such as `eInk` / `shitty:renderer:eInk`) go through named feature flags in `src/terminal/rendererFlags.ts` (`shitty:renderer:*`), never ad-hoc query-param reads in components.

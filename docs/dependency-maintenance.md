@@ -1,6 +1,6 @@
 # Dependency maintenance
 
-Last reviewed: 2026-11-24.
+Last reviewed: 2026-12-06.
 
 Find tool pins in [mise.toml](../mise.toml) and [mise.lock](../mise.lock), Node
 dependencies in the [workspace lockfile](../pnpm-lock.yaml) and Rust dependencies
@@ -8,15 +8,21 @@ in [Cargo.lock](../src-tauri/Cargo.lock).
 
 Use `mise outdated --no-global --bump` for tools and `mise exec -- pnpm outdated -r`
 for the frontend. Update exact pins with `pnpm update -r --latest --save-exact`
-through mise. Keep the workspace's 24-hour release-age delay, strict peers,
+through mise. Keep `pnpm-workspace.yaml`'s 24-hour `minimumReleaseAge`,
+`trustPolicy: no-downgrade`, `blockExoticSubdeps: true`, strict peers,
 build-script approvals and integrity checks enabled. Prefer
 `pnpm audit -r --fix=update` to overrides when compatible releases resolve the
 advisories. No npm overrides or advisory exclusions are currently needed.
 
 The Dagger module is separate from the frontend workspace. Its generated SDK is
 ignored; run `mise exec -- dagger develop -m ci` before typechecking it. Its
-`ci/pnpm-lock.yaml` is committed. When updating it independently, apply the same
-release-age and strict dependency settings as the frontend.
+`ci/pnpm-lock.yaml` is committed; `ci/` has no `pnpm-workspace.yaml` or
+`.npmrc`, so supply-chain settings must be mirrored explicitly when updating `ci/`.
+
+`.github/dependabot.yml` runs weekly grouped `cargo` (`/src-tauri`, minor/patch),
+`npm` (`/`, minor/patch), and `github-actions` updates with a 7-day cooldown,
+alongside GitHub's UI **Grouped security updates**. CI runs on hosted
+`ubuntu-26.04` runners and saves the `mbx` cache only on `main` (`push`) builds.
 
 CI audits the frontend lockfile with `pnpm audit -r`. Rust advisories must also be
 reviewed against `src-tauri/Cargo.lock`; a clean npm audit does not cover Rust.

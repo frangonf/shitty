@@ -68,11 +68,12 @@ Rust; React never derives command lifecycle or parses VT from grid cells.
 - Retain only real Ghostty scrollback and current terminal state. Erased rows,
   menus, spinners and intermediate redraw frames never become fabricated
   ShittyUI history.
-- The ShittyUI/Terminal selector changes presentation only. Rust continues to
+- The ShittyUI/Terminal selector (`Default view` in Settings for new sessions) changes presentation only. Rust continues to
   collect a bounded semantic feed with one mutable editing/running command and
   immutable completed commands, while Terminal exposes Ghostty's complete
   viewport and classic scrollback. Alternate screen always presents the rigid
-  terminal regardless of the selected primary-screen mode.
+  terminal regardless of the selected primary-screen mode. Opt-in **E-ink mode**
+  switches colors and motion via `rendererFlags.ts` (`shitty:renderer:eInk`).
 - The horizontal mode gesture is limited to the header. Do not claim content or
   Android edge gestures needed by terminal scrolling, remote mouse input,
   selection, system navigation or transient system bars.

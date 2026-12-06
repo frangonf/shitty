@@ -18,7 +18,7 @@ connection stack, password manager framework or hardware SSH signer.
 
 ## Before Saved servers
 
-[SSH keys](ssh-keys.md) describes the shipped behavior from PR #20:
+[SSH keys](ssh-keys.md) described the initial import-only shipped behavior from PR #20 (later updated for Saved servers and Server bookmarks):
 
 - Import or paste a private key; optionally save it on Android 11+.
 - Each saved key has its own device-authenticated Keystore wrapping key.
@@ -40,16 +40,15 @@ usernames encrypted too; show the list only after unlock.
 On startup, show **Unlock saved servers** and start the system prompt once
 when a vault exists and the activity is ready. Cancellation leaves a stable
 locked screen with **Unlock** and **Quick connect**, not a prompt loop. An
-empty installation opens the existing connection form with **Add server** and
-**Keys** entry points; do not ask for authentication just to open an empty app.
+empty installation opens the existing connection form with **Add server**,
+**Server bookmarks**, and planned **Keys** entry points; do not ask for authentication just to open an empty app.
 
 A successful unlock authorizes access to the whole vault for this app run, not
 one key or one destination. The prompt must say **Unlock saved servers**, not
 pretend to authorize a particular SSH connection. Do not reuse a Keystore
 N-second authorization window or an authentication-success boolean.
 
-Keep the vault unlocked across normal app switching and disconnects. Clear
-native unlock material on **Lock saved servers**, screen lock, activity
+Keep the vault unlocked across normal app switching and disconnects. Native unlock material clears on **Lock** (**Lock saved servers** in the spec), screen lock, activity
 destruction or process death. Detect screen lock through Android lifecycle and
 lock-state handling, and recheck lock state before secret use. Test task removal
 and reopening rather than assuming every swipe-away produces a callback.
@@ -118,8 +117,10 @@ the server accepts the key. Public-key copy remains available for manual setup.
 
 ## Connection UX
 
-The disconnected home screen becomes **Servers**, with **Add server**, **Keys**,
-**Quick connect** and **Lock saved servers**. Keep a plain list, not folders,
+The disconnected home screen presents **Saved servers** with **Add server**,
+**Server bookmarks**, **Quick connect**, **Lock** (and **Credential saved.
+Forget credential** when editing a saved secret), plus planned **Keys**
+actions. Keep a plain list, not folders,
 tags, favorites or a dashboard. Each row shows name, `user@host:port` and its
 authentication method. Tapping the row connects; a separate accessible control
 opens edit/delete. Keep terminal presentation and Gboard behavior unchanged.
@@ -238,8 +239,7 @@ disabled. There is no recovery password or cloud service in this slice.
 Update [SSH keys](ssh-keys.md) as each behavior ships. Completion means both
 password and key profiles work after one vault unlock, private material never
 returns to React, old saved keys survive migration, and new/changed host keys
-still require explicit verification. Do not mark these complete on this
-planning branch before implementation and device proof.
+still require explicit verification. Mark key-generation and remote-installation tasks complete only after implementation and device proof.
 
 ## Not in this slice
 
