@@ -2,15 +2,17 @@
 
 **Status:** Live VT block implemented; combined Motorola/Gboard acceptance pending
 **Date:** 2026-09-16
-**Updated:** 2026-09-20
+**Updated:** 2026-12-06
 **Scope:** Integrated zsh primary-screen sessions on mobile
 
 ## Summary
 
 ShittyUI presents an integrated primary-screen shell as a full-height,
 conversation-style workspace. Commands are user messages, command output is a
-streaming response, and the current shell prompt is the composer at the end of
-the feed. The user does not see the terminal Canvas while ShittyUI is the
+streaming response, the in-feed live shell prompt mirrors the shell buffer and
+grows for multiline editing, and the permanently docked single-line
+`ComposerBar` above `KeyBar` provides tap-to-focus alongside **Run command**
+(`↑`) and **Stop command** (`■`). The user does not see the terminal Canvas while ShittyUI is the
 presented primary-screen mode.
 
 Ghostty remains the terminal authority. Rust continues to receive every host
@@ -435,8 +437,8 @@ The composer is a read-only semantic mirror of the remote zsh line editor:
 - the terminal key bar's Right Arrow preserves zsh's native suggestion
   acceptance behavior;
 - keyboard Enter inserts a literal newline through a private zsh ZLE widget;
-- the bottom-right Send button always submits zsh's current buffer with shell
-  Enter and never accepts dimmed text implicitly.
+- the docked `ComposerBar` **Run command** (`↑`) button always submits zsh's current buffer with shell
+  Enter (never accepting dimmed text implicitly), switching to **Stop command** (`■`) while running.
 
 Those composer rules apply only while the active block is editing. During a
 running interactive block, text and keys target the remote application. Plain
@@ -471,9 +473,8 @@ append after whitespace); it never sends Enter.
 The multiline composer remains shell-owned. The integration binds Alt+Enter to
 a ZLE widget that appends `\n` to `LBUFFER` and emits only a bounded semantic
 line count, never command text. This lets Rust separate literal buffer lines
-from completion rows. The composer grows with those lines, keeps its Send
-button bottom-aligned and reserves enough scroll margin to remain above the
-terminal key bar.
+from completion rows. The in-feed live prompt card grows with those lines while
+keeping scroll margin above the docked `ComposerBar` and terminal key bar.
 
 ## Feed scrolling and navigation
 
@@ -513,10 +514,10 @@ Every completed command provides touch-sized actions for:
 - edit a single-line, untruncated command at the live prompt.
 
 Copy formatting is deterministic and tested for Unicode, multiline commands,
-blank lines and truncation markers. Editing a previous command inserts it into
-the remote prompt without appending Enter and without automatic execution.
-Behavior when the remote prompt already contains text must be explicit before
-reuse ships.
+blank lines and truncation markers. Editing a previous command (`clearDraft`)
+sends `Ctrl-U` to kill any existing prompt buffer into zsh's kill ring (so
+`Ctrl-Y` can restore it) before pasting the reused single-line command without
+Enter.
 
 ## Bounds and security
 

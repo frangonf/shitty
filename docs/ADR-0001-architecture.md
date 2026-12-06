@@ -2,7 +2,7 @@
 
 **Status:** Accepted (supersedes the Alacritty-first draft)
 **Date:** 2026-09-15
-**Updated:** 2026-09-20
+**Updated:** 2026-12-06
 
 ## Context
 
@@ -116,8 +116,10 @@ pinned x86_64 Android emulator and the physical ARM64 target.
     bar, permit transient system-swipe reveal and reapply the policy after focus
     changes. Navigation bars and the IME remain system-owned.
 13. **Keep one frontend and one Rust crate.** Split only after measured need.
-    Native agent semantics, Kitty images, mosh, further SSH product work and
-    multi-session UI remain post-MVP. Generic VT rendering of an agent TUI is
+    Native agent semantics, Kitty images, mosh and further SSH transport work
+    remain post-MVP (in-app switching between live sessions via **Sessions**
+    and Android's active-session indicator service are implemented; session
+    persistence and reconnection remain post-MVP). Generic VT rendering of an agent TUI is
     terminal compatibility, not native agent integration.
 
 ## Security boundaries
@@ -128,10 +130,11 @@ pinned x86_64 Android emulator and the physical ARM64 target.
   keys use Android Keystore auth-per-use encryption; React receives only saved
   metadata, and native unlock is available only through Rust's connection path.
   Credentials are never logged and are zeroized where practical. See
-  [SSH key storage](ssh-keys.md). The approved
-  [saved-server/key-management plan](server-key-management.md) will replace
-  per-key unlock with one native vault unlock and explicit opt-in password and
-  passphrase saving. That policy change and migration are not implemented yet.
+  [SSH key storage](ssh-keys.md). The
+  [saved-server/key-management plan](server-key-management.md) implemented the
+  single native vault (`ServerVault`), opt-in saved passwords and passphrases,
+  legacy key migration, and lock-free `Server bookmarks`; generated Ed25519 keys
+  and remote key installation remain planned.
 - Clipboard writes from remote hosts are denied by default.
 - Terminal and transport queues are bounded to preserve backpressure.
 - The webview has an explicit content security policy; remote title and cwd
@@ -168,8 +171,11 @@ pinned x86_64 Android emulator and the physical ARM64 target.
   scrollback, shell bootstrap, OSC 133 lifecycle, the full-height ShittyUI
   conversation workspace and a live primary-screen HTML VT surface proven with
   regular-mode Pi.
-- **Approved parallel slice:** saved server profiles, generated Ed25519 keys,
-  public-key management/install and a device-authenticated credential vault;
-  follow [the unified plan](server-key-management.md).
+- **Implemented parallel slice (vault & bookmarks):** device-authenticated saved
+  server profiles, opt-in saved passwords/passphrases, legacy key migration,
+  and lock-free `Server bookmarks`; generated Ed25519 keys and remote
+  public-key installation remain planned in [the unified plan](server-key-management.md).
+- **Implemented parallel slice (sessions):** in-app **Sessions** switcher and
+  Android active-session indicator notification.
 - **Post-MVP:** widgets, native agent semantics, Kitty images, persistent zmx
-  session UX, mosh, further SSH connection work and multi-session UX.
+  session UX, mosh and further SSH transport/reconnection work.

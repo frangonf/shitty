@@ -30,7 +30,9 @@ coordinates, and cursor-hidden frames reflow one line per terminal row.
 Alternate-screen apps and sessions without shell integration use the classic
 grid.
 
-You can switch between live SSH sessions and [save server profiles on Android](docs/ssh-keys.md).
+You can switch between live SSH sessions, toggle **E-ink mode** or choose a
+**Default view** in **Settings**, and
+[save server profiles on Android or server bookmarks on desktop and Android](docs/ssh-keys.md).
 See the [roadmap](docs/roadmap.md) for MVP acceptance and deferred transport work.
 
 ## Run locally
@@ -52,9 +54,9 @@ For Android, run `mise run android:init` once before using an emulator or phone.
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for development commands and repo conventions. GitHub Actions runs CI. Dagger is a local runner. `mise run verify` checks formatting, lints, type-checks, tests and builds the project.
+See [AGENTS.md](AGENTS.md) for development commands and repo conventions. GitHub Actions runs native `ubuntu-26.04` CI checks (including `pnpm audit -r`). Dagger is a local runner. `mise run verify` checks formatting, lints, type-checks, tests and builds the project.
 
-[Issues](https://github.com/frangonf/shitty/issues) and pull requests are welcome.
+[Issues](https://github.com/frangonf/shitty/issues) are welcome (pull requests are currently restricted to collaborators; report security issues privately via GitHub Security Advisories).
 
 ## License
 

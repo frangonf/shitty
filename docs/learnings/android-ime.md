@@ -24,6 +24,9 @@ better in isolated cases, but did not correct the terminal or remote PTY size.
   the gear that appears when the key row is hidden. When both bars are hidden,
   the gear stays in the top-right corner. Android's system status bar follows
   the native activity policy.
+- **Settings → Default view** chooses whether new sessions open in
+  **Terminal** or **ShittyUI**, and **Settings → E-ink mode** enables a light,
+  high-contrast display with steady controls.
 
 ## Tauri and input
 
