@@ -72,8 +72,11 @@ Rust; React never derives command lifecycle or parses VT from grid cells.
   collect a bounded semantic feed with one mutable editing/running command and
   immutable completed commands, while Terminal exposes Ghostty's complete
   viewport and classic scrollback. Alternate screen always presents the rigid
-  terminal regardless of the selected primary-screen mode. Opt-in **E-ink mode**
-  switches colors and motion via `rendererFlags.ts` (`shitty:renderer:eInk`).
+  terminal regardless of the selected primary-screen mode. **Appearance**
+  offers System, Dark and Light; **E-ink** is a fourth, light high-contrast
+  choice shown only when the native BOOX check succeeds. All of them persist
+  through `shitty:renderer:eInk` and stay independent of the BOOX refresh
+  trials.
 - The horizontal mode gesture is limited to the header. Do not claim content or
   Android edge gestures needed by terminal scrolling, remote mouse input,
   selection, system navigation or transient system bars.
@@ -105,7 +108,7 @@ Rust; React never derives command lifecycle or parses VT from grid cells.
 ## Android IME sizing
 
 - Android requests `windowSoftInputMode="adjustResize"` for inset delivery.
-  The activity keeps the WebView inside the status bar and display cutout
+  The activity keeps the WebView inside the system bar and display cutout
   insets and applies the animated bottom IME inset. It passes the remaining
   insets to the WebView. The header stays below the system bar while the grid,
   accessory bar and hidden input resize as one layout.
