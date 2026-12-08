@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -34,8 +35,10 @@ import { getRendererFlag, RENDERER_FLAGS } from "./terminal/rendererFlags";
 import {
   parseAppearance,
   readSystemLightTheme,
+  resolveTheme,
   subscribeToSystemTheme,
   type AppearancePreference,
+  type TerminalTheme,
 } from "./terminal/appearance";
 import { useBooxRefresh, useCleanDisplayRefresh } from "./terminal/booxRefresh";
 import { newlineInputForShittyUi } from "./terminal/shittyUiInput";
@@ -206,13 +209,16 @@ function App() {
     subscribeToSystemTheme,
     readSystemLightTheme,
   );
-  const eInk =
-    appearance === "eink" || (appearance === "system" && systemLight);
+  const theme = resolveTheme(appearance, systemLight);
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.toggleAttribute("data-eink", eInk);
-    return () => root.removeAttribute("data-eink");
-  }, [eInk]);
+    root.toggleAttribute("data-eink", theme === "eink");
+    root.toggleAttribute("data-light", theme === "light");
+    return () => {
+      root.removeAttribute("data-eink");
+      root.removeAttribute("data-light");
+    };
+  }, [theme]);
   useEffect(() => {
     try {
       window.localStorage.setItem(
@@ -470,7 +476,7 @@ function App() {
       connecting={connecting}
       defaultView={defaultView}
       onDefaultView={setDefaultView}
-      eInk={eInk}
+      theme={theme}
       appearance={appearance}
       onAppearance={setAppearance}
       booxRefresh={{
@@ -526,7 +532,7 @@ interface TerminalWorkspaceProps {
   connecting: boolean;
   defaultView: TerminalViewMode;
   onDefaultView: (view: TerminalViewMode) => void;
-  eInk: boolean;
+  theme: TerminalTheme;
   appearance: AppearancePreference;
   onAppearance: (appearance: AppearancePreference) => void;
   booxRefresh: BooxRefreshSettings;
@@ -548,7 +554,7 @@ function TerminalWorkspace({
   connecting,
   defaultView,
   onDefaultView,
-  eInk,
+  theme,
   appearance,
   onAppearance,
   booxRefresh,
@@ -570,6 +576,8 @@ function TerminalWorkspace({
   const session = liveSession?.state ?? initialSessionState;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [displayRefreshAvailable, setDisplayRefreshAvailable] = useState(false);
+  const eInkPreview = useMemo(() => getRendererFlag("eInkPreview"), []);
+  const eInkAvailable = displayRefreshAvailable || eInkPreview;
   const refreshingDisplay = useRef(false);
   const [integrationWaitElapsed, setIntegrationWaitElapsed] = useState(false);
   const [layoutOrientation, setLayoutOrientation] = useState(
@@ -689,8 +697,9 @@ function TerminalWorkspace({
   useCleanDisplayRefresh(refreshAvailable && clean, snapshot, uiSnapshot);
 
   useEffect(() => {
-    if ((!settingsOpen && !fastScroll && !regional && !clean) || !isTauri())
-      return;
+    // Resolve at startup so the Appearance label is already correct when the
+    // settings sheet opens.
+    if (!isTauri()) return;
     let active = true;
     void invoke<boolean>("display_refresh_available")
       .catch(() => false)
@@ -1304,7 +1313,7 @@ function TerminalWorkspace({
         <TerminalView
           snapshot={snapshot}
           inactive={connected && feedPresented}
-          eInk={eInk}
+          theme={theme}
           onGridSize={onGridSize}
           onFocusInput={() => terminalInput.current?.focus()}
           onMouse={sendMouse}
@@ -1322,7 +1331,7 @@ function TerminalWorkspace({
             <ConversationFeed
               ref={feed}
               snapshot={uiSnapshot}
-              eInk={eInk}
+              theme={theme}
               liveVtFrame={liveVtFrame}
               cellWidth={gridDimensions.cellWidth}
               cellHeight={gridDimensions.cellHeight}
@@ -1417,9 +1426,12 @@ function TerminalWorkspace({
           onDefaultView={onDefaultView}
           appearance={appearance}
           onAppearance={onAppearance}
+          eInkHardware={eInkAvailable}
           booxRefresh={displayRefreshAvailable ? booxRefresh : undefined}
           onRefreshDisplay={
-            eInk && displayRefreshAvailable ? refreshDisplay : undefined
+            theme === "eink" && displayRefreshAvailable
+              ? refreshDisplay
+              : undefined
           }
           session={
             connected

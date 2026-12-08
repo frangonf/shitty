@@ -91,6 +91,18 @@ function mockSystemTheme(light: boolean) {
 const documentUsesEInk = () =>
   document.documentElement.hasAttribute("data-eink");
 
+const documentUsesLight = () =>
+  document.documentElement.hasAttribute("data-light");
+
+function mockDisplayRefresh(available: boolean) {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "display_refresh_available"
+      ? Promise.resolve(available)
+      : fallback(command, args, options),
+  );
+}
+
 async function restartApp() {
   act(() => root.render(null));
   await act(() => Promise.resolve(root.render(<App />)));
@@ -167,56 +179,91 @@ it("starts in Terminal and remembers the default view for new connections", asyn
 });
 
 it("defaults to dark without a system preference and follows system theme changes", async () => {
-  expect(documentUsesEInk()).toBe(false);
+  expect(documentUsesLight()).toBe(false);
   const setSystemLight = mockSystemTheme(true);
   await restartApp();
-  expect(documentUsesEInk()).toBe(true);
+  expect(documentUsesLight()).toBe(true);
+  expect(documentUsesEInk()).toBe(false);
   act(() => settings().click());
   expect(appearance().value).toBe("system");
   setSystemLight(false);
-  expect(documentUsesEInk()).toBe(false);
+  expect(documentUsesLight()).toBe(false);
   setSystemLight(true);
-  expect(documentUsesEInk()).toBe(true);
+  expect(documentUsesLight()).toBe(true);
 });
 
 it("uses System for a previous default and retains a previous E-ink opt-in", async () => {
+  mockDisplayRefresh(true);
   mockSystemTheme(true);
   localStorage.setItem("shitty:renderer:eInk", "0");
   await restartApp();
   act(() => settings().click());
   expect(appearance().value).toBe("system");
-  expect(documentUsesEInk()).toBe(true);
+  expect(documentUsesLight()).toBe(true);
+  expect(documentUsesEInk()).toBe(false);
 
   mockSystemTheme(false);
   localStorage.setItem("shitty:renderer:eInk", "1");
   await restartApp();
   act(() => settings().click());
-  expect(appearance().value).toBe("eink");
+  await act(() => vi.waitFor(() => expect(appearance().value).toBe("eink")));
   expect(documentUsesEInk()).toBe(true);
 });
 
-it("remembers explicit dark and E-ink choices and can return to System", async () => {
+it("remembers dark, light and E-ink choices and can return to System", async () => {
   const setSystemLight = mockSystemTheme(true);
+  mockDisplayRefresh(true);
   await restartApp();
   act(() => settings().click());
   act(() => changeAppearance("dark"));
   expect(documentUsesEInk()).toBe(false);
+  expect(documentUsesLight()).toBe(false);
   await restartApp();
   act(() => settings().click());
   expect(appearance().value).toBe("dark");
-  expect(documentUsesEInk()).toBe(false);
 
   setSystemLight(false);
+  act(() => changeAppearance("light"));
+  expect(documentUsesLight()).toBe(true);
+  expect(documentUsesEInk()).toBe(false);
+  await restartApp();
+  act(() => settings().click());
+  expect(appearance().value).toBe("light");
+
+  await act(() =>
+    vi.waitFor(() =>
+      expect([...appearance().options].map((option) => option.value)).toContain(
+        "eink",
+      ),
+    ),
+  );
   act(() => changeAppearance("eink"));
   expect(documentUsesEInk()).toBe(true);
   await restartApp();
   act(() => settings().click());
-  expect(appearance().value).toBe("eink");
-  expect(documentUsesEInk()).toBe(true);
+  await act(() => vi.waitFor(() => expect(appearance().value).toBe("eink")));
   act(() => changeAppearance("system"));
   expect(documentUsesEInk()).toBe(false);
   setSystemLight(true);
-  expect(documentUsesEInk()).toBe(true);
+  expect(documentUsesLight()).toBe(true);
+});
+
+it("offers the E-ink appearance only when native display support is available", async () => {
+  const values = () => [...appearance().options].map((option) => option.value);
+
+  mockDisplayRefresh(false);
+  await restartApp();
+  act(() => settings().click());
+  expect(values()).toEqual(["system", "dark", "light"]);
+
+  mockDisplayRefresh(true);
+  await restartApp();
+  act(() => settings().click());
+  await act(() =>
+    vi.waitFor(() =>
+      expect(values()).toEqual(["system", "dark", "light", "eink"]),
+    ),
+  );
 });
 
 it("requests a display refresh from the E-ink settings after closing the sheet", async () => {

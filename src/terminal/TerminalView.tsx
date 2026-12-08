@@ -7,6 +7,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 
+import type { TerminalTheme } from "./appearance";
 import { getRendererFlag } from "./rendererFlags";
 import {
   fitGrid,
@@ -40,7 +41,7 @@ interface TerminalViewProps {
    * hidden and non-interactive so the feed owns the content area.
    */
   inactive?: boolean;
-  eInk?: boolean;
+  theme?: TerminalTheme;
   onGridSize?: (
     size: GridSize & { cellWidth: number; cellHeight: number },
   ) => void;
@@ -53,7 +54,7 @@ interface TerminalViewProps {
 export function TerminalView({
   snapshot,
   inactive = false,
-  eInk = false,
+  theme = "dark",
   onGridSize,
   onFocusInput,
   onMouse,
@@ -65,7 +66,7 @@ export function TerminalView({
   const paintedSnapshot = useRef<Snapshot | null>(null);
   const lastGrid = useRef("");
   const paintedFontRevision = useRef(0);
-  const paintedEInk = useRef(eInk);
+  const paintedTheme = useRef(theme);
   const pendingMotion = useRef<MouseInput | null>(null);
   const motionFrame = useRef(0);
   const pendingScrollRows = useRef(0);
@@ -171,9 +172,9 @@ export function TerminalView({
     const resized =
       canvas.width !== backingWidth || canvas.height !== backingHeight;
     const fontChanged = paintedFontRevision.current !== fontRevision;
-    const paletteChanged = paintedEInk.current !== eInk;
+    const paletteChanged = paintedTheme.current !== theme;
     paintedFontRevision.current = fontRevision;
-    paintedEInk.current = eInk;
+    paintedTheme.current = theme;
     if (resized) {
       canvas.width = backingWidth;
       canvas.height = backingHeight;
@@ -195,7 +196,15 @@ export function TerminalView({
     const skippedFrame =
       previous !== null && snapshot.sequence > previous.sequence + 1;
     const repaintAll = resized || fontChanged || paletteChanged || skippedFrame;
-    paintGrid(context, snapshot, metrics, repaintAll, 0, eInk, cursorRepairRow);
+    paintGrid(
+      context,
+      snapshot,
+      metrics,
+      repaintAll,
+      0,
+      theme,
+      cursorRepairRow,
+    );
     if (onRefreshRegion && !inactive && !repaintAll && !snapshot.fullDamage) {
       let first = snapshot.rows;
       let last = -1;
@@ -232,7 +241,7 @@ export function TerminalView({
         ).toFixed(1)}ms`,
       );
     }
-  }, [snapshot, debugPaint, eInk, fontRevision, inactive, onRefreshRegion]);
+  }, [snapshot, debugPaint, theme, fontRevision, inactive, onRefreshRegion]);
 
   const mouseInput = (
     event: ReactPointerEvent<HTMLCanvasElement>,

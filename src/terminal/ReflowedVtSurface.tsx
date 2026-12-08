@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 
+import type { TerminalTheme } from "./appearance";
 import type { LiveVtFrame } from "./LiveVtSurface";
 import { reflowLiveVtLines } from "./liveVtModel";
 import { RendererMetrics } from "./renderMetrics";
@@ -9,7 +10,7 @@ import { runColoring, terminalPalette } from "./vtStyles";
 interface ReflowedVtSurfaceProps {
   frame: LiveVtFrame;
   metrics: RendererMetrics;
-  eInk: boolean;
+  theme: TerminalTheme;
   /** Terminal cell height, so a full screen reflows into the same space. */
   lineHeight: number;
   /** Terminal cell width, so reflowed rows keep the grid's column pitch. */
@@ -26,7 +27,7 @@ interface ReflowedVtSurfaceProps {
 export function ReflowedVtSurface({
   frame,
   metrics,
-  eInk,
+  theme,
   lineHeight,
   cellWidth,
 }: ReflowedVtSurfaceProps) {
@@ -82,7 +83,7 @@ export function ReflowedVtSurface({
   if (model.altScreen) return null;
 
   const lines = reflowLiveVtLines(model);
-  const palette = terminalPalette(model.defaultFg, model.defaultBg, eInk);
+  const palette = terminalPalette(model.defaultFg, model.defaultBg, theme);
   return (
     <div
       ref={observeCommit}

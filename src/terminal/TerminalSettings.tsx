@@ -28,6 +28,7 @@ interface TerminalSettingsProps {
   onDefaultView: (view: TerminalViewMode) => void;
   appearance: AppearancePreference;
   onAppearance: (appearance: AppearancePreference) => void;
+  eInkHardware?: boolean | undefined;
   booxRefresh?: BooxRefreshSettings | undefined;
   onRefreshDisplay?: (() => void) | undefined;
   headerVisible: boolean;
@@ -46,6 +47,7 @@ export function TerminalSettings({
   onDefaultView,
   appearance,
   onAppearance,
+  eInkHardware = false,
   booxRefresh,
   onRefreshDisplay,
   headerVisible,
@@ -172,7 +174,10 @@ export function TerminalSettings({
           >
             <option value="system">System</option>
             <option value="dark">Dark</option>
-            <option value="eink">Light (E-ink)</option>
+            <option value="light">Light</option>
+            {eInkHardware || appearance === "eink" ? (
+              <option value="eink">E-ink</option>
+            ) : null}
           </select>
         </label>
 

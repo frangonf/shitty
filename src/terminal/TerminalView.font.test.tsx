@@ -120,7 +120,7 @@ describe("terminal font readiness", () => {
       expect(colors[0]).toBe("rgb(10, 10, 10)");
       colors.length = 0;
 
-      act(() => root.render(<TerminalView snapshot={snapshot} eInk />));
+      act(() => root.render(<TerminalView snapshot={snapshot} theme="eink" />));
       expect(colors[0]).toBe("rgb(255, 255, 255)");
       colors.length = 0;
 
@@ -160,10 +160,12 @@ describe("terminal font readiness", () => {
     const root = createRoot(document.createElement("div"));
     try {
       await act(() =>
-        Promise.resolve(root.render(<TerminalView snapshot={visible} eInk />)),
+        Promise.resolve(
+          root.render(<TerminalView snapshot={visible} theme="eink" />),
+        ),
       );
       fillRect.mockClear();
-      act(() => root.render(<TerminalView snapshot={hidden} eInk />));
+      act(() => root.render(<TerminalView snapshot={hidden} theme="eink" />));
       expect(fillRect).toHaveBeenCalledTimes(1);
       expect(fillRect).toHaveBeenCalledWith(0, 380, 432, 20);
     } finally {

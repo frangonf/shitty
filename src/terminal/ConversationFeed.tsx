@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 
+import type { TerminalTheme } from "./appearance";
 import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
 import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
 import { ReflowedVtSurface } from "./ReflowedVtSurface";
@@ -34,7 +35,7 @@ export interface ConversationFeedHandle {
 
 interface ConversationFeedProps {
   snapshot: ShittyUiSnapshot | null;
-  eInk?: boolean;
+  theme?: TerminalTheme;
   liveVtFrame: LiveVtFrame | null;
   cellWidth: number;
   cellHeight: number;
@@ -59,7 +60,7 @@ export const ConversationFeed = forwardRef<
 >(function ConversationFeed(
   {
     snapshot,
-    eInk = false,
+    theme = "dark",
     liveVtFrame,
     cellWidth,
     cellHeight,
@@ -339,7 +340,7 @@ export const ConversationFeed = forwardRef<
                 copied={copied}
                 canReuseCommand={canReuseCommand}
                 liveVtFrame={liveVtFrame}
-                eInk={eInk}
+                theme={theme}
                 cellWidth={cellWidth}
                 cellHeight={cellHeight}
                 rendererMetrics={rendererMetrics}
@@ -392,7 +393,7 @@ function CommandCard({
   copied,
   canReuseCommand,
   liveVtFrame,
-  eInk,
+  theme,
   cellWidth,
   cellHeight,
   rendererMetrics,
@@ -410,7 +411,7 @@ function CommandCard({
   copied: string | null;
   canReuseCommand: boolean;
   liveVtFrame: LiveVtFrame | null;
-  eInk: boolean;
+  theme: TerminalTheme;
   cellWidth: number;
   cellHeight: number;
   rendererMetrics: RendererMetrics;
@@ -626,7 +627,7 @@ function CommandCard({
           metrics={rendererMetrics}
           lineHeight={cellHeight}
           cellWidth={cellWidth}
-          eInk={eInk}
+          theme={theme}
         />
       )}
 
@@ -636,7 +637,7 @@ function CommandCard({
           cellWidth={cellWidth}
           cellHeight={cellHeight}
           metrics={rendererMetrics}
-          eInk={eInk}
+          theme={theme}
           onFocusInput={onFocusLiveOutput}
         />
       )}
