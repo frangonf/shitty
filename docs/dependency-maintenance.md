@@ -58,9 +58,8 @@ pinned Android emulator.
   `@tauri-apps/api` and the `tauri` crate on the same minor version; the Tauri
   CLI enforces it and `pnpm check:tauri` fails CI first.
 
-Cargo also retains upstream constraints on `generic-array` from `crypto-common`
-and on the TOML dependency family from `proc-macro-crate`. Updating these requires
-upstream changes.
+Cargo also retains upstream constraints on the TOML dependency family from
+`proc-macro-crate`. Updating it requires upstream changes.
 
 ## November 6, 2026 refresh
 
@@ -108,11 +107,10 @@ compatibility deprecation warnings; no warning suppressions were added.
 
 ## Remaining upstream Rust advisories
 
-| Dependency         | Finding                                                                                                                                 | Constraint and revisit trigger                                                                                        |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `glib`             | [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html), also GHSA-wrw7-89jp-8q8g. Unsound string-variant iteration. | Tauri's Linux GTK3 stack requires the affected GLib line. Revisit on a compatible backport or upstream GTK migration. |
-| `chrono`           | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html). Unmaintained.                                               | A transitive dependency of `russh-util` in the cross-platform lockfile. Revisit when upstream migrates.               |
-| `proc-macro-error` | [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370.html). Unmaintained.                                               | A build-time dependency of the GTK3 macro stack. Revisit with an upstream macro-stack migration.                      |
+| Dependency | Finding                                                                                                                                 | Constraint and revisit trigger                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `glib`     | [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html), also GHSA-wrw7-89jp-8q8g. Unsound string-variant iteration. | Tauri's Linux GTK3 stack requires the affected GLib line. Revisit on a compatible backport or upstream GTK migration. |
+| `chrono`   | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html). Unmaintained.                                               | A transitive dependency of `russh-util` in the cross-platform lockfile. Revisit when upstream migrates.               |
 
 Keep the advisories visible until upstream provides compatible fixes or changes
 its dependency requirements.
