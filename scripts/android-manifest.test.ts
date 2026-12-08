@@ -217,10 +217,12 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
       );
     }
     const gradle = readFileSync(gradlePath, "utf8");
+    assert.match(gradle, /java\.srcDir\("src\/boox\/java"\)/);
     assert.match(
       gradle,
-      /providers\.environmentVariable\("SHITTY_ANDROID_BOOX_SDK"\)/,
+      /manifest\.srcFile\("src\/boox\/AndroidManifest\.xml"\)/,
     );
+    assert.doesNotMatch(gradle, /SHITTY_ANDROID_BOOX_SDK|src\/standard/);
     assert.match(
       gradle,
       /add\("debugImplementation", "com\.onyx\.android\.sdk:onyxsdk-device:1\.3\.7"\)/,

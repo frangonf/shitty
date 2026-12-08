@@ -28,11 +28,12 @@ internal object BooxDisplay {
         return true
     }
 
-    fun enterFastScroll(): Boolean = EpdController.applyTransientUpdate(UpdateMode.ANIMATION_QUALITY)
+    fun enterFastScroll(): Boolean = available && EpdController.applyTransientUpdate(UpdateMode.ANIMATION_QUALITY)
 
-    fun leaveFastScroll(): Boolean = Device.currentDevice().clearTransientUpdate(false)
+    fun leaveFastScroll(): Boolean = !available || Device.currentDevice().clearTransientUpdate(false)
 
     fun refreshRegion(webView: WebView, region: Rect) {
+        if (!available) return
         EpdController.refreshScreenRegion(
             webView, region.left, region.top, region.width(), region.height(), UpdateMode.GU,
         )

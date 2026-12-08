@@ -350,27 +350,26 @@ const BOOX_ANDROID_GRADLE_BLOCK =
   /\n\/\/ BEGIN ShittyUI BOOX trial\n[\s\S]*?\/\/ END ShittyUI BOOX trial\n/u;
 const BOOX_ANDROID_GRADLE = `
 // BEGIN ShittyUI BOOX trial
-val shittyBooxSdk = providers.environmentVariable("SHITTY_ANDROID_BOOX_SDK").orNull == "1"
+// One debug build: the Onyx SDK is always compiled in and gated at runtime by
+// BooxCompatibility.isBooxManufacturer, so other devices never call it.
 android.sourceSets.named("debug") {
-    java.srcDir(if (shittyBooxSdk) "src/boox/java" else "src/standard/java")
-    if (shittyBooxSdk) manifest.srcFile("src/boox/AndroidManifest.xml")
+    java.srcDir("src/boox/java")
+    manifest.srcFile("src/boox/AndroidManifest.xml")
 }
-// Compile app debug Kotlin together so switching source sets keeps the JNI-loaded plugin in DEX.
+// Compile app debug Kotlin together so a regenerated source set keeps the JNI-loaded plugin in DEX.
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     if (name.endsWith("DebugKotlin")) incremental = false
 }
-if (shittyBooxSdk) {
-    repositories {
-        exclusiveContent {
-            forRepository {
-                maven { url = uri("https://repo.boox.com/repository/maven-public/") }
-            }
-            filter { includeModule("com.onyx.android.sdk", "onyxsdk-device") }
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven { url = uri("https://repo.boox.com/repository/maven-public/") }
         }
+        filter { includeModule("com.onyx.android.sdk", "onyxsdk-device") }
     }
-    dependencies {
-        add("debugImplementation", "com.onyx.android.sdk:onyxsdk-device:1.3.7")
-    }
+}
+dependencies {
+    add("debugImplementation", "com.onyx.android.sdk:onyxsdk-device:1.3.7")
 }
 // END ShittyUI BOOX trial
 `;
