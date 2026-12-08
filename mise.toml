@@ -317,6 +317,7 @@ run = """
 mise run lint:web
 mise run lint:rust
 mise run lint:bootstrap
+mise run check:tauri
 mise run actions:lint
 mise run actions:audit
 """
@@ -325,6 +326,10 @@ mise run actions:audit
 alias = "tc"
 description = "Type-check the React frontend"
 run = "pnpm typecheck"
+
+[tasks."check:tauri"]
+description = "Verify @tauri-apps/api and the tauri crate share a major.minor version"
+run = "pnpm check:tauri"
 
 [tasks."test:web"]
 description = "Run frontend unit tests"

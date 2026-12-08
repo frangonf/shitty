@@ -10,6 +10,7 @@
     "dev:web": "vite",
     "build": "pnpm build:web",
     "build:web": "tsc -b && vite build",
+    "check:tauri": "node scripts/tauri-versions.ts",
     "format": "prettier --write . --ignore-unknown",
     "format:check": "prettier --check . --ignore-unknown",
     "lint": "oxlint --format=default",
