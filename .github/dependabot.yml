@@ -1,4 +1,11 @@
 version: 2
+
+# The Tauri CLI refuses to build when the `tauri` crate and `@tauri-apps/api`
+# differ by major or minor version, and `pnpm check:tauri` fails CI when they
+# do. Dependabot cannot update npm and Cargo in one pull request without
+# merging every npm and Cargo update into a single group, so the Tauri
+# packages only take patch updates automatically. Move them across minor and
+# major versions together, by hand, in one pull request.
 updates:
   - package-ecosystem: cargo
     directory: "/src-tauri"
@@ -6,6 +13,13 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      - dependency-name: tauri
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: tauri-build
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
     groups:
       cargo:
         patterns: ["*"]
@@ -17,6 +31,13 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      - dependency-name: "@tauri-apps/api"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "@tauri-apps/cli"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
     groups:
       npm:
         patterns: ["*"]

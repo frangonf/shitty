@@ -80,6 +80,9 @@ jobs:
       - name: Audit dependencies
         run: pnpm audit -r
 
+      - name: Tauri version sync
+        run: pnpm check:tauri
+
       - name: Format check
         run: pnpm format:check
 

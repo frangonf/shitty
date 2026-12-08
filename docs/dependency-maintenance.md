@@ -1,6 +1,6 @@
 # Dependency maintenance
 
-Last reviewed: 2026-12-06.
+Last reviewed: 2026-12-08.
 
 Find tool pins in [mise.toml](../mise.toml) and [mise.lock](../mise.lock), Node
 dependencies in the [workspace lockfile](../pnpm-lock.yaml) and Rust dependencies
@@ -21,7 +21,14 @@ ignored; run `mise exec -- dagger develop -m ci` before typechecking it. Its
 
 `.github/dependabot.yml` runs weekly grouped `cargo` (`/src-tauri`, minor/patch),
 `npm` (`/`, minor/patch), and `github-actions` updates with a 7-day cooldown,
-alongside GitHub's UI **Grouped security updates**. CI runs on hosted
+alongside GitHub's UI **Grouped security updates**. Dependabot only proposes patch
+updates for `tauri`, `tauri-build`, `@tauri-apps/api` and `@tauri-apps/cli`: it
+cannot update npm and Cargo in one pull request without merging every npm and
+Cargo update into a single group, and the Tauri CLI refuses to build when the
+`tauri` crate and `@tauri-apps/api` differ by minor version. Move those packages
+across minor and major versions together, by hand, in one pull request;
+`pnpm check:tauri` fails the Web checks job in CI whenever the two halves drift.
+CI runs on hosted
 `ubuntu-26.04` runners and saves the `mbx` cache only on `main` (`push`) builds.
 
 CI audits the frontend lockfile with `pnpm audit -r`. Rust advisories must also be
@@ -47,11 +54,12 @@ pinned Android emulator.
   in [tauri.conf.json](../src-tauri/tauri.conf.json). Migrate the emulator image
   together with the acceptance journeys.
 - **Tauri.** Use stable releases and preserve the static ACL feature set in
-  [Cargo.toml](../src-tauri/Cargo.toml) until a replacement is validated.
+  [Cargo.toml](../src-tauri/Cargo.toml) until a replacement is validated. Keep
+  `@tauri-apps/api` and the `tauri` crate on the same minor version; the Tauri
+  CLI enforces it and `pnpm check:tauri` fails CI first.
 
-Cargo also retains upstream constraints on `generic-array` from `crypto-common`
-and on the TOML dependency family from `proc-macro-crate`. Updating these requires
-upstream changes.
+Cargo also retains upstream constraints on the TOML dependency family from
+`proc-macro-crate`. Updating it requires upstream changes.
 
 ## November 6, 2026 refresh
 
@@ -85,13 +93,24 @@ compatibility deprecation warnings; no warning suppressions were added.
   scrollback memory-safety fix. Revisit the Git pin when the binding publishes
   a release with the same native fix. [GHSA-w9q4-5jvv-mcv4](https://github.com/ghostty-org/ghostty/security/advisories/GHSA-w9q4-5jvv-mcv4)
 
+## December 8, 2026 refresh
+
+- The npm Dependabot group moved `@tauri-apps/api` to 2.13.0 while the `tauri`
+  crate stayed at 2.12.7, and the Tauri CLI refused to run `tauri dev`, `build`
+  and `android build` until [#41](https://github.com/frangonf/shitty/pull/41)
+  aligned the crate. That update also pulled the `wry` 0.58, `tao` 0.38 and
+  GTK/WebKitGTK binding versions Tauri 2.13 requires, and dropped
+  `generic-array` and `proc-macro-error` from the lockfile.
+- Dependabot now leaves Tauri minor and major versions to one coordinated manual
+  update, and `pnpm check:tauri` guards the CLI's rule in CI. CI never invokes
+  the Tauri CLI, so `cargo` checks alone could not catch the mismatch.
+
 ## Remaining upstream Rust advisories
 
-| Dependency         | Finding                                                                                                                                 | Constraint and revisit trigger                                                                                        |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `glib`             | [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html), also GHSA-wrw7-89jp-8q8g. Unsound string-variant iteration. | Tauri's Linux GTK3 stack requires the affected GLib line. Revisit on a compatible backport or upstream GTK migration. |
-| `chrono`           | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html). Unmaintained.                                               | A transitive dependency of `russh-util` in the cross-platform lockfile. Revisit when upstream migrates.               |
-| `proc-macro-error` | [RUSTSEC-2024-0370](https://rustsec.org/advisories/RUSTSEC-2024-0370.html). Unmaintained.                                               | A build-time dependency of the GTK3 macro stack. Revisit with an upstream macro-stack migration.                      |
+| Dependency | Finding                                                                                                                                 | Constraint and revisit trigger                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `glib`     | [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html), also GHSA-wrw7-89jp-8q8g. Unsound string-variant iteration. | Tauri's Linux GTK3 stack requires the affected GLib line. Revisit on a compatible backport or upstream GTK migration. |
+| `chrono`   | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html). Unmaintained.                                               | A transitive dependency of `russh-util` in the cross-platform lockfile. Revisit when upstream migrates.               |
 
 Keep the advisories visible until upstream provides compatible fixes or changes
 its dependency requirements.
