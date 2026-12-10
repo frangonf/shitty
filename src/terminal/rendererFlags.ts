@@ -29,6 +29,19 @@ export const RENDERER_FLAGS = {
   eInk: {
     localStorageKey: "shitty:renderer:eInk",
   },
+  eInkPreview: {
+    queryParam: "eInkPreview",
+    localStorageKey: "shitty:renderer:eInkPreview",
+  },
+  booxFastScroll: {
+    localStorageKey: "shitty:renderer:booxFastScroll",
+  },
+  booxRegionalRefresh: {
+    localStorageKey: "shitty:renderer:booxRegionalRefresh",
+  },
+  booxCleanRefresh: {
+    localStorageKey: "shitty:renderer:booxCleanRefresh",
+  },
 } as const satisfies Record<string, FlagDef>;
 
 export type RendererFlagName = keyof typeof RENDERER_FLAGS;

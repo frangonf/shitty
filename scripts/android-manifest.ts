@@ -80,6 +80,9 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      configureWorkspaceAutofill(webView, Build.MANUFACTURER, Build.VERSION.SDK_INT)
+    }
     workspaceWebView = webView
   }
 
@@ -136,25 +139,26 @@ class MainActivity : TauriActivity() {
   private fun fitContentInsideInsets() {
     val content = findViewById<View>(android.R.id.content)
     content.setBackgroundResource(R.color.shitty_splash_background)
-    val topObstructions = WindowInsetsCompat.Type.statusBars() or
-      WindowInsetsCompat.Type.captionBar() or WindowInsetsCompat.Type.displayCutout()
+    val systemObstructions = WindowInsetsCompat.Type.systemBars() or
+      WindowInsetsCompat.Type.displayCutout()
     val ime = WindowInsetsCompat.Type.ime()
     var imeAnimation: WindowInsetsAnimationCompat? = null
-    var finalBottomInset = 0
+    var finalInsets: WindowInsetsCompat? = null
 
     fun insetContent(insets: WindowInsetsCompat, keyboardBottom: Int): WindowInsetsCompat {
       // Keep the header out of the status bar area even during transient reveal.
-      val safe = insets.getInsetsIgnoringVisibility(topObstructions)
-      content.updatePadding(left = safe.left, top = safe.top, right = safe.right, bottom = keyboardBottom)
-      return WindowInsetsCompat.Builder(insets.inset(safe.left, safe.top, safe.right, keyboardBottom))
+      val safe = insets.getInsetsIgnoringVisibility(systemObstructions)
+      val bottom = maxOf(safe.bottom, keyboardBottom)
+      content.updatePadding(left = safe.left, top = safe.top, right = safe.right, bottom = bottom)
+      return WindowInsetsCompat.Builder(insets.inset(safe.left, safe.top, safe.right, bottom))
         .setInsets(ime, Insets.NONE)
         .build()
     }
 
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
       reportImeVisibility(insets.isVisible(ime))
-      finalBottomInset = insets.getInsets(ime).bottom
-      insetContent(insets, if (imeAnimation == null) finalBottomInset else view.paddingBottom)
+      finalInsets = insets
+      insetContent(insets, if (imeAnimation == null) insets.getInsets(ime).bottom else view.paddingBottom)
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -171,14 +175,14 @@ class MainActivity : TauriActivity() {
             insets: WindowInsetsCompat,
             runningAnimations: MutableList<WindowInsetsAnimationCompat>,
           ): WindowInsetsCompat {
-            val bottom = if (imeAnimation != null) insets.getInsets(ime).bottom else finalBottomInset
-            return insetContent(insets, bottom)
+            val keyboard = if (imeAnimation != null) insets else finalInsets ?: insets
+            return insetContent(insets, keyboard.getInsets(ime).bottom)
           }
 
           override fun onEnd(animation: WindowInsetsAnimationCompat) {
             if (imeAnimation != animation) return
             imeAnimation = null
-            content.updatePadding(bottom = finalBottomInset)
+            finalInsets?.let { insetContent(it, it.getInsets(ime).bottom) }
           }
         },
       )
@@ -342,6 +346,55 @@ export function hardenAndroidManifest(manifest: string): string {
   return configured;
 }
 
+const BOOX_ANDROID_GRADLE_BLOCK =
+  /\n\/\/ BEGIN ShittyUI BOOX trial\n[\s\S]*?\/\/ END ShittyUI BOOX trial\n/u;
+const BOOX_ANDROID_GRADLE = `
+// BEGIN ShittyUI BOOX trial
+// One debug build: the Onyx SDK is always compiled in and gated at runtime by
+// BooxCompatibility.isBooxManufacturer, so other devices never call it.
+android.sourceSets.named("debug") {
+    java.srcDir("src/boox/java")
+    manifest.srcFile("src/boox/AndroidManifest.xml")
+}
+// Compile app debug Kotlin together so a regenerated source set keeps the JNI-loaded plugin in DEX.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    if (name.endsWith("DebugKotlin")) incremental = false
+}
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven { url = uri("https://repo.boox.com/repository/maven-public/") }
+        }
+        filter { includeModule("com.onyx.android.sdk", "onyxsdk-device") }
+    }
+}
+dependencies {
+    add("debugImplementation", "com.onyx.android.sdk:onyxsdk-device:1.3.7")
+}
+// END ShittyUI BOOX trial
+`;
+
+function booxDebugManifest(debugManifest: string): string {
+  const permissionRemovals = [
+    "ACCESS_WIFI_STATE",
+    "CHANGE_WIFI_STATE",
+    "BLUETOOTH",
+    "DUMP",
+  ].map(
+    (permission) =>
+      `    <uses-permission android:name="android.permission.${permission}" tools:node="remove" />`,
+  );
+  return debugManifest
+    .replace(
+      "<manifest ",
+      '<manifest xmlns:tools="http://schemas.android.com/tools" ',
+    )
+    .replace(
+      "    <application>",
+      `${permissionRemovals.join("\n")}\n    <application android:allowBackup="false" tools:replace="android:allowBackup">`,
+    );
+}
+
 /**
  * Post-process the Tauri-generated Android project after `tauri android
  * init`: nothing sensitive (SSH keys, known hosts, scrollback) may leak
@@ -371,18 +424,37 @@ export function configureGeneratedAndroidProject(
     "src-tauri/gen/android/app/build.gradle.kts",
   );
   if (existsSync(gradlePath)) {
-    const gradle = readFileSync(gradlePath, "utf8");
+    const originalGradle = readFileSync(gradlePath, "utf8");
+    let gradle = originalGradle;
     if (!gradle.includes("testInstrumentationRunner")) {
       if (!gradle.includes("defaultConfig {"))
         throw new Error("Generated Android build has no defaultConfig.");
-      writeFileSync(
-        gradlePath,
-        gradle.replace(
-          "defaultConfig {",
-          'defaultConfig {\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"',
-        ),
+      gradle = gradle.replace(
+        "defaultConfig {",
+        'defaultConfig {\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"',
       );
     }
+    gradle = BOOX_ANDROID_GRADLE_BLOCK.test(gradle)
+      ? gradle.replace(BOOX_ANDROID_GRADLE_BLOCK, BOOX_ANDROID_GRADLE)
+      : gradle + BOOX_ANDROID_GRADLE;
+    if (gradle !== originalGradle) writeFileSync(gradlePath, gradle);
+  }
+
+  const debugManifest = readFileSync(
+    resolve(projectRoot, "src-tauri/android/debug/AndroidManifest.xml"),
+    "utf8",
+  );
+  const booxManifestPath = resolve(
+    projectRoot,
+    "src-tauri/gen/android/app/src/boox/AndroidManifest.xml",
+  );
+  const booxManifest = booxDebugManifest(debugManifest);
+  if (
+    !existsSync(booxManifestPath) ||
+    readFileSync(booxManifestPath, "utf8") !== booxManifest
+  ) {
+    mkdirSync(dirname(booxManifestPath), { recursive: true });
+    writeFileSync(booxManifestPath, booxManifest);
   }
 
   const original = readFileSync(manifestPath, "utf8");

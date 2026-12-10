@@ -298,7 +298,7 @@ export function ConnectionForm({
                   <>
                     <button
                       type="button"
-                      className="rounded bg-red-900 px-3 py-2 text-sm text-white"
+                      className="rounded bg-red-700 px-3 py-2 text-sm text-white"
                       disabled={keyBusy}
                       onClick={() => void deleteKey()}
                     >

@@ -1,3 +1,4 @@
+import type { TerminalTheme } from "./appearance";
 import {
   DEFAULT_COLOR,
   FLAG_BOLD,
@@ -171,12 +172,17 @@ export function paintGrid(
   metrics: GridMetrics,
   forceFullDamage = false,
   hiddenRows = 0,
-  eInk = false,
+  theme: TerminalTheme = "dark",
+  cursorRepairRow = -1,
 ): void {
   context.textBaseline = "alphabetic";
   if ("fontKerning" in context) context.fontKerning = "none";
   const width = snapshot.cols * metrics.cellWidth;
-  const palette = terminalPalette(snapshot.defaultFg, snapshot.defaultBg, eInk);
+  const palette = terminalPalette(
+    snapshot.defaultFg,
+    snapshot.defaultBg,
+    theme,
+  );
   const defaultBackground = palette.background(DEFAULT_COLOR);
 
   if (snapshot.fullDamage || forceFullDamage) {
@@ -188,6 +194,7 @@ export function paintGrid(
     if (
       !snapshot.fullDamage &&
       !forceFullDamage &&
+      row !== cursorRepairRow &&
       (snapshot.rowFlags(row) & ROW_DIRTY) === 0
     ) {
       continue;
@@ -256,7 +263,8 @@ export function paintGrid(
   const cursorY = snapshot.cursorY * metrics.cellHeight;
   const cursorIndex = snapshot.cursorY * snapshot.cols + snapshot.cursorX;
   const cursorFlags = snapshot.cellFlags(cursorIndex);
-  const reversedCursorCell = eInk && (cursorFlags & FLAG_REVERSE) !== 0;
+  const reversedCursorCell =
+    theme === "eink" && (cursorFlags & FLAG_REVERSE) !== 0;
   const defaultForeground = palette.foreground(DEFAULT_COLOR);
   context.fillStyle = reversedCursorCell
     ? defaultBackground
@@ -282,7 +290,7 @@ export function paintGrid(
           setRunFont(context, metrics, cursorFlags);
           context.fillStyle = reversedCursorCell
             ? defaultForeground
-            : eInk
+            : theme === "eink"
               ? defaultBackground
               : palette.background(snapshot.cellBg(cursorIndex));
           context.fillText(text, cursorX, cursorY + metrics.baseline);

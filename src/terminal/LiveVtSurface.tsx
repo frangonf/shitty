@@ -6,6 +6,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
+import type { TerminalTheme } from "./appearance";
 import type { LiveVtModel, LiveVtRun } from "./liveVtModel";
 import { RendererMetrics } from "./renderMetrics";
 import {
@@ -29,7 +30,7 @@ interface LiveVtSurfaceProps {
   cellWidth: number;
   cellHeight: number;
   metrics: RendererMetrics;
-  eInk?: boolean;
+  theme?: TerminalTheme;
   onFocusInput?: (() => void) | undefined;
 }
 
@@ -66,7 +67,7 @@ function cursorStyle(
   row: number,
   cellHeight: number,
   foreground: string,
-  eInk: boolean,
+  theme: TerminalTheme,
 ): CSSProperties {
   const base: CSSProperties = {
     gridColumn: col + 1,
@@ -77,8 +78,8 @@ function cursorStyle(
     pointerEvents: "none",
     whiteSpace: "pre",
   };
-  const color = eInk ? "#fff" : foreground;
-  if (eInk) base.mixBlendMode = "difference";
+  const color = theme === "eink" ? "#fff" : foreground;
+  if (theme === "eink") base.mixBlendMode = "difference";
   switch (style) {
     case 1:
       return { ...base, borderLeft: `2px solid ${color}` };
@@ -101,7 +102,7 @@ export function LiveVtSurface({
   cellWidth,
   cellHeight,
   metrics,
-  eInk = false,
+  theme = "dark",
   onFocusInput,
 }: LiveVtSurfaceProps) {
   const { model } = frame;
@@ -160,7 +161,7 @@ export function LiveVtSurface({
 
   if (model.altScreen) return null;
 
-  const palette = terminalPalette(model.defaultFg, model.defaultBg, eInk);
+  const palette = terminalPalette(model.defaultFg, model.defaultBg, theme);
   const foreground = palette.foreground(DEFAULT_COLOR);
   const background = palette.background(DEFAULT_COLOR);
   return (
@@ -225,7 +226,7 @@ export function LiveVtSurface({
               model.cursor.row,
               cellHeight,
               foreground,
-              eInk,
+              theme,
             )}
           />
         )}

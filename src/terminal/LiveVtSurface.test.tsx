@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LiveVtSurface } from "./LiveVtSurface";
 import { deriveLiveVtModel } from "./liveVtModel";
+import type { TerminalTheme } from "./appearance";
 import { RendererMetrics } from "./renderMetrics";
 import { decodeSnapshot, type Snapshot } from "./snapshot";
 
@@ -31,7 +32,7 @@ function renderSurface(
   snapshot: Snapshot,
   metrics = new RendererMetrics(),
   onFocusInput?: () => void,
-  eInk = false,
+  theme: TerminalTheme = "dark",
 ) {
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -52,7 +53,7 @@ function renderSurface(
         cellHeight={20}
         metrics={metrics}
         onFocusInput={onFocusInput}
-        eInk={eInk}
+        theme={theme}
       />,
     );
   });
@@ -142,7 +143,7 @@ describe("live VT HTML surface", () => {
       loadPiSnapshot(),
       new RendererMetrics(),
       undefined,
-      true,
+      "eink",
     );
 
     const grid = container.querySelector<HTMLElement>('[role="grid"]');

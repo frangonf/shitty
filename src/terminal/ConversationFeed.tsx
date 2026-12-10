@@ -8,10 +8,12 @@ import {
   useState,
 } from "react";
 
+import type { TerminalTheme } from "./appearance";
 import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
 import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
 import { ReflowedVtSurface } from "./ReflowedVtSurface";
 import { getRendererFlag } from "./rendererFlags";
+import { clipRefreshBounds, type RefreshBounds } from "./booxRefresh";
 import type { RendererMetrics } from "./renderMetrics";
 import {
   formatCopyCommand,
@@ -33,7 +35,7 @@ export interface ConversationFeedHandle {
 
 interface ConversationFeedProps {
   snapshot: ShittyUiSnapshot | null;
-  eInk?: boolean;
+  theme?: TerminalTheme;
   liveVtFrame: LiveVtFrame | null;
   cellWidth: number;
   cellHeight: number;
@@ -42,6 +44,7 @@ interface ConversationFeedProps {
   onReuseCommand: (command: string) => void;
   onInsertCompletion: (candidate: string) => void;
   onCopy: (text: string) => void;
+  onRefreshRegion?: ((region: RefreshBounds) => void) | undefined;
 }
 
 /** Shell output longer than this starts collapsed; commands start expanded. */
@@ -57,7 +60,7 @@ export const ConversationFeed = forwardRef<
 >(function ConversationFeed(
   {
     snapshot,
-    eInk = false,
+    theme = "dark",
     liveVtFrame,
     cellWidth,
     cellHeight,
@@ -66,6 +69,7 @@ export const ConversationFeed = forwardRef<
     onReuseCommand,
     onInsertCompletion,
     onCopy,
+    onRefreshRegion,
   },
   ref,
 ) {
@@ -80,6 +84,40 @@ export const ConversationFeed = forwardRef<
   const [copied, setCopied] = useState<string | null>(null);
   const lastRevision = useRef<number | null>(null);
   const copiedTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    const scroller = container.current;
+    const transcript = content.current;
+    if (!onRefreshRegion || !scroller || !transcript) return;
+
+    const observer = new MutationObserver((changes) => {
+      const regions = new Set<Element>();
+      for (const change of changes) {
+        const targets =
+          change.addedNodes.length && !change.removedNodes.length
+            ? Array.from(change.addedNodes)
+            : [change.target];
+        for (const target of targets) {
+          const element =
+            target instanceof Element ? target : target.parentElement;
+          const region = element?.closest("[data-vt-row], [data-feed-item]");
+          if (region && transcript.contains(region)) regions.add(region);
+        }
+      }
+      const clip = scroller.getBoundingClientRect();
+      for (const region of regions) {
+        onRefreshRegion(
+          clipRefreshBounds(region.getBoundingClientRect(), clip),
+        );
+      }
+    });
+    observer.observe(transcript, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+    return () => observer.disconnect();
+  }, [onRefreshRegion]);
 
   const revision = snapshot?.revision ?? null;
   const items = useMemo(() => snapshot?.items ?? [], [snapshot]);
@@ -302,7 +340,7 @@ export const ConversationFeed = forwardRef<
                 copied={copied}
                 canReuseCommand={canReuseCommand}
                 liveVtFrame={liveVtFrame}
-                eInk={eInk}
+                theme={theme}
                 cellWidth={cellWidth}
                 cellHeight={cellHeight}
                 rendererMetrics={rendererMetrics}
@@ -355,7 +393,7 @@ function CommandCard({
   copied,
   canReuseCommand,
   liveVtFrame,
-  eInk,
+  theme,
   cellWidth,
   cellHeight,
   rendererMetrics,
@@ -373,7 +411,7 @@ function CommandCard({
   copied: string | null;
   canReuseCommand: boolean;
   liveVtFrame: LiveVtFrame | null;
-  eInk: boolean;
+  theme: TerminalTheme;
   cellWidth: number;
   cellHeight: number;
   rendererMetrics: RendererMetrics;
@@ -589,7 +627,7 @@ function CommandCard({
           metrics={rendererMetrics}
           lineHeight={cellHeight}
           cellWidth={cellWidth}
-          eInk={eInk}
+          theme={theme}
         />
       )}
 
@@ -599,7 +637,7 @@ function CommandCard({
           cellWidth={cellWidth}
           cellHeight={cellHeight}
           metrics={rendererMetrics}
-          eInk={eInk}
+          theme={theme}
           onFocusInput={onFocusLiveOutput}
         />
       )}
@@ -694,6 +732,7 @@ function OutputLines({ lines }: { lines: string[] }) {
         <div
           // Logical lines are immutable but may repeat, so ordinal is the stable identity.
           key={index}
+          data-vt-row={index}
           className="terminal-font min-w-0 break-words whitespace-pre-wrap"
         >
           {line || "\u00a0"}
