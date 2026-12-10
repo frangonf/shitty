@@ -21,6 +21,7 @@
 !/.github/dependabot.yml
 !/.github/zizmor.yml
 !/.github/workflows/ci.yml
+!/.github/workflows/dependabot-automerge.yml
 !/.maestro/config.yaml
 !/.maestro/flows/smoke.yaml
 !/.maestro/flows/key-form.yaml
