@@ -28,7 +28,9 @@
   },
   "dependencies": {
     "@shittyui/core": "workspace:*",
+    "@shittyui/potty": "workspace:*",
     "@shittyui/react": "workspace:*",
+    "@shittyui/xterm": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

@@ -1,22 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { jobFragment, readJobLocation } from "./location";
-import { JobReader, type JobOutput } from "../embed";
-import { copyTextToClipboard } from "../../terminal/clipboard";
 import {
-  hostWorkspace,
-  PottyPanel,
-  type Workspace,
+  jobFragment,
+  readJobLocation,
+  jobStatus,
+  readJob,
   type Overview,
   type Job,
-} from "./sdk.mjs";
-
-function status(job: Job) {
-  return job.signal
-    ? "Signal " + job.signal
-    : job.exitCode === 0
-      ? "Exit 0"
-      : "Exit " + job.exitCode;
-}
+} from "@shittyui/potty";
+import { JobReader } from "@shittyui/react";
+import type { JobOutput } from "@shittyui/core";
+import { copyTextToClipboard } from "../../terminal/clipboard";
+import { hostWorkspace, PottyPanel, type Workspace } from "./sdk.mjs";
 
 function Result({
   workspace,
@@ -33,8 +27,7 @@ function Result({
   useEffect(() => {
     let active = true;
     if (job.captured) {
-      void workspace
-        .transcript(job.id)
+      void readJob(workspace, { id: job.id, captured: job.captured })
         .then((result) => {
           if (active) setOutput(result);
         })
@@ -51,7 +44,7 @@ function Result({
       <div className="heading">
         <h2>{job.name}</h2>
         <strong data-failed={!!(job.exitCode || job.signal)}>
-          {status(job)}
+          {jobStatus(job)}
         </strong>
       </div>
       <p className="muted">
@@ -239,7 +232,7 @@ function Project({
                 <small>{new Date(j.ended).toLocaleTimeString()}</small>
               </b>
               <small data-failed={!!(j.exitCode || j.signal)}>
-                {status(j)}
+                {jobStatus(j)}
               </small>
             </button>
           ))}

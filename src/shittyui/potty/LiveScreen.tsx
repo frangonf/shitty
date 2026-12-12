@@ -5,7 +5,8 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
-import { TerminalGrid, type ShittyUiHandle } from "../embed";
+import { TerminalGrid } from "../../terminal/LiveVtSurface";
+import type { ShittyUiHandle } from "@shittyui/react";
 import type { Key, LiveJob, MouseRequest } from "./liveJob";
 import { keyEvent } from "./runtime.mjs";
 import { copyTextToClipboard } from "../../terminal/clipboard";
