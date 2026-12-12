@@ -1,3 +1,4 @@
+import { HostField } from "./NetBird";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -178,18 +179,7 @@ export function ServerBookmarks({
                 maxLength={100}
               />
             </label>
-            <label className="grid gap-1 text-sm">
-              Host
-              <input
-                name="host"
-                className={field}
-                defaultValue={editing?.host}
-                required
-                maxLength={1024}
-                autoCapitalize="none"
-                autoCorrect="off"
-              />
-            </label>
+            <HostField defaultValue={editing?.host ?? ""} className={field} />
             <label className="grid gap-1 text-sm">
               Port
               <input

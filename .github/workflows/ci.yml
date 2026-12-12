@@ -145,8 +145,11 @@ jobs:
 
       # rustfmt/clippy come from the pinned components in mise.toml; zig builds
       # libghostty-vt-sys; mr-boxington wraps cargo via the rust tool option.
-      - name: Install locked Rust toolchain
-        run: mise install --locked rust zig mr-boxington
+      - name: Install locked Rust and Go toolchains
+        run: mise install --locked rust zig mr-boxington go
+
+      - name: Test embedded NetBird bridge
+        run: mise run test:netbird
 
       - name: Restore mbx closure
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

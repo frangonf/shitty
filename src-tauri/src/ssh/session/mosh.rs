@@ -133,7 +133,7 @@ async fn bootstrap(
 
 pub(super) async fn run(
     client: client::Handle<ClientHandler>,
-    peer: std::net::IpAddr,
+    peer: crate::netbird::Peer,
     options: &ConnectOptions,
     terminal: &mut TerminalActor,
     events: &mpsc::Sender<SessionEvent>,
@@ -148,10 +148,23 @@ pub(super) async fn run(
         let _ = client
             .disconnect(Disconnect::ByApplication, "", "English")
             .await;
-        connect(peer, port, &key, options.rows, options.cols)
-            .map_err(|_| SessionError::new("Could not open Mosh UDP socket."))
+        let mut route = peer.mosh(port).map_err(SessionError::new)?;
+        let endpoint = route.endpoint().map_err(SessionError::new)?;
+        let session = connect(
+            endpoint.ip(),
+            endpoint.port(),
+            &key,
+            options.rows,
+            options.cols,
+        )
+        .map_err(|_| SessionError::new("Could not open Mosh UDP socket."))?;
+        route
+            .follow(session.local_port())
+            .await
+            .map_err(SessionError::new)?;
+        Ok::<_, SessionError>((session, route))
     };
-    let mut session = tokio::select! {
+    let (mut session, mut route) = tokio::select! {
         result = timeout(Duration::from_secs(15), setup) =>
             result.map_err(|_| SessionError::new("Mosh startup timed out."))??,
         _ = cancellation(cancel) => return Ok(()),
@@ -173,6 +186,7 @@ pub(super) async fn run(
             _ = sleep_until(tick), if pending.is_none() => {
                 let changes = session.pump_ready()
                     .map_err(|_| SessionError::new("Mosh synchronization failed."))?;
+                route.follow(session.local_port()).await.map_err(SessionError::new)?;
                 if session.finished() {
                     return Ok(());
                 }

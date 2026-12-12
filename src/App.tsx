@@ -1,3 +1,4 @@
+import { NetBird } from "./NetBird";
 import { demoTerminal, tauriTerminal } from "./tauriTerminal";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import { ShittyUiPreview } from "./ShittyUiPreview";
@@ -1028,16 +1029,18 @@ function TerminalWorkspace({
               </>
             )}
           </details>
-          <SavedServers
-            takeStartupUnlock={takeStartupUnlock}
-            disabled={settingsOpen || connecting}
-            onConnect={(options) =>
-              onConnect({ ...options, ...target }, grid.current)
-            }
-            onConnectProfile={(profile, secret) =>
-              onConnect({ profile, secret, ...target }, grid.current)
-            }
-          />
+          <NetBird disabled={settingsOpen || connecting}>
+            <SavedServers
+              takeStartupUnlock={takeStartupUnlock}
+              disabled={settingsOpen || connecting}
+              onConnect={(options) =>
+                onConnect({ ...options, ...target }, grid.current)
+              }
+              onConnectProfile={(profile, secret) =>
+                onConnect({ profile, secret, ...target }, grid.current)
+              }
+            />
+          </NetBird>
         </>
       )}
 
