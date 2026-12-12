@@ -1,3 +1,10 @@
-export function sessionHeaderLabel(host: string | null): string {
-  return host === null ? "mobile SSH terminal" : `connected · ${host}`;
+export function sessionHeaderLabel({
+  host,
+  port,
+}: {
+  host: string;
+  port: number;
+}): string {
+  if (port === 22) return host;
+  return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
 }

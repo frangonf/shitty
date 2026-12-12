@@ -70,6 +70,27 @@ describe("composer bar", () => {
     expect(onRun).toHaveBeenCalledOnce();
   });
 
+  it("keeps a multiline command on one line and reveals the cursor", () => {
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.tagName === "CODE"
+          ? new DOMRect(0, 0, 100, 20)
+          : new DOMRect(220, 0, 2, 20);
+      });
+    try {
+      const { container } = renderComposer({
+        command: "echo first\necho second",
+        cursorOffset: 22,
+      });
+      const line = container.querySelector("code")!;
+      expect(line.textContent).toBe("echo first↵echo second");
+      expect(line.scrollLeft).toBe(122);
+    } finally {
+      bounds.mockRestore();
+    }
+  });
+
   it("shows the empty-state hint while the shell buffer is empty", () => {
     const { container } = renderComposer({
       phase: "editing",

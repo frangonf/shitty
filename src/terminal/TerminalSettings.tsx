@@ -1,3 +1,4 @@
+import type { SessionStatus } from "../sessionState";
 import { TerminalModeToggle } from "./TerminalModeToggle";
 import type { LayoutOrientation } from "./headerVisibility";
 import {
@@ -9,6 +10,7 @@ import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 interface TerminalSettingsProps {
   session: {
     host: string;
+    status: SessionStatus;
     mode: TerminalViewMode;
     modeDisabled: boolean;
     onMode: (mode: TerminalViewMode) => void;
@@ -62,8 +64,8 @@ export function TerminalSettings({
           <div className="min-w-0">
             <h2 className="font-semibold">Settings</h2>
             {session && (
-              <p className="truncate text-xs text-zinc-400">
-                connected · {session.host}
+              <p className="text-xs break-all text-zinc-400">
+                {session.status} · {session.host}
               </p>
             )}
           </div>

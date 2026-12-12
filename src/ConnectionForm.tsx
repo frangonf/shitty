@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   resolveTestConnectionDefaults,
@@ -45,7 +45,7 @@ export function ConnectionForm({
   const [importing, setImporting] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const fileReader = useRef<FileReader | null>(null);
-  const busy = disabled || submitting || keyBusy || importing;
+  const busy = !isTauri() || disabled || submitting || keyBusy || importing;
   useEffect(
     () => () => {
       fileReader.current?.abort();
@@ -123,6 +123,7 @@ export function ConnectionForm({
     }
   };
   useEffect(() => {
+    if (!isTauri()) return;
     let active = true;
     void invoke<KeyListing>("key_store_list")
       .then((listing) => {
@@ -179,6 +180,11 @@ export function ConnectionForm({
       className="grid min-h-0 gap-2 overflow-y-auto border-t border-zinc-800 bg-zinc-950 p-3 sm:grid-cols-[minmax(0,2fr)_6rem_minmax(0,1.3fr)]"
       onSubmit={submit}
     >
+      {!isTauri() && (
+        <p className="text-sm text-zinc-300 sm:col-span-3">
+          Browser preview. Use the desktop or Android app to connect over SSH.
+        </p>
+      )}
       <fieldset disabled={busy} className="contents">
         <div className="flex items-center gap-3 pb-1 sm:col-span-3">
           <img

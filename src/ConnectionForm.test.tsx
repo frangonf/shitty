@@ -6,7 +6,11 @@ import { invoke } from "@tauri-apps/api/core";
 
 import { ConnectionForm } from "./ConnectionForm";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  Channel: vi.fn(),
+  isTauri: () => true,
+}));
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
