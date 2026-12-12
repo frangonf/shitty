@@ -1,3 +1,6 @@
+import { demoTerminal, tauriTerminal } from "./tauriTerminal";
+import { copyTextToClipboard } from "./terminal/clipboard";
+import { ShittyUiPreview } from "./ShittyUiPreview";
 import { makeKeyInput } from "./terminal/terminalInput";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import shittyLogo from "../src-tauri/icons/128x128.png";
@@ -5,6 +8,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -381,8 +385,16 @@ function TerminalWorkspace({
   const viewMode = liveSession?.viewMode ?? defaultView;
 
   const sessionId = liveSession?.id ?? null;
+  const [preview, setPreview] = useState(false);
   const connectedAt = liveSession?.connectedAt;
   const session = liveSession?.state ?? initialSessionState;
+  const withFeed =
+    session.shittyUiAvailable !== false && liveSession?.transport !== "mosh";
+  const host = useMemo(
+    () =>
+      sessionId === null ? demoTerminal : tauriTerminal(sessionId, withFeed),
+    [sessionId, withFeed],
+  );
   const [workspace, setWorkspace] = useState("");
   const [mosh, setMosh] = useState(false);
   const target = mosh ? { transport: "mosh" as const } : { workspace };
@@ -427,17 +439,26 @@ function TerminalWorkspace({
     x: number;
     y: number;
   } | null>(null);
-  const { snapshot, uiSnapshot, uiSnapshotRef, rendererMetrics, liveVtFrame } =
-    useTerminalSnapshots(
-      sessionId,
-      session,
-      viewMode === "blocks" && session.shittyUiAvailable !== false,
-      setActionError,
-    );
+  const {
+    feedFailed,
+    snapshot,
+    uiSnapshot,
+    uiSnapshotRef,
+    rendererMetrics,
+    liveVtFrame,
+  } = useTerminalSnapshots(
+    host,
+    session,
+    viewMode === "blocks" && !!host.readFeed,
+    setActionError,
+  );
   const hasSession = sessionId !== null;
   const connected = session.status === "connected";
   const inputReady =
-    connected && !session.hostKeyPrompt && !session.moshWaiting;
+    connected &&
+    !!host.controls &&
+    !session.hostKeyPrompt &&
+    !session.moshWaiting;
   const alternateScreen = snapshot?.altScreen === true;
   const selectedHeaderVisible = isHeaderVisible(
     layoutOrientation,
@@ -469,7 +490,7 @@ function TerminalWorkspace({
   const modeDisabled = !presentsShittyUiFeed(
     "blocks",
     alternateScreen,
-    session.shittyUiAvailable,
+    !!host.readFeed && !feedFailed && uiSnapshot?.integration !== "unavailable",
     integrationTimedOut,
   );
   const feedPresented = viewMode === "blocks" && !modeDisabled;
@@ -489,14 +510,13 @@ function TerminalWorkspace({
     clearKeyModifiers,
     sendText,
     sendPaste,
-    copy,
     reuseCommand,
     insertCompletion,
     sendMouse,
     scrollTerminal,
     scrollTerminalToBottom,
   } = useTerminalActions(
-    inputReady ? sessionId : null,
+    inputReady && host.controls ? host.controls : null,
     feedPresented,
     uiSnapshotRef,
     setActionError,
@@ -629,11 +649,12 @@ function TerminalWorkspace({
   }, [session.title]);
 
   useEffect(() => {
-    if (!inputReady || sessionId === null) return;
+    const controls = host.controls;
+    if (!inputReady || !controls) return;
     const reportFocus = (focused: boolean): void => {
-      void invoke("session_focus", { sessionId, focused }).catch((error) =>
-        setActionError(String(error)),
-      );
+      void controls
+        .focus(focused)
+        .catch((error) => setActionError(String(error)));
     };
     const gained = (): void => reportFocus(true);
     const lost = (): void => reportFocus(false);
@@ -645,7 +666,7 @@ function TerminalWorkspace({
       window.removeEventListener("blur", lost);
       reportFocus(false);
     };
-  }, [inputReady, sessionId]);
+  }, [inputReady, host]);
 
   const drainResize = useCallback(async (): Promise<void> => {
     if (resizeInFlight.current) return;
@@ -654,12 +675,9 @@ function TerminalWorkspace({
       while (pendingResize.current !== null) {
         const dimensions = pendingResize.current;
         pendingResize.current = null;
-        if (sessionId === null) continue;
+        if (!host.controls) continue;
         try {
-          await invoke("session_resize", {
-            sessionId,
-            ...dimensions,
-          });
+          await host.controls.resize(dimensions);
         } catch (error) {
           setActionError(String(error));
         }
@@ -667,7 +685,7 @@ function TerminalWorkspace({
     } finally {
       resizeInFlight.current = false;
     }
-  }, [sessionId]);
+  }, [host]);
 
   const onGridSize = useCallback(
     (dimensions: GridDimensions): void => {
@@ -735,6 +753,8 @@ function TerminalWorkspace({
     }
   };
 
+  if (preview)
+    return <ShittyUiPreview onClose={() => setPreview(false)} eInk={eInk} />;
   const settingsButton = (
     <button
       type="button"
@@ -789,6 +809,14 @@ function TerminalWorkspace({
               </>
             )}
           </div>
+          {!isTauri() && (
+            <button
+              className="min-h-11 rounded border border-amber-700 px-2 text-sm text-amber-300"
+              onClick={() => setPreview(true)}
+            >
+              Preview ShittyUI
+            </button>
+          )}
           {connected && agent && agent.phase !== "closed" && (
             <button
               className="min-h-11 rounded border border-amber-700 px-2 text-xs text-amber-400"
@@ -886,7 +914,8 @@ function TerminalWorkspace({
               onFocusInput={() => terminalInput.current?.focus()}
               onReuseCommand={reuseCommand}
               onInsertCompletion={insertCompletion}
-              onCopy={copy}
+              onCopy={copyTextToClipboard}
+              onShare={host.shareResult}
             />
           </div>
         )}

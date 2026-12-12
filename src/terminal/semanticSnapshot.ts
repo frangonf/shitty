@@ -43,29 +43,83 @@ export interface ShittyUiSnapshot {
   items: FeedItem[];
 }
 
+function counter(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+// Rust retains 200 immutable items and appends at most one live command.
+// IDs reflect allocation order, which can differ from presentation order.
+function validItems(items: unknown): items is FeedItem[] {
+  if (!Array.isArray(items) || items.length > 201) return false;
+  const seen = new Set<number>();
+  for (const [index, raw] of items.entries()) {
+    if (!raw || typeof raw !== "object") return false;
+    const item = raw as Record<string, unknown>;
+    if (
+      !counter(item.id) ||
+      item.id === 0 ||
+      seen.has(item.id) ||
+      typeof item.outputTruncated !== "boolean" ||
+      !Array.isArray(item.output) ||
+      item.output.length > 2000 ||
+      !item.output.every((line) => typeof line === "string")
+    )
+      return false;
+    seen.add(item.id);
+    if (item.kind === "shellOutput") continue;
+    if (
+      item.kind !== "command" ||
+      typeof item.command !== "string" ||
+      item.command.length > 65536 ||
+      typeof item.commandTruncated !== "boolean" ||
+      (item.workingDirectory !== null &&
+        typeof item.workingDirectory !== "string") ||
+      (item.durationMs !== undefined && !counter(item.durationMs)) ||
+      (item.exitStatus !== null && !Number.isSafeInteger(item.exitStatus))
+    )
+      return false;
+    if (
+      item.phase !== "completed" &&
+      (index !== items.length - 1 ||
+        (item.phase !== "editing" && item.phase !== "running"))
+    )
+      return false;
+    if (
+      item.cursorOffset !== null &&
+      (item.phase !== "editing" ||
+        !counter(item.cursorOffset) ||
+        item.cursorOffset > Array.from(item.command).length)
+    )
+      return false;
+  }
+  return true;
+}
+
 export function decodeShittyUiSnapshot(value: unknown): ShittyUiSnapshot {
   if (typeof value !== "object" || value === null) {
     throw new SemanticSnapshotDecodeError(
       "semantic snapshot must be an object",
     );
   }
-  const snapshot = value as {
-    version?: unknown;
-    items?: unknown;
-    revision?: unknown;
-    integration?: unknown;
-  };
-  if (snapshot.version !== UI_SNAPSHOT_VERSION) {
+  const { version, revision, integration, items } = value as Record<
+    string,
+    unknown
+  >;
+  if (version !== UI_SNAPSHOT_VERSION) {
     throw new SemanticSnapshotDecodeError(
-      `unsupported semantic snapshot version ${String(snapshot.version)}`,
+      "unsupported semantic snapshot version",
     );
   }
-  if (!Array.isArray(snapshot.items)) {
-    throw new SemanticSnapshotDecodeError(
-      "semantic snapshot items must be an array",
-    );
+  if (
+    !counter(revision) ||
+    (integration !== "pending" &&
+      integration !== "active" &&
+      integration !== "unavailable") ||
+    !validItems(items)
+  ) {
+    throw new SemanticSnapshotDecodeError("invalid semantic snapshot");
   }
-  return snapshot as unknown as ShittyUiSnapshot;
+  return { version, revision, integration, items };
 }
 
 export function historyCursor(snapshot: ShittyUiSnapshot | null) {
@@ -85,6 +139,7 @@ export function mergeSemanticUpdate(
 ): ShittyUiSnapshot | null {
   const snapshot = decodeShittyUiSnapshot(value);
   const retained = (value as { retained?: unknown }).retained;
+  if (previous && snapshot.revision < previous.revision) return null;
   if (retained === undefined) return snapshot;
   if (
     !previous ||
@@ -95,13 +150,19 @@ export function mergeSemanticUpdate(
     return null;
   const start = previous.items.findIndex((item) => item.id === retained[0]);
   const end = previous.items.findIndex((item) => item.id === retained[1]);
-  if (start < 0 || end < start || snapshot.revision < previous.revision)
+  if (start < 0 || end < start) return null;
+  const history = previous.items.slice(start, end + 1);
+  const added = new Set(snapshot.items.map((item) => item.id));
+  if (
+    history.length + added.size > 201 ||
+    history.some((item) => added.has(item.id))
+  )
     return null;
   return {
     version: snapshot.version,
     revision: snapshot.revision,
     integration: snapshot.integration,
-    items: [...previous.items.slice(start, end + 1), ...snapshot.items],
+    items: [...history, ...snapshot.items],
   };
 }
 

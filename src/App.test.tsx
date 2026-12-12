@@ -50,6 +50,14 @@ beforeEach(async () => {
     if (command === "key_store_list") {
       return Promise.resolve({ available: false, keys: [] });
     }
+    if (command === "session_ui_snapshot") {
+      return Promise.resolve({
+        version: 2,
+        revision: 0,
+        integration: "pending",
+        items: [],
+      });
+    }
     if (command === "demo_snapshot") {
       return Promise.reject(new Error("Browser demo"));
     }
@@ -682,6 +690,10 @@ it("routes modified Enter through the workspace and reflects shell fallback", as
             phase: "running",
             id: 1,
             command: "pi",
+            workingDirectory: null,
+            commandTruncated: false,
+            outputTruncated: false,
+            exitStatus: null,
             cursorOffset: null,
             output: [],
           },
@@ -754,6 +766,17 @@ it("keeps the web preview independent of native IPC", async () => {
   await act(() => Promise.resolve(root.render(<App />)));
   expect(host.textContent).toContain("Browser preview");
   expect(host.querySelector("fieldset")?.disabled).toBe(true);
+  const click = (name: string) =>
+    act(() => {
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === name)!
+        .click();
+    });
+  click("Preview ShittyUI");
+  expect(host.textContent).toContain("Sample history");
+  expect(host.querySelector("form")).toBeNull();
+  click("Close preview");
+  expect(host.textContent).toContain("Browser preview");
   expect(invoke).not.toHaveBeenCalled();
 });
 

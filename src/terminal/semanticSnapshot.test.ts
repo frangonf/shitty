@@ -279,3 +279,26 @@ it("retains history in freeze order and requests resync for missing bases", () =
   expect(mergeSemanticUpdate(base, { ...update, retained: [2, 7] })).toBeNull();
   expect(mergeSemanticUpdate(base, snapshotWith([]))?.items).toEqual([]);
 });
+
+it("rejects malformed or ambiguous feed updates from a host", () => {
+  const item = {
+    kind: "shellOutput" as const,
+    id: 1,
+    output: ["hello"],
+    outputTruncated: false,
+  };
+  const base = snapshotWith([item]);
+  for (const invalid of [
+    { ...base, revision: -1 },
+    { ...base, integration: "unknown" },
+    { ...base, items: [item, item] },
+    { ...base, items: [{ ...item, id: 1.5 }] },
+    { ...base, items: [{ ...item, output: [null] }] },
+    { ...base, items: [{ ...item, kind: "command" }] },
+  ])
+    expect(() => decodeShittyUiSnapshot(invalid)).toThrow(
+      SemanticSnapshotDecodeError,
+    );
+  expect(mergeSemanticUpdate(base, { ...base, retained: [1, 1] })).toBeNull();
+  expect(mergeSemanticUpdate(base, { ...base, revision: 0 })).toBeNull();
+});
