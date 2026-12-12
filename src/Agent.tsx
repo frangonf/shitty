@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, memo } from "react";
-import { ToolReport } from "./shittyui/react";
+import { ToolReport } from "@shittyui/react";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import type { AgentEvent } from "./agentState";
 import type { useAgents } from "./useAgents";

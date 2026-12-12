@@ -188,6 +188,9 @@ importers:
       '@shittyui/core':
         specifier: workspace:*
         version: link:src/shittyui/core
+      '@shittyui/react':
+        specifier: workspace:*
+        version: link:src/shittyui/react
       '@tauri-apps/api':
         specifier: 2.13.0
         version: 2.13.0
@@ -251,6 +254,15 @@ importers:
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)(jiti@2.7.0))
 
   src/shittyui/core: {}
+
+  src/shittyui/react:
+    dependencies:
+      '@shittyui/core':
+        specifier: workspace:*
+        version: link:../core
+      react:
+        specifier: ^19.0.0
+        version: 19.3.1
 
 packages:
 

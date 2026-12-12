@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ShittyUi } from "./shittyui/react";
+import { ShittyUi } from "@shittyui/react";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import { decodeShittyUiSnapshot } from "@shittyui/core";
 import example from "./shittyui/fixtures/commands.json?raw";

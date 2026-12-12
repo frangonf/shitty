@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { JobReader } from "./shittyui/react";
+import { JobReader } from "@shittyui/react";
 import type { JobOutput } from "@shittyui/core";
 import { copyTextToClipboard } from "./terminal/clipboard";
 

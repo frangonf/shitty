@@ -1,7 +1,7 @@
 import { FeedMemory } from "@shittyui/core";
-import { readAnchor, restoreAnchor } from "./feedAnchors";
-import { ResultActions } from "./ResultActions";
-import { History } from "./History";
+import { readAnchor, restoreAnchor } from "./feedAnchors.js";
+import { ResultActions } from "./ResultActions.js";
+import { History } from "./History.js";
 import {
   type ReactNode,
   forwardRef,

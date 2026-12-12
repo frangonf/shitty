@@ -1,3 +1,5 @@
+import tailwindcss from "@tailwindcss/vite";
+import { build } from "vite";
 import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
@@ -33,6 +35,7 @@ function compile(name: string) {
     JSON.stringify({
       extends: join(source, "tsconfig.json"),
       compilerOptions: {
+        paths: { "@shittyui/core": [join(staging, "core/index.d.ts")] },
         noEmit: false,
         declaration: true,
         outDir: dir,
@@ -70,6 +73,52 @@ try {
     core.manifest.exports["./" + asset] = "./" + asset;
   }
   pack(core);
+  const reader = compile("react");
+  reader.manifest.peerDependencies = {
+    ...reader.manifest.peerDependencies,
+    "@shittyui/core": core.manifest.version,
+  };
+  delete reader.manifest.dependencies;
+  const outputs = await build({
+    configFile: false,
+    publicDir: false,
+    plugins: [tailwindcss()],
+    build: {
+      write: false,
+      cssCodeSplit: true,
+      lib: {
+        entry: "src/shittyui/react/reader.css",
+        formats: ["es"],
+        fileName: "reader",
+        cssFileName: "reader",
+      },
+    },
+  });
+  const css = [outputs]
+    .flat()
+    .flatMap((result) => ("output" in result ? result.output : []))
+    .find((asset) => asset.fileName.endsWith(".css"));
+  if (!css || css.type !== "asset")
+    throw Error("Missing compiled reader stylesheet");
+  writeFileSync(
+    join(reader.dir, "styles.js"),
+    "export const readerStyles = " +
+      JSON.stringify(
+        typeof css.source === "string"
+          ? css.source
+          : new TextDecoder().decode(css.source),
+      ) +
+      ";\n",
+  );
+  writeFileSync(
+    join(reader.dir, "styles.d.ts"),
+    "export declare const readerStyles: string;\n",
+  );
+  reader.manifest.exports["./styles"] = {
+    types: "./styles.d.ts",
+    import: "./styles.js",
+  };
+  pack(reader);
 } finally {
   rmSync(staging, { recursive: true, force: true });
 }
