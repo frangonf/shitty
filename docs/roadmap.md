@@ -29,7 +29,7 @@ host, program status signals and the requirements for a portable result
 contract. The standalone preview uses sample data. The optional
 [Potty project reader](shitty-ui-platform.md#inspect-a-host-project)
 uses real sessions, opt-in job output, line references and explicit control
-handoff. Native Potty access and a public SDK remain proposals.
+handoff. Native SSH can inspect retained jobs. Public SDK distribution remains open.
 
 ## Current focus: differentiating mobile MVP
 
@@ -178,6 +178,22 @@ and a UTF-8 locale. They use loopback and a disposable shell.
 ```sh
 mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib stock_mosh -- --ignored
 ```
+
+## Potty results over SSH
+
+With a connected SSH session open **Settings → Potty project jobs**.
+Enter an absolute project directory on that host and select **List jobs**.
+Use ASCII letters, numbers, spaces, dots, slashes, underscores and hyphens.
+The remote login needs the [Potty result CLI](https://github.com/frangonf/potty/pull/48)
+on its non-interactive PATH and an existing project manager.
+
+Choose a captured job to filter and copy retained lines. Refresh the list
+after a running task finishes. Results use separate read-only SSH exec
+channels with a 20-second deadline and a 512 KiB response limit. The bridge
+does not forward a gateway, start a manager, request terminal control or
+send input to the live shell. Mosh has no SSH channel after bootstrap.
+For browser control and exact-line links see the
+[project reader](shitty-ui-platform.md#inspect-a-host-project).
 
 ## Pi over SSH
 

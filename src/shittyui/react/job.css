@@ -1,0 +1,78 @@
+.job-reader,
+.job-tools {
+  display: flex;
+  gap: 10px;
+}
+.job-reader {
+  min-height: 0;
+  flex-direction: column;
+}
+.remote-jobs .job-lines {
+  max-height: 45dvh;
+}
+.remote-jobs .job-tools :is(input, button) {
+  border-radius: 6px;
+  padding: 6px;
+  min-height: 44px;
+  border: 1px solid #394150;
+}
+.remote-jobs .job-tools input {
+  width: 100%;
+}
+.job-tools {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  font-size: 14px;
+  color: var(--muted, #a2abbd);
+}
+.job-tools input {
+  flex: 1;
+  min-width: 135px;
+  color: #ecf0f8;
+}
+.job-lines {
+  overflow: auto;
+  border-top: 1px solid var(--line, #29323d);
+  min-height: 100px;
+}
+.job-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.job-line button {
+  font: 13px monospace;
+  min-width: 6ch;
+  min-height: 32px;
+  padding: 6px;
+  color: var(--muted, #a2abbd);
+  background: transparent;
+  text-align: right;
+  border-color: transparent;
+}
+.job-line:hover {
+  background: #171c27;
+}
+.job-line code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 14px/1.6 monospace;
+  min-width: 0;
+}
+.job-line [aria-hidden="true"] {
+  vertical-align: middle;
+}
+.job-line .link {
+  margin-left: auto;
+  text-align: center;
+  min-width: 36px;
+}
+.job-line .link:hover,
+.job-line .link:focus-visible {
+  color: var(--mint, #77e1bc);
+}
+.job-line[data-target="true"] {
+  background: #183830;
+  box-shadow: inset 3px 0 var(--mint, #77e1bc);
+  color: #abfada;
+}

@@ -94,6 +94,19 @@ impl server::Handler for Peer {
             return session.channel_success(channel);
         }
         assert!(self.terminal.is_some());
+        if data.starts_with(b"exec potty ") {
+            let response = match data {
+                b"exec potty jobs --json --project '/demo project'" => r#"[{"name":"check","id":"45eda644-7391-4100-bab4-160e94ba55ce","captured":true,"exitCode":7,"ended":10}]"#,
+                b"exec potty result 45eda644-7391-4100-bab4-160e94ba55ce --json --project '/demo project'" => r#"{"id":"45eda644-7391-4100-bab4-160e94ba55ce","transcript":{"text":"line one\nline two","truncated":false}}"#,
+                _ => panic!("unexpected Potty request")
+            };
+            session.channel_success(channel)?;
+            for part in response.as_bytes().chunks(13) {
+                session.data(channel, part.to_vec())?;
+            }
+            session.exit_status_request(channel, 0)?;
+            return session.close(channel);
+        }
         if data == b"exec pi --mode rpc --no-session" {
             self.agent = Some(channel);
             return session.channel_success(channel);
@@ -177,6 +190,7 @@ async fn exercise_channels(key: PrivateKey) {
     // The final connection presents a different host key.
     assert!(verify(host, key).await.is_err());
     server.await.unwrap();
+    crate::potty::exercise(host).await;
     crate::agent::test_handshake(host.channel().await.unwrap()).await;
     manager.disconnect(id).await.unwrap();
     while let Some(event) = events.recv().await {
