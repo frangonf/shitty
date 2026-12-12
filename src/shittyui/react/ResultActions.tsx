@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
-import { formatCopyResult, type CommandItem } from "../shittyui/core";
-import { outputReferences } from "../shittyui/core";
+import { formatCopyResult, type CommandItem } from "../core";
+import { outputReferences } from "../core";
 const style =
   "min-h-10 rounded border border-zinc-700 px-2 text-sm active:bg-zinc-800";
 export function ResultActions({
@@ -10,7 +10,7 @@ export function ResultActions({
   share,
 }: {
   item: CommandItem;
-  copy: (key: string, text: string) => void;
+  copy: ((key: string, text: string) => void) | undefined;
   copied: string | null;
   share: ((text: string) => Promise<void>) | undefined;
 }) {
@@ -18,12 +18,12 @@ export function ResultActions({
   const [selected, setSelected] = useState("1");
   const [note, setNote] = useState("");
   const references = useMemo(
-    () => (open ? outputReferences(item.output) : []),
-    [item.output, open],
+    () => (open && copy ? outputReferences(item.output) : []),
+    [item.output, open, copy],
   );
   const index = Number(selected) - 1;
   const line = item.output[index];
-  if (!share && !item.output.length) return null;
+  if (!share && (!copy || !item.output.length)) return null;
   const lineKey = "line-" + item.id + "-" + index;
   return (
     <>
@@ -40,7 +40,7 @@ export function ResultActions({
           aria-label="Result actions"
           className="grid w-full min-w-0 gap-2 py-2 text-sm text-zinc-300"
         >
-          {item.output.length > 0 && (
+          {copy && item.output.length > 0 && (
             <>
               <div className="flex flex-wrap items-center gap-2">
                 <label>
@@ -57,6 +57,7 @@ export function ResultActions({
                   of {item.output.length}
                 </label>
                 <button
+                  type="button"
                   className={style}
                   disabled={line === undefined}
                   onClick={() => {
@@ -71,13 +72,14 @@ export function ResultActions({
               </pre>
             </>
           )}
-          {references.length > 0 && (
+          {copy && references.length > 0 && (
             <div className="grid min-w-0 gap-1">
               <h3>Copy link or path</h3>
               {references.map((value, i) => {
                 const key = "reference-" + item.id + "-" + i;
                 return (
                   <button
+                    type="button"
                     className={style + " truncate text-left font-mono"}
                     key={value}
                     onClick={() => copy(key, value)}
@@ -95,6 +97,7 @@ export function ResultActions({
                 details first.
               </p>
               <button
+                type="button"
                 className={style}
                 onClick={() => {
                   setNote("");

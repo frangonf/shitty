@@ -753,8 +753,7 @@ function TerminalWorkspace({
     }
   };
 
-  if (preview)
-    return <ShittyUiPreview onClose={() => setPreview(false)} eInk={eInk} />;
+  if (preview) return <ShittyUiPreview onClose={() => setPreview(false)} />;
   const settingsButton = (
     <button
       type="button"

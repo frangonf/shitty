@@ -122,8 +122,9 @@ The implementation now provides the required conversation foundation:
   extraction through Ghostty grid references;
 - `src-tauri/src/blocks/mod.rs` stores bounded immutable completed commands and
   shell output;
-- `src/terminal/ConversationFeed.tsx` renders the full semantic lifecycle as
-  one DOM conversation;
+- `src/shittyui/react/ShittyUi.tsx` renders the full semantic lifecycle as
+  one DOM conversation. `src/terminal/ConversationFeed.tsx` supplies live VT
+  content and Android back handling;
 - `src/terminal/liveVtModel.ts` groups decoded cells into styled HTML runs and
   separates reflowable output above the cursor from the mutable terminal
   region;
@@ -678,6 +679,7 @@ No Warp code is copied by this specification.
 - [`src-tauri/src/engine/ghostty.rs`](../src-tauri/src/engine/ghostty.rs)
 - [`src-tauri/src/engine/actor.rs`](../src-tauri/src/engine/actor.rs)
 - [`src-tauri/src/blocks/mod.rs`](../src-tauri/src/blocks/mod.rs)
+- [`src/shittyui/react/ShittyUi.tsx`](../src/shittyui/react/ShittyUi.tsx)
 - [`src/terminal/ConversationFeed.tsx`](../src/terminal/ConversationFeed.tsx)
 - [`src/shittyui/core/semanticSnapshot.ts`](../src/shittyui/core/semanticSnapshot.ts)
 - [`src/terminal/TerminalView.tsx`](../src/terminal/TerminalView.tsx)

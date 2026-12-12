@@ -102,6 +102,46 @@ the same JSON through the real block store. A [Node test](../src/shittyui/core/c
 reads it without a browser or React. The browser preview renders the same
 file. This tests serialization and consumption within one repository.
 
+## Embed the React reader
+
+Import the [renderer](../src/shittyui/react/index.ts) and provide a positioned
+parent with a height. Include Tailwind utilities and the
+[scoped theme](../src/shittyui/react/theme.css) in your CSS build. Adjust
+relative paths from the host stylesheet.
+
+```css
+@import "tailwindcss";
+@import "./shittyui/react/theme.css";
+@source "./shittyui/react";
+```
+
+```tsx
+import { ShittyUi } from "./shittyui/react";
+import { decodeShittyUiSnapshot } from "./shittyui/core";
+
+const snapshot = decodeShittyUiSnapshot(payload);
+
+function Inspector() {
+  return (
+    <section style={{ position: "relative", height: "28rem" }}>
+      <ShittyUi snapshot={snapshot} theme="light" />
+    </section>
+  );
+}
+```
+
+Choose `dark` or `light` per instance. Override `--shittyui-accent`,
+`--shittyui-background`, `--shittyui-panel` and `--shittyui-mono` on
+the parent. The default `inherit` uses the surrounding Tailwind palette and
+host terminal font. The renderer never changes the document theme.
+
+Mount with a new key and fresh reading memory on attachment change. Search,
+pin and collapse work locally. Supply callbacks only for authorized actions.
+For example, pass `onCopy` for clipboard access. A rejected promise shows
+an error. A host can supply `renderRunning` for a decoded live region,
+returning the logical lines to show above its surface. Without that hook
+the reader displays the producer's logical output.
+
 ## React, Web Components and a public contract
 
 Keep the semantic decoder, history reconciliation and test vectors free of
