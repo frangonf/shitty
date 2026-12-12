@@ -3,7 +3,7 @@
 **Status:** Live VT block implemented; combined Motorola/Gboard acceptance pending
 **Date:** 2026-09-16
 **Updated:** 2026-12-12
-**Scope:** Integrated zsh primary-screen sessions on mobile
+**Scope:** Integrated zsh primary-screen sessions in [opt-in preview builds](review.md)
 
 ## Summary
 

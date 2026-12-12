@@ -39,7 +39,12 @@ interpret VT, while React renders decoded logical output and live grid regions.
 7. **Mobile interaction is primary.** Every interaction must work with touch,
    limited vertical space and Gboard before desktop convenience is considered.
 
-## MVP shell contract
+## Preview shell contract
+
+Ordinary SSH requests the configured login shell. Only explicit
+`VITE_SHITTYUI_PREVIEW=1` builds use the following startup behavior for
+ordinary SSH connections. Named workspaces and Mosh use separate paths.
+See the [review plan](review.md).
 
 Zsh is the only active ShittyUI shell integration during the MVP. After SSH
 authentication, shitty probes for zsh and launches an instrumented interactive

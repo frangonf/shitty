@@ -256,7 +256,9 @@ from the application bundle in `dist`.
 
 The project build uses only the packaged React panel and session SDK in the
 browser. It requires the [Potty transcript SDK](https://github.com/frangonf/potty/pull/46)
-and its matching project manager. Build the SDK with `pnpm build:sdk` inside
+and its matching project manager. For the December review use the
+[combined Potty candidate](https://github.com/frangonf/potty/tree/review/platform-freeze)
+which also contains the NetBird line. Build the SDK with `pnpm build:sdk` inside
 Potty's development shell. Set `POTTY_ROOT` to that checkout if it differs
 from `../potty`. Alternatively set `POTTY_MODULES` to a `node_modules`
 directory containing the matching `@potty/session` and `@potty/react` packages.
