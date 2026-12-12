@@ -1,0 +1,132 @@
+import {
+  checkFeedLimits,
+  decodeFeedEvent,
+  FeedProtocolError,
+  type FeedIdentity,
+  type FeedAgreement,
+  type FeedEvent,
+} from "./events";
+import {
+  historyCursor,
+  mergeSemanticUpdate,
+  type ShittyUiSnapshot,
+} from "./semanticSnapshot";
+
+/** Native and embedded readers share the same frozen-history cursor and full refresh rule. */
+export class FeedHistory {
+  #snapshot: ShittyUiSnapshot | null;
+  #refresh = false;
+  constructor(initial: ShittyUiSnapshot | null = null) {
+    this.#snapshot = initial;
+  }
+  get snapshot() {
+    return this.#snapshot;
+  }
+  get cursor() {
+    return this.#refresh ? null : historyCursor(this.#snapshot);
+  }
+  get needsRefresh() {
+    return this.#refresh;
+  }
+  invalidate() {
+    this.#refresh = true;
+  }
+  apply(value: unknown, validate?: (feed: ShittyUiSnapshot) => void) {
+    const next = mergeSemanticUpdate(
+      this.#refresh ? null : this.#snapshot,
+      value,
+    );
+    if (!next || (this.#snapshot && next.revision < this.#snapshot.revision)) {
+      this.invalidate();
+      return null;
+    }
+    validate?.(next);
+    this.#snapshot = next;
+    this.#refresh = false;
+    return next;
+  }
+}
+
+export type Delivery = "applied" | "ignored" | "refresh" | "ended";
+type End = Extract<FeedEvent, { type: "end" }>;
+
+/** One instance per attachment. All input messages and returned snapshots are borrowed, immutable data. */
+export class FeedReader {
+  readonly #history = new FeedHistory();
+  readonly #session: string;
+  readonly #epoch: string;
+  readonly #updates: boolean;
+  #end: End | null = null;
+  constructor(identity: FeedIdentity, agreement: FeedAgreement) {
+    this.#session = identity.session;
+    this.#epoch = identity.epoch;
+    this.#updates = agreement.features.includes("updates");
+  }
+  get snapshot() {
+    return this.#history.snapshot;
+  }
+  get end() {
+    return this.#end;
+  }
+  get needsSnapshot() {
+    return !this.snapshot || this.#history.needsRefresh;
+  }
+
+  receive(value: unknown): Delivery {
+    const event = decodeFeedEvent(value);
+    if (event.session !== this.#session || event.epoch !== this.#epoch)
+      throw new FeedProtocolError("Event belongs to a different attachment");
+    if (event.type === "update" && !this.#updates)
+      throw new FeedProtocolError("Updates were not negotiated");
+    if (this.#end) return "ignored";
+    const current = this.snapshot?.revision ?? -1;
+    const revision =
+      event.type === "end" ? event.revision : event.feed.revision;
+    if (revision < current) return "ignored";
+    if (event.type === "end") {
+      if (revision !== current || this.needsSnapshot) return this.#refresh();
+      this.#end = event;
+      return "ended";
+    }
+    if (
+      revision === current &&
+      (!this.needsSnapshot || event.type === "update")
+    )
+      return "ignored";
+    if (
+      event.type === "update" &&
+      (this.needsSnapshot || event.baseRevision !== current)
+    )
+      return this.#refresh();
+    return this.#history.apply(event.feed, checkFeedLimits)
+      ? "applied"
+      : "refresh";
+  }
+  #refresh(): Delivery {
+    this.#history.invalidate();
+    return "refresh";
+  }
+}
+
+/** Seek by rebuilding a bounded prefix. No clocks, actions or transport callbacks. */
+export function replayFeed(
+  events: readonly unknown[],
+  agreement: FeedAgreement,
+  count = events.length,
+) {
+  if (
+    events.length > 512 ||
+    !Number.isInteger(count) ||
+    count < 1 ||
+    count > events.length
+  )
+    throw new FeedProtocolError(
+      "Expected 1–512 events and a valid replay position",
+    );
+  const first = decodeFeedEvent(events[0]);
+  if (first.type !== "snapshot")
+    throw new FeedProtocolError("Start a recording with a snapshot");
+  const reader = new FeedReader(first, agreement);
+  for (let i = 0; i < count; i++) reader.receive(events[i]);
+  return reader;
+}
