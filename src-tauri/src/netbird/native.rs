@@ -11,6 +11,9 @@ use std::{
 unsafe extern "C" {
     fn shitty_netbird_current() -> u64;
     fn shitty_netbird_join(server: *const c_char, key: *const c_char) -> i32;
+    fn shitty_netbird_identity(out: *mut c_char, capacity: i32) -> i32;
+    fn shitty_netbird_restore(data: *const c_char, size: i32) -> i32;
+    fn shitty_netbird_peers(out: *mut c_char, capacity: i32) -> i32;
     fn shitty_netbird_leave() -> i32;
     fn shitty_netbird_dial(generation: u64, address: u32, port: u16, fd: i32, udp: i32) -> usize;
     fn shitty_netbird_udp_alive(handle: usize) -> i32;
@@ -38,6 +41,48 @@ pub(super) fn join(url: &str, key: &str) -> Result<(), String> {
         4 => Err("NetBird timed out. Check the management server and relay.".into()),
         _ => Err("Could not join NetBird. Check the management URL and setup key.".into()),
     }
+}
+
+const MAX_IDENTITY: usize = 8192;
+
+pub(super) fn identity() -> Result<zeroize::Zeroizing<String>, String> {
+    let mut buffer = zeroize::Zeroizing::new([0u8; MAX_IDENTITY]);
+    // SAFETY: Go only writes to this buffer during the call, up to capacity.
+    let len = unsafe { shitty_netbird_identity(buffer.as_mut_ptr().cast(), MAX_IDENTITY as i32) };
+    let bytes = buffer
+        .get(..len as usize)
+        .filter(|b| !b.is_empty())
+        .ok_or("Could not read the active NetBird identity.")?;
+    Ok(zeroize::Zeroizing::new(
+        std::str::from_utf8(bytes)
+            .map_err(|_| "Invalid NetBird identity.")?
+            .to_owned(),
+    ))
+}
+
+pub(super) fn restore(identity: &str) -> Result<(), String> {
+    if identity.is_empty() || identity.len() > MAX_IDENTITY {
+        return Err("Invalid NetBird identity.".into());
+    }
+    // SAFETY: the SDK decodes the provided slice synchronously without retaining it.
+    match unsafe { shitty_netbird_restore(identity.as_ptr().cast(), identity.len() as i32) } {
+        0 => Ok(()),
+        2 => Err("NetBird is already active or changing.".into()),
+        _ => Err(
+            "Could not reconnect. Check your network and that this peer is still enrolled.".into(),
+        ),
+    }
+}
+
+pub(super) fn peers() -> Result<Vec<super::PeerEntry>, String> {
+    let mut buffer = vec![0u8; 1024 * 1024];
+    // SAFETY: the SDK writes at most capacity bytes and does not retain the pointer.
+    let len = unsafe { shitty_netbird_peers(buffer.as_mut_ptr().cast(), buffer.len() as i32) };
+    let bytes = buffer
+        .get(..len as usize)
+        .filter(|b| !b.is_empty())
+        .ok_or("Could not retrieve NetBird peers.")?;
+    serde_json::from_slice(bytes).map_err(|_| "Could not read NetBird peers.".into())
 }
 
 pub(super) fn leave() -> Result<(), String> {

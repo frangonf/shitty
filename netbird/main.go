@@ -69,8 +69,11 @@ func shitty_netbird_current() C.uint64_t {
 
 //export shitty_netbird_join
 func shitty_netbird_join(server, key *C.char) C.int {
-	raw := C.GoString(server)
-	if !validManagement(raw) {
+	return start(embed.Options{ManagementURL: C.GoString(server), SetupKey: C.GoString(key)})
+}
+
+func start(opts embed.Options) C.int {
+	if !validManagement(opts.ManagementURL) {
 		return 1
 	}
 	state.Lock()
@@ -86,13 +89,14 @@ func shitty_netbird_join(server, key *C.char) C.int {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	result := make(chan *embed.Client)
-	setup := C.GoString(key)
+	opts.DeviceName = "shitty-android"
+	opts.LogOutput = io.Discard
+	opts.BlockInbound = true
+	opts.BlockLANAccess = true
+	opts.DisableClientRoutes = true
+	opts.DisableIPv6 = true
 	go func() {
-		client, err := embed.New(embed.Options{
-			DeviceName: "shitty-android", SetupKey: setup, ManagementURL: raw,
-			LogOutput: io.Discard, BlockInbound: true, BlockLANAccess: true,
-			DisableClientRoutes: true, DisableIPv6: true,
-		})
+		client, err := embed.New(opts)
 		if err == nil {
 			err = client.Start(ctx)
 		}

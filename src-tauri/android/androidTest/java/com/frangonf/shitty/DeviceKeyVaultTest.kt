@@ -27,58 +27,105 @@ class DeviceKeyVaultTest {
         return constructor.newInstance(1L, command, 1L, 2L, response, args, mapper.getConstructor().newInstance())
     }
 
+    private inner class AuthenticatedCalls(
+        private val scenario: androidx.test.core.app.ActivityScenario<KeyVaultTestActivity>,
+    ) {
+        private val instrumentation = InstrumentationRegistry.getInstrumentation()
+        private val pin = InstrumentationRegistry.getArguments().getString("keyVaultPin")
+        init {
+            org.junit.Assume.assumeTrue("Supply keyVaultPin on a disposable secured emulator", pin != null && pin.matches(Regex("[0-9]{4,12}")))
+        }
+
+        fun invokeAndAuthenticate(
+            command: String,
+            args: String,
+            expectedCallback: Long = 1,
+            existing: KeyStorePlugin? = null,
+            authenticate: Boolean = true,
+        ): org.json.JSONObject {
+            val result = java.util.concurrent.atomic.AtomicReference<Pair<Long, String>>()
+            val done = java.util.concurrent.CountDownLatch(1)
+            scenario.onActivity { activity ->
+                val response: (Long, String) -> Unit = { callback, data -> result.set(Pair(callback, data)); done.countDown() }
+                val invoke = testInvoke(command, args, response)
+                val plugin = existing ?: KeyStorePlugin(activity)
+                when (command) {
+                    "save" -> plugin.save(invoke)
+                    "unlock" -> plugin.unlock(invoke)
+                    "netbirdSave" -> plugin.netbirdSave(invoke)
+                    "netbirdUnlock" -> plugin.netbirdUnlock(invoke)
+                    "netbirdForget" -> plugin.netbirdForget(invoke)
+                    "netbirdStatus" -> plugin.netbirdStatus(invoke)
+                    else -> error("Unknown command")
+                }
+            }
+            if (!authenticate) {
+                // A cached unlock must answer without showing any prompt.
+                assertTrue("Cached unlock did not complete", done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(result.get().second, expectedCallback, result.get().first)
+                return org.json.JSONObject(result.get().second.takeUnless { it == "null" } ?: "{}")
+            }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 10000
+            fun hasPin(node: android.view.accessibility.AccessibilityNodeInfo?): Boolean {
+                if (node == null) return false
+                if (node.text?.toString()?.contains("PIN") == true) return true
+                return (0 until node.childCount).any { hasPin(node.getChild(it)) }
+            }
+            while (!hasPin(instrumentation.uiAutomation.rootInActiveWindow) && done.count > 0 && android.os.SystemClock.elapsedRealtime() < deadline) {
+                android.os.SystemClock.sleep(50)
+            }
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand("input text $pin")
+            ).use { it.readBytes() }
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand("input keyevent 66")
+            ).use { it.readBytes() }
+            assertTrue("Device authentication did not complete", done.await(15, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(result.get().second, expectedCallback, result.get().first)
+            return org.json.JSONObject(result.get().second.takeUnless { it == "null" } ?: "{}")
+        }
+    }
+
+    @Test
+    fun netbirdIdentityIsIsolatedAndRequiresAuthenticationAfterReopening() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val vault = DeviceKeyVault(context, DeviceKeyVault.Purpose.NETBIRD)
+        org.junit.Assume.assumeTrue("Use a fresh test device", vault.list().isEmpty())
+        androidx.test.core.app.ActivityScenario.launch(KeyVaultTestActivity::class.java).use { scenario ->
+            val calls = AuthenticatedCalls(scenario)
+            val payload = """{"identity":"synthetic-netbird-identity"}"""
+            try {
+                calls.invokeAndAuthenticate("netbirdSave", payload)
+                val id = vault.list().single().getString("id")
+                val file = java.io.File(context.noBackupFilesDir, "netbird/$id.json")
+                assertFalse(file.readText().contains("synthetic-netbird-identity"))
+                val status = calls.invokeAndAuthenticate("netbirdStatus", "{}", authenticate = false)
+                assertTrue(status.getBoolean("saved"))
+                assertFalse(status.has("identity"))
+                assertTrue(DeviceKeyVault(context).list().none { it.getString("id") == id })
+                assertThrows(Exception::class.java) { DeviceKeyVault(context).beginLoad(id) }
+                assertThrows(Exception::class.java) { vault.beginLoad(id).finish() }
+                val loaded = calls.invokeAndAuthenticate("netbirdUnlock", "{}")
+                assertEquals("synthetic-netbird-identity", loaded.getString("identity"))
+                calls.invokeAndAuthenticate("netbirdForget", "{}", authenticate = false)
+                assertFalse(file.exists())
+                assertFalse(KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.containsAlias("shitty.netbird.$id"))
+            } finally {
+                vault.list().forEach { vault.delete(it.getString("id")) }
+            }
+        }
+    }
+
     @Test
     fun authenticatedSaveAndUnlockSurviveReopeningAndCacheOnlyForTheAppRun() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val pin = InstrumentationRegistry.getArguments().getString("keyVaultPin")
-        org.junit.Assume.assumeTrue("Supply keyVaultPin on a disposable secured emulator", pin != null && pin.matches(Regex("[0-9]{4,12}")))
-        val context = instrumentation.targetContext
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
         val vault = DeviceKeyVault(context)
-        assertTrue(vault.available())
         var savedId: String? = null
         androidx.test.core.app.ActivityScenario.launch(KeyVaultTestActivity::class.java).use { scenario ->
-            fun invokeAndAuthenticate(
-                command: String,
-                args: String,
-                expectedCallback: Long = 1,
-                existing: KeyStorePlugin? = null,
-                authenticate: Boolean = true,
-            ): org.json.JSONObject {
-                val result = java.util.concurrent.atomic.AtomicReference<Pair<Long, String>>()
-                val done = java.util.concurrent.CountDownLatch(1)
-                scenario.onActivity { activity ->
-                    val response: (Long, String) -> Unit = { callback, data -> result.set(Pair(callback, data)); done.countDown() }
-                    val invoke = testInvoke(command, args, response)
-                    val plugin = existing ?: KeyStorePlugin(activity)
-                    if (command == "save") plugin.save(invoke) else plugin.unlock(invoke)
-                }
-                if (!authenticate) {
-                    // A cached unlock must answer without showing any prompt.
-                    assertTrue("Cached unlock did not complete", done.await(5, java.util.concurrent.TimeUnit.SECONDS))
-                    assertEquals(result.get().second, expectedCallback, result.get().first)
-                    return org.json.JSONObject(result.get().second)
-                }
-                val deadline = android.os.SystemClock.elapsedRealtime() + 10000
-                fun hasPin(node: android.view.accessibility.AccessibilityNodeInfo?): Boolean {
-                    if (node == null) return false
-                    if (node.text?.toString()?.contains("PIN") == true) return true
-                    return (0 until node.childCount).any { hasPin(node.getChild(it)) }
-                }
-                while (!hasPin(instrumentation.uiAutomation.rootInActiveWindow) && done.count > 0 && android.os.SystemClock.elapsedRealtime() < deadline) {
-                    android.os.SystemClock.sleep(50)
-                }
-                android.os.ParcelFileDescriptor.AutoCloseInputStream(
-                    instrumentation.uiAutomation.executeShellCommand("input text $pin")
-                ).use { it.readBytes() }
-                android.os.ParcelFileDescriptor.AutoCloseInputStream(
-                    instrumentation.uiAutomation.executeShellCommand("input keyevent 66")
-                ).use { it.readBytes() }
-                assertTrue("Device authentication did not complete", done.await(15, java.util.concurrent.TimeUnit.SECONDS))
-                assertEquals(result.get().second, expectedCallback, result.get().first)
-                return org.json.JSONObject(result.get().second)
-            }
+            val calls = AuthenticatedCalls(scenario)
+            assertTrue(vault.available())
             try {
-                val saved = invokeAndAuthenticate("save", """{"name":"Roundtrip test","privateKey":"synthetic-private-key","fingerprint":"SHA256:test"}""")
+                val saved = calls.invokeAndAuthenticate("save", """{"name":"Roundtrip test","privateKey":"synthetic-private-key","fingerprint":"SHA256:test"}""")
                 savedId = saved.getString("id")
                 val file = java.io.File(context.noBackupFilesDir, "ssh-keys/$savedId.json")
                 assertFalse(file.readText().contains("synthetic-private-key"))
@@ -89,18 +136,18 @@ class DeviceKeyVaultTest {
                 lateinit var session: KeyStorePlugin
                 scenario.onActivity { session = KeyStorePlugin(it) }
                 val unlockArgs = """{"id":"$savedId","destination":"user@example.com"}"""
-                val loaded = invokeAndAuthenticate("unlock", unlockArgs, existing = session)
+                val loaded = calls.invokeAndAuthenticate("unlock", unlockArgs, existing = session)
                 assertEquals("synthetic-private-key", loaded.getString("privateKey"))
                 // Same app run: reuse the unlocked key without another prompt.
-                val cached = invokeAndAuthenticate("unlock", unlockArgs, existing = session, authenticate = false)
+                val cached = calls.invokeAndAuthenticate("unlock", unlockArgs, existing = session, authenticate = false)
                 assertEquals("synthetic-private-key", cached.getString("privateKey"))
                 // Closing shitty (activity destroyed) forgets it; a new run must authenticate.
                 scenario.onActivity { session.onDestroy(it) }
-                val again = invokeAndAuthenticate("unlock", unlockArgs, existing = session)
+                val again = calls.invokeAndAuthenticate("unlock", unlockArgs, existing = session)
                 assertEquals("synthetic-private-key", again.getString("privateKey"))
                 val tampered = org.json.JSONObject(file.readText()).put("name", "Tampered label")
                 file.writeText(tampered.toString())
-                val rejected = invokeAndAuthenticate("unlock", """{"id":"$savedId"}""", 2)
+                val rejected = calls.invokeAndAuthenticate("unlock", """{"id":"$savedId"}""", 2)
                 assertFalse(rejected.has("privateKey"))
             } finally {
                 savedId?.let { vault.delete(it) }

@@ -454,6 +454,21 @@ async fn embedded_netbird_ssh_and_mosh() {
     })
     .await
     .expect("fixture peer failed to bind");
+    netbird::exercise_restore().await;
+    let peers = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let peers = netbird::netbird_peers().await.unwrap();
+            if !peers.is_empty() {
+                break peers;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("no overlay peers");
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].name, "peer1.shitty.test");
+    assert_eq!(peers[0].ip.to_string(), "100.99.0.2");
     assert!(netbird::connect("netbird://100.99.0.3", 22).await.is_err());
     tokio::time::timeout(Duration::from_secs(45), exercise_channels(fixture(33)))
         .await
