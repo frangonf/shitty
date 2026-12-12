@@ -213,11 +213,46 @@ pub fn prepare_key(mut request: SaveKeyRequest) -> Result<PreparedKey, String> {
     })
 }
 
-fn generate_ed25519(name: String) -> Result<PreparedKey, String> {
-    use russh::keys::ssh_key::{LineEnding, PrivateKey, private::Ed25519Keypair};
-    let mut seed = zeroize::Zeroizing::new([0u8; 32]);
-    getrandom::fill(&mut *seed).map_err(|_| "Device randomness unavailable.")?;
-    let key = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+pub enum KeyAlgorithm {
+    #[default]
+    #[serde(rename = "ssh-ed25519")]
+    Ed25519,
+    #[serde(rename = "ecdsa-sha2-nistp384")]
+    P384,
+    #[serde(rename = "ssh-mldsa44-ed25519")]
+    MlDsa44Ed25519,
+    #[serde(rename = "ssh-mldsa87-p384")]
+    MlDsa87P384,
+}
+
+impl From<KeyAlgorithm> for russh::keys::Algorithm {
+    fn from(value: KeyAlgorithm) -> Self {
+        match value {
+            KeyAlgorithm::Ed25519 => Self::Ed25519,
+            KeyAlgorithm::P384 => Self::Ecdsa {
+                curve: russh::keys::EcdsaCurve::NistP384,
+            },
+            KeyAlgorithm::MlDsa44Ed25519 => Self::MlDsa44Ed25519,
+            KeyAlgorithm::MlDsa87P384 => Self::MlDsa87P384,
+        }
+    }
+}
+
+pub(crate) fn generate_private(algorithm: KeyAlgorithm) -> Result<russh::keys::PrivateKey, String> {
+    use rand::{
+        SeedableRng,
+        rngs::{StdRng, SysRng},
+    };
+    use russh::keys::PrivateKey;
+    let mut rng =
+        StdRng::try_from_rng(&mut SysRng).map_err(|_| "Device randomness unavailable.")?;
+    PrivateKey::random(&mut rng, algorithm.into()).map_err(|_| "SSH key generation failed.".into())
+}
+
+fn generate(name: String, algorithm: KeyAlgorithm) -> Result<PreparedKey, String> {
+    use russh::keys::ssh_key::LineEnding;
+    let key = generate_private(algorithm)?;
     let pem = key
         .to_openssh(LineEnding::LF)
         .map_err(|_| "Could not encode SSH key.")?;
@@ -230,6 +265,7 @@ fn generate_ed25519(name: String) -> Result<PreparedKey, String> {
 
 #[tauri::command]
 pub async fn key_generate(
+    algorithm: Option<KeyAlgorithm>,
     name: String,
     store: tauri::State<'_, KeyStore>,
 ) -> Result<crate::server_profiles::VaultStatus, String> {
@@ -243,9 +279,10 @@ pub async fn key_generate(
         key: PreparedKey,
     }
     let grant: Grant = store.call("keyGrant", ()).await?;
-    let key = tauri::async_runtime::spawn_blocking(move || generate_ed25519(name))
-        .await
-        .map_err(|_| "Key generation failed.")??;
+    let key =
+        tauri::async_runtime::spawn_blocking(move || generate(name, algorithm.unwrap_or_default()))
+            .await
+            .map_err(|_| "Key generation failed.")??;
     store.call("generateKey", Write { grant, key }).await
 }
 
@@ -270,18 +307,28 @@ mod tests {
     use super::*;
     #[test]
     fn generation_matches_public_metadata_and_uses_fresh_randomness() {
-        let a = generate_ed25519("device".into()).unwrap();
-        let b = generate_ed25519("device".into()).unwrap();
-        assert_ne!(a.fingerprint, b.fingerprint);
-        let public = russh::keys::PublicKey::from_openssh(&a.public_key).unwrap();
-        let key = russh::keys::decode_secret_key(&a.private_key, None).unwrap();
-        assert_eq!(&public, key.public_key());
-        assert_eq!(
-            public.fingerprint(russh::keys::HashAlg::Sha256).to_string(),
-            a.fingerprint
-        );
-        assert!(a.public_key.starts_with("ssh-ed25519 "));
-        assert!(!a.needs_passphrase);
-        assert!(generate_ed25519("  ".into()).is_err());
+        for identifier in [
+            "ssh-ed25519",
+            "ecdsa-sha2-nistp384",
+            "ssh-mldsa44-ed25519",
+            "ssh-mldsa87-p384",
+        ] {
+            let algorithm: KeyAlgorithm =
+                serde_json::from_value(serde_json::json!(identifier)).unwrap();
+            let a = generate("device".into(), algorithm).unwrap();
+            let b = generate("device".into(), algorithm).unwrap();
+            assert_ne!(a.fingerprint, b.fingerprint);
+            let public = russh::keys::PublicKey::from_openssh(&a.public_key).unwrap();
+            let key = russh::keys::decode_secret_key(&a.private_key, None).unwrap();
+            assert_eq!(public.algorithm().as_str(), identifier);
+            assert_eq!(&public, key.public_key());
+            assert_eq!(
+                public.fingerprint(russh::keys::HashAlg::Sha256).to_string(),
+                a.fingerprint
+            );
+            assert!(!a.needs_passphrase);
+        }
+        assert!(generate("  ".into(), KeyAlgorithm::Ed25519).is_err());
+        assert!(serde_json::from_str::<KeyAlgorithm>(r#""ssh-dss""#).is_err());
     }
 }

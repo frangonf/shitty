@@ -87,7 +87,7 @@ Android supports private-key import and [Saved servers](ssh-keys.md), with one
 device-authenticated vault unlock and optional saved passwords or key
 passphrases. Legacy saved keys migrate into the vault when used in a saved profile.
 
-The stack implements Rust-generated Ed25519 keys, public-key management
+The stack implements Ed25519, ECDSA P-384 and experimental ML-DSA composite keys, public-key management
 and confirmed remote installation. See the [key management plan](server-key-management.md)
 for remaining hardware and server checks.
 
