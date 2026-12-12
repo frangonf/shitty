@@ -5,6 +5,7 @@
 //! frontend only renders versioned binary snapshots and never parses escape
 //! bytes. See `docs/ADR-0001-architecture.md` for the full decision record.
 
+mod agent;
 pub mod blocks;
 pub mod engine;
 pub mod key_store;
@@ -313,6 +314,7 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let known_hosts_path = data_dir.join("known-hosts.json");
             let known_hosts = KnownHosts::load(&known_hosts_path)?;
+            app.manage(agent::Agents::default());
             app.manage(SessionManager::new(known_hosts, Some(known_hosts_path)));
             app.manage(std::sync::Arc::new(server_bookmarks::BookmarkStore::new(
                 data_dir.join("server-bookmarks.json"),
@@ -320,6 +322,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent::agent_open,
+            agent::agent_action,
             app_info_cmd,
             server_bookmarks::server_bookmarks,
             server_bookmarks::server_bookmarks_update,

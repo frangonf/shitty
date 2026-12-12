@@ -41,7 +41,10 @@ interface SessionNavigation {
   error: string | null;
 }
 
-export function useSessionNavigation(defaultView: TerminalViewMode) {
+export function useSessionNavigation(
+  defaultView: TerminalViewMode,
+  onEnded: (id: number) => void,
+) {
   const [navigation, setNavigation] = useState<SessionNavigation>({
     screen: "connect",
     sessions: [],
@@ -158,6 +161,7 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
           return;
         }
         if (event.type === "status" && event.status === "disconnected") {
+          onEnded(sessionId);
           const intentional = detached.current.delete(sessionId);
           if (!intentional && active.current === sessionId) scheduleRecovery();
           setNavigation((state) => {

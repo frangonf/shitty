@@ -1,0 +1,299 @@
+//! Dedicated SSH exec channel. No PTY, terminal bytes or shell injection.
+use crate::ssh::manager::SessionManager;
+use russh::ChannelMsg;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::mpsc;
+
+const MAX_RECORD: usize = 4 * 1024 * 1024;
+const MAX_INPUT: usize = 65536;
+
+#[derive(Default, Clone)]
+pub struct Agents(Arc<Mutex<HashMap<u64, mpsc::Sender<Action>>>>);
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Action {
+    Prompt { message: String },
+    Abort,
+    Close,
+    Confirm { id: String, confirmed: bool },
+    Cancel { id: String },
+    Answer { id: String, value: String },
+}
+
+impl Action {
+    fn wire(self) -> Option<Value> {
+        Some(match self {
+            Self::Close => return None,
+            Self::Abort => json!({"type":"abort"}),
+            Self::Prompt { message } => json!({"type":"prompt","message":message}),
+            Self::Confirm { id, confirmed } => {
+                json!({"type":"extension_ui_response","id":id,"confirmed":confirmed})
+            }
+            Self::Cancel { id } => json!({"type":"extension_ui_response","id":id,"cancelled":true}),
+            Self::Answer { id, value } => {
+                json!({"type":"extension_ui_response","id":id,"value":value})
+            }
+        })
+    }
+}
+
+#[tauri::command]
+pub fn agent_action(
+    session_id: u64,
+    action: Action,
+    agents: tauri::State<'_, Agents>,
+) -> Result<(), String> {
+    let valid = match &action {
+        Action::Prompt { message } => !message.trim().is_empty() && message.len() <= MAX_INPUT,
+        Action::Confirm { id, .. } | Action::Cancel { id } => id.len() <= 256,
+        Action::Answer { id, value } => id.len() <= 256 && value.len() <= MAX_INPUT,
+        _ => true,
+    };
+    if !valid {
+        return Err("Invalid or oversized agent input.".into());
+    }
+    agents
+        .0
+        .lock()
+        .map_err(|_| "Agent unavailable.")?
+        .get(&session_id)
+        .ok_or("Agent closed.")?
+        .try_send(action)
+        .map_err(|_| "Agent busy or disconnected.".into())
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().chars().take(16384).collect()
+}
+
+fn project(v: &Value) -> Option<Value> {
+    Some(match v["type"].as_str()? {
+        "response" if v["command"] == "get_state" && v["success"] == true => json!({"kind":"idle"}),
+        "agent_start" => json!({"kind":"running"}),
+        "agent_settled" => json!({"kind":"idle"}),
+        "message_update" if v["assistantMessageEvent"]["type"] == "text_delta" => {
+            json!({"kind":"text","text":text(&v["assistantMessageEvent"]["delta"])})
+        }
+        "message_end" if v["message"]["errorMessage"].is_string() => {
+            json!({"kind":"error","text":text(&v["message"]["errorMessage"])})
+        }
+        "tool_execution_start" => {
+            json!({"kind":"tool","text":text(&v["toolName"]),"path":text(&v["args"]["path"])})
+        }
+        "tool_execution_end" => {
+            json!({"kind":"result","text":text(&v["result"]["content"][0]["text"]),"diff":text(&v["result"]["details"]["diff"]),"failed":v["isError"]==true})
+        }
+        "extension_ui_request"
+            if matches!(
+                v["method"].as_str(),
+                Some("confirm" | "select" | "input" | "editor")
+            ) =>
+        {
+            let id = v["id"].as_str()?;
+            if id.len() > 256 {
+                return None;
+            }
+            let options: Vec<_> = v["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(32)
+                .filter_map(Value::as_str)
+                .filter(|s| s.len() <= 512)
+                .collect();
+            let overflow = ["message", "title", "prefill"]
+                .iter()
+                .any(|field| v[field].as_str().is_some_and(|s| s.chars().count() > 16384))
+                || v["options"]
+                    .as_array()
+                    .is_some_and(|a| a.len() != options.len());
+            json!({"kind":"question","overflow":overflow,"timeout":v["timeout"].as_u64().filter(|n|*n<=2147483647),"prefill":text(&v["prefill"]),"method":v["method"],"id":id,"title":text(&v["title"]),"text":text(&v["message"]),"options":options})
+        }
+        "response" if v["success"] == false => json!({"kind":"error","text":text(&v["error"])}),
+        "response" if v["command"] == "prompt" && v["data"]["disposition"] == "handled" => {
+            json!({"kind":"idle"})
+        }
+        _ => return None,
+    })
+}
+
+#[derive(Default)]
+struct Lines(Vec<u8>);
+impl Lines {
+    fn feed(
+        &mut self,
+        bytes: &[u8],
+        mut emit: impl FnMut(Value) -> Result<(), String>,
+    ) -> Result<(), String> {
+        for part in bytes.split_inclusive(|b| *b == b'\n') {
+            if self.0.len() + part.len() > MAX_RECORD {
+                return Err("Pi response exceeded the record limit.".into());
+            }
+            self.0.extend_from_slice(part);
+            if self.0.last() == Some(&b'\n') {
+                let value: Value =
+                    serde_json::from_slice(&self.0).map_err(|_| "Unexpected Pi RPC output.")?;
+                self.0.clear();
+                if let Some(event) = project(&value) {
+                    emit(event)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn command(directory: &str) -> Result<String, String> {
+    const PI: &str = "exec pi --mode rpc --no-session";
+    if directory.is_empty() {
+        return Ok(PI.to_owned());
+    }
+    if directory.len() > 512
+        || directory.starts_with('-')
+        || !directory
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_.- ".contains(&b))
+    {
+        return Err("Use a remote directory with letters, digits, spaces, /, _, - or dots.".into());
+    }
+    let relative = if directory.starts_with('/') { "" } else { "./" };
+    Ok(format!("cd '{relative}{directory}' && {PI}"))
+}
+
+async fn drive(
+    command: String,
+    channel: &mut russh::Channel<russh::client::Msg>,
+    mut actions: mpsc::Receiver<Action>,
+    events: &tauri::ipc::Channel<Value>,
+) -> Result<(), String> {
+    channel
+        .exec(true, command)
+        .await
+        .map_err(|_| "Cannot start Pi.")?;
+    let mut ready = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let mut lines = Lines::default();
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline), if !ready => {
+                return Err("Pi did not report its state in time.".into())
+            }
+            action = actions.recv() => {
+                let Some(value) = action.and_then(Action::wire) else { return Ok(()) };
+                let mut bytes = value.to_string().into_bytes();
+                bytes.push(b'\n');
+                tokio::time::timeout(Duration::from_secs(15), channel.data(bytes.as_slice()))
+                    .await.map_err(|_| "Pi input timed out.")?
+                    .map_err(|_| "Pi channel closed.")?;
+            }
+            message = channel.wait() => match message {
+                Some(ChannelMsg::Success) => {
+                    channel.data(&b"{\"type\":\"get_state\"}\n"[..]).await
+                        .map_err(|_| "Could not request Pi state.")?;
+                }
+                Some(ChannelMsg::Data { data }) => lines.feed(&data, |value| {
+                    if value["kind"] == "idle" { ready = true }
+                    events.send(value).map_err(|_| "Agent view closed.".into())
+                })?,
+                Some(ChannelMsg::Failure | ChannelMsg::ExitSignal { .. }) => return Err("Pi RPC failed.".into()),
+                Some(ChannelMsg::ExitStatus { exit_status }) if exit_status != 0 => {
+                    return Err("Pi exited with an error. Check remote Pi installation and configuration.".into())
+                }
+                Some(ChannelMsg::Close) | None => return Ok(()),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn agent_open(
+    session_id: u64,
+    directory: String,
+    events: tauri::ipc::Channel<Value>,
+    manager: tauri::State<'_, SessionManager>,
+    agents: tauri::State<'_, Agents>,
+) -> Result<(), String> {
+    let command = command(&directory)?;
+    let host = manager.connected(session_id).await?;
+    let mut channel = host.get().ok_or("Connection ended.")?.channel().await?;
+    let (tx, rx) = mpsc::channel(8);
+    let agents = agents.inner().clone();
+    {
+        let mut sessions = agents.0.lock().map_err(|_| "Agent unavailable.")?;
+        if sessions.contains_key(&session_id) {
+            return Err("Pi is already running.".into());
+        }
+        sessions.insert(session_id, tx);
+    }
+    tokio::spawn(async move {
+        let result = drive(command, &mut channel, rx, &events).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), channel.close()).await;
+        if let Ok(mut sessions) = agents.0.lock() {
+            sessions.remove(&session_id);
+        }
+        let _ = events.send(json!({"kind":"closed","text":result.err().unwrap_or_default()}));
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn split_rpc_stream_excludes_hidden_fields_and_keeps_unicode() {
+        let source = concat!(
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"界","partial":"hidden"}}"#,
+            "\n",
+            r#"{"type":"agent_settled"}"#,
+            "\n"
+        );
+        let mut lines = Lines::default();
+        let mut result = Vec::new();
+        for part in source.as_bytes().chunks(1) {
+            lines
+                .feed(part, |item| {
+                    result.push(item);
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            result,
+            vec![json!({"kind":"text","text":"界"}), json!({"kind":"idle"})]
+        );
+        assert!(lines.feed(b"invalid\n", |_| Ok(())).is_err());
+    }
+    #[test]
+    fn project_directory_is_one_literal_argument() {
+        assert_eq!(
+            command("src/my app").unwrap(),
+            "cd './src/my app' && exec pi --mode rpc --no-session"
+        );
+        for dir in ["--help", "dev;exit", "x'", "\n", "$(pwd)"] {
+            assert!(command(dir).is_err());
+        }
+    }
+    #[test]
+    fn oversized_confirmation_is_cancel_only() {
+        let event=project(&json!({"type":"extension_ui_request","method":"confirm","id":"a","message":"x".repeat(20000)})).unwrap();
+        assert_eq!(event["overflow"], true);
+    }
+    #[test]
+    fn answers_are_scoped_to_the_request() {
+        let action = Action::Confirm {
+            id: "123".into(),
+            confirmed: false,
+        };
+        assert_eq!(
+            action.wire().unwrap(),
+            json!({"type":"extension_ui_response","id":"123","confirmed":false})
+        );
+    }
+}

@@ -12,6 +12,7 @@ import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 
 interface TerminalSettingsProps {
   session: {
+    agent?: { active: boolean; open: (directory: string) => void } | undefined;
     install?: { sessionId: number; destination: string } | undefined;
     host: string;
     workspace?: string | null;
@@ -52,6 +53,7 @@ export function TerminalSettings({
   onMinimize,
   onClose,
 }: TerminalSettingsProps) {
+  const [directory, setDirectory] = useState("");
   const orientationLabel =
     orientation === "portrait" ? "Portrait preference" : "Landscape preference";
 
@@ -184,6 +186,33 @@ export function TerminalSettings({
             name={session.workspace}
             sessionId={session.sessionId}
           />
+        )}
+        {session?.agent && (
+          <details className="border-t border-zinc-800 py-2 text-sm">
+            <summary className="py-3">Pi coding agent</summary>
+            {!session.agent.active && (
+              <>
+                <p>
+                  Start a new temporary Pi process over SSH. Pi can run tools
+                  and change files with your account permissions without asking
+                  first. Use a trusted project. Disconnecting ends the agent.
+                </p>
+                <input
+                  aria-label="Remote project directory"
+                  placeholder="Login directory"
+                  className="my-2 min-h-11 w-full rounded bg-zinc-800 px-3"
+                  value={directory}
+                  onChange={(event) => setDirectory(event.target.value)}
+                />
+              </>
+            )}
+            <button
+              className="min-h-11 w-full rounded bg-amber-600 text-zinc-950"
+              onClick={() => session.agent?.open(directory)}
+            >
+              {session.agent.active ? "Return to Pi" : "Start remote Pi"}
+            </button>
+          </details>
         )}
         {session?.install && <InstallKey {...session.install} />}
         {onOpenSessions && (

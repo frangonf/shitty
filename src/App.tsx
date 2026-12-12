@@ -13,6 +13,8 @@ import {
   type SetStateAction,
 } from "react";
 
+import { Agent } from "./Agent";
+import { useAgents } from "./useAgents";
 import { sessionHeaderLabel } from "./sessionHeader";
 import { initialSessionState, type HostKeyPrompt } from "./sessionState";
 import { ConversationFeed } from "./terminal/ConversationFeed";
@@ -130,6 +132,7 @@ function App() {
       // Keep the preference usable for this app run if storage is denied.
     }
   }, [defaultView]);
+  const agents = useAgents();
   const {
     screen,
     sessions,
@@ -146,7 +149,7 @@ function App() {
     disconnect,
     stopRecovery,
     minimize,
-  } = useSessionNavigation(defaultView);
+  } = useSessionNavigation(defaultView, agents.forget);
   const checkedStartupVault = useRef(false);
   const takeStartupUnlock = useCallback(() => {
     if (checkedStartupVault.current) return false;
@@ -209,6 +212,7 @@ function App() {
               );
               const number = repeatedLabel ? `Session ${session.id}` : null;
               const accessibleName = number ? `${label} · ${number}` : label;
+              const pi = agents.states.get(session.id);
               const detailsId = `session-details-${session.id}`;
               const status = session.state.hostKeyPrompt
                 ? "Verify host key"
@@ -236,6 +240,17 @@ function App() {
                       {session.unread ? " · New output" : ""}
                     </span>
                   </button>
+                  {pi && (
+                    <button
+                      className="min-h-11 rounded border border-amber-700 px-2 text-xs text-amber-400"
+                      onClick={() => {
+                        navigate(session.id);
+                        agents.show(session.id);
+                      }}
+                    >
+                      Pi · {pi.questions.length ? "Answer" : pi.phase}
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label={`${session.workspace ? "Detach" : "Disconnect"} ${accessibleName}`}
@@ -253,10 +268,23 @@ function App() {
     );
   }
 
+  if (current && agents.view === current.id)
+    return (
+      <Agent
+        key={current.id}
+        sessionId={current.id}
+        destination={current.username + "@" + sessionHeaderLabel(current)}
+        agents={agents}
+      />
+    );
   return (
     <TerminalWorkspace
       key={current?.id ?? "connect"}
       liveSession={current}
+      agent={current ? agents.states.get(current.id) : undefined}
+      openAgent={(directory) => {
+        if (current) void agents.open(current.id, directory);
+      }}
       error={error}
       connecting={connecting}
       defaultView={defaultView}
@@ -304,6 +332,8 @@ function SessionMinimizeButton({ onMinimize }: { onMinimize: () => void }) {
 }
 
 interface TerminalWorkspaceProps {
+  agent: import("./agentState").AgentState | undefined;
+  openAgent: (directory: string) => void;
   liveSession: LiveSession | null;
   error: string | null;
   connecting: boolean;
@@ -326,6 +356,8 @@ interface TerminalWorkspaceProps {
 
 function TerminalWorkspace({
   liveSession,
+  agent,
+  openAgent,
   error,
   connecting,
   defaultView,
@@ -745,6 +777,14 @@ function TerminalWorkspace({
               </>
             )}
           </div>
+          {connected && agent && agent.phase !== "closed" && (
+            <button
+              className="min-h-11 rounded border border-amber-700 px-2 text-xs text-amber-400"
+              onClick={() => openAgent(agent.directory)}
+            >
+              Pi · {agent.questions.length ? "Answer" : agent.phase}
+            </button>
+          )}
           {connected && (
             <>
               <button
@@ -928,6 +968,12 @@ function TerminalWorkspace({
           session={
             liveSession
               ? {
+                  agent: inputReady
+                    ? {
+                        active: !!agent && agent.phase !== "closed",
+                        open: openAgent,
+                      }
+                    : undefined,
                   install:
                     inputReady &&
                     liveSession.passwordLogin &&

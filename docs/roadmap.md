@@ -138,3 +138,21 @@ Navigation, cancellation, a vault lock, an explicit exit or a credential
 failure stops recovery. A quick connection or manually entered credential
 requires connecting again. No outgoing keystrokes are replayed. The app
 does not store a terminal transcript or an automatic startup connection.
+
+## Pi over SSH
+
+Open **Settings → Pi coding agent**, optionally choose a remote project
+directory, then select **Start remote Pi**. This starts a temporary RPC process
+on a separate channel in the current SSH connection. Configure Pi on the
+server first. Only use trusted projects and extensions. The process has the
+remote account's permissions. Pi can run tools without prompting. The client
+displays questions when an extension explicitly requests interaction.
+
+**Stop** aborts the current turn. **Terminal** leaves Pi running while you
+use the terminal or **Sessions**. Tap the Pi status to return. **End agent**
+closes the channel. The structured conversation is local to that live SSH
+connection, including when the terminal is attached to zmx. It keeps up to
+80 recent entries in memory, displays text, bold spans, code fences, tool
+results and diffs, and limits each RPC record to 4 MiB. Verify an actual
+coding turn, extension questions, backgrounding and reconnect on the target
+device before release. Regular Pi in a PTY remains a separate acceptance path.
