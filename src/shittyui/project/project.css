@@ -1,3 +1,4 @@
+@import "../react/job.css";
 :root {
   color-scheme: dark;
   font:
@@ -159,8 +160,7 @@ aside b {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-article,
-.job-reader {
+article {
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -187,46 +187,6 @@ article .heading {
 [data-failed="true"] {
   color: #ff9798;
 }
-.job-tools {
-  flex-wrap: wrap;
-  justify-content: flex-start;
-  font-size: 14px;
-  color: var(--muted);
-}
-.job-tools input {
-  flex: 1;
-  min-width: 135px;
-  color: #ecf0f8;
-}
-.job-lines {
-  overflow: auto;
-  border-top: 1px solid var(--line);
-  min-height: 100px;
-}
-.job-line {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-.job-line button {
-  font: 13px monospace;
-  min-width: 6ch;
-  min-height: 32px;
-  padding: 6px;
-  color: var(--muted);
-  background: transparent;
-  text-align: right;
-  border-color: transparent;
-}
-.job-line:hover {
-  background: #171c27;
-}
-.job-line code {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: 14px/1.6 monospace;
-  min-width: 0;
-}
 @media (max-width: 680px) {
   main {
     padding: 0 12px;
@@ -252,21 +212,4 @@ article .heading {
     display: block;
     align-self: start;
   }
-}
-.job-line [aria-hidden="true"] {
-  vertical-align: middle;
-}
-.job-line .link {
-  margin-left: auto;
-  text-align: center;
-  min-width: 36px;
-}
-.job-line .link:hover,
-.job-line .link:focus-visible {
-  color: var(--mint);
-}
-.job-line[data-target="true"] {
-  background: #183830;
-  box-shadow: inset 3px 0 var(--mint);
-  color: #abfada;
 }

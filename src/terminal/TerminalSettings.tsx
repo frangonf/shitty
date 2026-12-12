@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { PottyJobs } from "../PottyJobs";
 import { InstallKey } from "../InstallKey";
 import type { SessionStatus } from "../sessionState";
 import { TerminalModeToggle } from "./TerminalModeToggle";
@@ -15,6 +16,7 @@ interface TerminalSettingsProps {
   extraKeys?: Shortcut[];
   onExtraKeys?: (keys: Shortcut[]) => void;
   session: {
+    potty?: boolean;
     agent?: { active: boolean; open: (directory: string) => void } | undefined;
     install?: { sessionId: number; destination: string } | undefined;
     host: string;
@@ -98,7 +100,7 @@ export function TerminalSettings({
             <div>
               <p className="text-sm font-medium">Presentation</p>
               <p className="text-xs text-zinc-500">
-                Alternate-screen apps always use Terminal.
+                Full-screen programs keep their terminal grid.
               </p>
             </div>
             <TerminalModeToggle
@@ -217,6 +219,9 @@ export function TerminalSettings({
             name={session.workspace}
             sessionId={session.sessionId}
           />
+        )}
+        {session?.potty && session.sessionId !== undefined && (
+          <PottyJobs key={session.sessionId} sessionId={session.sessionId} />
         )}
         {session?.agent && (
           <details className="border-t border-zinc-800 py-2 text-sm">

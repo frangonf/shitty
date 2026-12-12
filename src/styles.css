@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./shittyui/react/theme.css";
+@import "./shittyui/react/job.css";
 
 @font-face {
   font-family: "CaskaydiaMono Nerd Font Mono";

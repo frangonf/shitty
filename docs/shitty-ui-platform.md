@@ -312,10 +312,10 @@ test checks both paths in separate Chromium contexts on the same machine.
    identities, output, exit, truncation and recovery after a missing update.
    Preserve the same reading anchor while new output arrives. Test a host
    that can observe but cannot write, resize or execute.
-3. **shitty owns mobile access.** Prototype a narrow, versioned bridge over
-   a verified SSH channel to an explicitly chosen project. Demonstrate
-   desktop-to-phone handoff without exposing Potty's web gateway, duplicating
-   an emulator or starting another session manager. Keep ordinary SSH usable.
+3. **shitty owns mobile access.** The [native job reader](roadmap.md#potty-results-over-ssh)
+   can inspect retained results on a verified SSH connection. Live Potty
+   control currently uses the separate browser project reader. Verify a
+   physical handoff before expanding the native bridge.
 4. **Invite a third host.** Give an editor or agent-tool developer the fixtures
    and integration notes. Measure time to first useful result and compare
    finding a failure and returning to live work against that host's grid.

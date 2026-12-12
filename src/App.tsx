@@ -1052,6 +1052,7 @@ function TerminalWorkspace({
           session={
             liveSession
               ? {
+                  potty: inputReady && liveSession.transport === "ssh",
                   agent:
                     inputReady && liveSession.transport === "ssh"
                       ? {

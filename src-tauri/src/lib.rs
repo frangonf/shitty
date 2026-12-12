@@ -10,6 +10,7 @@ pub mod blocks;
 pub mod engine;
 pub mod key_store;
 pub mod osc;
+mod potty;
 mod provision;
 mod server_bookmarks;
 mod server_profiles;
@@ -332,6 +333,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            potty::potty_jobs,
+            potty::potty_result,
             agent::agent_open,
             agent::agent_action,
             app_info_cmd,
