@@ -359,6 +359,21 @@ run = "pnpm build:web"
 description = "Build the private ShittyUI embedding module with React supplied by its host"
 run = "node scripts/build-shittyui.ts"
 
+[tasks."build:potty"]
+description = "Build the optional browser guest with the local Potty SDK"
+depends = ["build:shittyui"]
+run = "node scripts/build-potty.ts"
+
+[tasks."dev:potty"]
+description = "Serve the browser-only guest on the LAN at port 5190"
+depends = ["build:potty"]
+run = "pnpm exec vite preview --outDir target/potty --host 0.0.0.0 --port 5190 --strictPort"
+
+[tasks."test:potty"]
+description = "Check Potty and ShittyUI in a disposable browser guest"
+depends = ["build:potty"]
+run = "node src/shittyui/potty/smoke.mjs"
+
 [tasks."build:rust"]
 description = "Build the Rust/Tauri desktop binary"
 run = "cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked"

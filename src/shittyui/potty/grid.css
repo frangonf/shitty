@@ -1,0 +1,40 @@
+article[data-live-fill]:has(.live-grid) {
+  flex: none;
+}
+.live-grid {
+  position: relative;
+  overflow: auto;
+  padding: 3px 8px;
+  white-space: pre;
+  overscroll-behavior-x: contain;
+}
+.live-grid > span {
+  position: absolute;
+  visibility: hidden;
+}
+.final-screen summary {
+  font-size: 13px;
+  line-height: 36px;
+  color: #a2abbd;
+  padding: 0 12px;
+  cursor: pointer;
+}
+.screen-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  padding: 6px 12px;
+  color: #a1b1c1;
+}
+.screen-note button {
+  color: #b9efab;
+  min-height: 32px;
+}
+.final-screen pre {
+  overflow: auto;
+  max-height: 15rem;
+  line-height: 18px;
+  font-size: 13px;
+  padding: 0 12px 10px;
+}
