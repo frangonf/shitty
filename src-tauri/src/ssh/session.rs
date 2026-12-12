@@ -237,6 +237,7 @@ impl client::Handler for ClientHandler {
 
 #[derive(Debug)]
 pub(crate) struct ConnectedHost {
+    pub workspace: Option<String>,
     pub client: std::sync::Weak<client::Handle<ClientHandler>>,
     pub host: String,
     pub port: u16,
@@ -256,6 +257,7 @@ impl ConnectedHost {
 }
 
 pub(crate) struct Launch {
+    pub workspace: Option<String>,
     pub token: String,
     pub authentication: Option<DeferredAuthentication>,
     pub connected: Arc<std::sync::OnceLock<ConnectedHost>>,
@@ -386,7 +388,7 @@ async fn run_connected(
         return Err(SessionError::new("SSH authentication failed"));
     }
 
-    let zsh_available = if LAUNCH_ZSH_FOR_SHITTY_UI {
+    let zsh_available = if LAUNCH_ZSH_FOR_SHITTY_UI && launch.workspace.is_none() {
         tokio::select! {
             available = remote_has_zsh(&client) => available,
             _ = cancellation(cancel) => return Err(SessionError::new("SSH setup cancelled")),
@@ -427,7 +429,24 @@ async fn run_connected(
         .set_env(false, "COLORTERM", "truecolor")
         .await
         .map_err(display_error)?;
-    if launch_zsh {
+    if let Some(name) = &launch.workspace {
+        channel
+            .exec(true, format!("exec zmx attach {name}"))
+            .await
+            .map_err(display_error)?;
+        match tokio::select! {
+            result = channel.wait() => result,
+            _ = tokio::time::sleep(Duration::from_secs(15)) => return Err(SessionError::new("Workspace attach timed out")),
+            _ = cancellation(cancel) => return Err(SessionError::new("Attach cancelled")),
+        } {
+            Some(ChannelMsg::Success) => {}
+            _ => {
+                return Err(SessionError::new(
+                    "Could not start zmx. Check that zmx is installed and on PATH.",
+                ));
+            }
+        }
+    } else if launch_zsh {
         channel
             .exec(shell_start_wants_reply(), zsh_launch_command(&launch.token))
             .await
@@ -447,6 +466,7 @@ async fn run_connected(
     .await?;
     let client = Arc::new(client);
     let _ = launch.connected.set(ConnectedHost {
+        workspace: launch.workspace.clone(),
         client: Arc::downgrade(&client),
         host: options.host.clone(),
         port: options.port,
@@ -510,6 +530,11 @@ async fn run_connected(
         }
     }
 
+    if launch.workspace.is_some() && exit_status == Some(127) {
+        return Err(SessionError::new(
+            "Remote zmx is unavailable. Install it or select ordinary SSH.",
+        ));
+    }
     if let Some(status) = exit_status {
         send_event(events, SessionEvent::ExitStatus { status }).await?;
     }

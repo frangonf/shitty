@@ -1,6 +1,12 @@
 import { FeedMemory } from "./terminal/feedMemory";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
-import { useCallback, useRef, useState } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  useEffect,
+  useEffectEvent,
+} from "react";
 import type { ConnectOptions, GridDimensions } from "./connection";
 import type { SavedServer } from "./SavedServers";
 import {
@@ -11,10 +17,12 @@ import {
 } from "./sessionState";
 import type { TerminalViewMode } from "./terminal/terminalViewMode";
 
-export type ConnectionRequest =
-  ConnectOptions | { profile: SavedServer; secret: string | null };
+export type ConnectionRequest = (
+  ConnectOptions | { profile: SavedServer; secret: string | null }
+) & { workspace?: string };
 
 export interface LiveSession {
+  workspace: string | null;
   id: number;
   host: string;
   port: number;
@@ -39,15 +47,36 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
     sessions: [],
     error: null,
   });
+  const [retry, setRetry] = useState<{
+    profile: SavedServer;
+    workspace: string;
+    grid: GridDimensions;
+    tries: number;
+  } | null>(null);
+  const locks = useRef(0);
+  useEffect(() => {
+    const lock = () => {
+      locks.current++;
+      setRetry(null);
+    };
+    window.addEventListener("shitty:vault-locked", lock);
+    return () => window.removeEventListener("shitty:vault-locked", lock);
+  }, []);
+  const detached = useRef(new Set<number>());
   const [connecting, setConnecting] = useState(false);
   const connectionAttempt = useRef<{ openOnConnect: boolean } | null>(null);
   const { screen, sessions, error } = navigation;
+  const active = useRef(screen);
+  useEffect(() => {
+    active.current = screen;
+  }, [screen]);
   const current = sessions.find((session) => session.id === screen) ?? null;
   const hasActiveSession =
     isTauri() &&
     sessions.some((session) => session.state.status === "connected");
 
   const navigate = useCallback((screen: SessionNavigation["screen"]): void => {
+    setRetry(null);
     if (connectionAttempt.current)
       connectionAttempt.current.openOnConnect = false;
     setNavigation((state) => ({
@@ -81,14 +110,33 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
   const connect = async (
     request: ConnectionRequest,
     grid: GridDimensions,
+    tries = 0,
   ): Promise<void> => {
     if (!isTauri() || connectionAttempt.current) return;
+    setRetry(null);
+    const workspace = request.workspace || null;
+    const profile =
+      "profile" in request && request.secret === null ? request.profile : null;
     const attempt = { openOnConnect: true };
     connectionAttempt.current = attempt;
     setConnecting(true);
     setNavigation((state) => ({ ...state, error: null }));
     let connectedAt: number | null = null;
     let id: number | null = null;
+    const generation = locks.current;
+    let exited = false;
+    let retryingTransport = tries > 0;
+    const scheduleRecovery = () => {
+      if (
+        workspace &&
+        profile &&
+        (connectedAt !== null || retryingTransport) &&
+        !exited &&
+        tries < 3 &&
+        generation === locks.current
+      )
+        setRetry({ profile, workspace, grid, tries: tries + 1 });
+    };
     let initialState: SessionUiState = {
       ...initialSessionState,
       status: "connecting",
@@ -96,6 +144,12 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
     try {
       const events = new Channel<SessionEvent>();
       events.onmessage = (event) => {
+        if (event.type === "exitStatus") exited = true;
+        if (
+          event.type === "hostKeyPrompt" ||
+          (event.type === "status" && event.status === "authenticating")
+        )
+          retryingTransport = false;
         if (event.type === "status" && event.status === "connected")
           connectedAt ??= performance.now();
         const sessionId = id;
@@ -104,6 +158,8 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
           return;
         }
         if (event.type === "status" && event.status === "disconnected") {
+          const intentional = detached.current.delete(sessionId);
+          if (!intentional && active.current === sessionId) scheduleRecovery();
           setNavigation((state) => {
             const ended = state.sessions.find(
               (session) => session.id === sessionId,
@@ -150,21 +206,25 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
       const sessionId =
         "profile" in request
           ? await invoke<number>("session_connect_profile", {
+              workspace,
               profileId: request.profile.id,
               secret: request.secret,
               grid,
               events,
             })
           : await invoke<number>("session_connect", {
+              workspace,
               options: { ...request, ...grid },
               events,
             });
       if (initialState.status === "disconnected") {
+        if (attempt.openOnConnect) scheduleRecovery();
         setNavigation((state) => ({ ...state, error: initialState.error }));
         return;
       }
       const session: LiveSession = {
         id: sessionId,
+        workspace,
         host: destination.host,
         port: destination.port,
         username: destination.username,
@@ -190,7 +250,21 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
     }
   };
 
+  const resume = useEffectEvent(() => {
+    if (retry)
+      void connect(
+        { profile: retry.profile, workspace: retry.workspace, secret: null },
+        retry.grid,
+        retry.tries,
+      );
+  });
+  useEffect(() => {
+    if (!retry) return;
+    const timer = window.setTimeout(() => resume(), 1000 * 2 ** retry.tries);
+    return () => clearTimeout(timer);
+  }, [retry]);
   const disconnect = (sessionId: number): void => {
+    detached.current.add(sessionId);
     void invoke("session_disconnect", { sessionId }).catch((error) =>
       setNavigation((state) => ({ ...state, error: String(error) })),
     );
@@ -201,6 +275,8 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
     sessions,
     error,
     current,
+    retry,
+    cancelRetry: () => setRetry(null),
     connecting,
     hasActiveSession,
     openSessions,
@@ -208,6 +284,9 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
     updateSession,
     connect,
     disconnect,
+    stopRecovery: (sessionId: number) => {
+      detached.current.add(sessionId);
+    },
     minimize,
   };
 }

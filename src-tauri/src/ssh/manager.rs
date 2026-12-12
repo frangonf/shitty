@@ -80,8 +80,16 @@ impl SessionManager {
 
     pub async fn connect(
         &self,
+        options: ConnectOptions,
+        unlock: Option<SavedKeyUnlock>,
+    ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
+        self.connect_workspace(options, unlock, None).await
+    }
+    pub(crate) async fn connect_workspace(
+        &self,
         mut options: ConnectOptions,
         unlock: Option<SavedKeyUnlock>,
+        workspace: Option<String>,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
         let authentication = if matches!(options.authentication, Authentication::SavedKey { .. }) {
@@ -96,15 +104,25 @@ impl SessionManager {
         } else {
             None
         };
-        self.connect_deferred(options, authentication).await
+        self.connect_deferred(options, authentication, workspace)
+            .await
     }
 
     pub(crate) async fn connect_deferred(
         &self,
         options: ConnectOptions,
         authentication: Option<DeferredAuthentication>,
+        workspace: Option<String>,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
+        if workspace
+            .as_deref()
+            .is_some_and(|name| !valid_workspace(name))
+        {
+            return Err(ManagerError::new(
+                "Choose a workspace name of 1–48 letters, digits, hyphens or underscores, starting with a letter or digit.",
+            ));
+        }
         if matches!(options.authentication, Authentication::Deferred) != authentication.is_some() {
             return Err(ManagerError::new("Saved credentials are unavailable."));
         }
@@ -151,6 +169,7 @@ impl SessionManager {
                 session_events,
                 cancel_receiver,
                 super::session::Launch {
+                    workspace,
                     token: integration_token,
                     authentication,
                     connected,
@@ -386,6 +405,66 @@ async fn forward_host_prompts(
             break;
         }
     }
+}
+
+fn valid_workspace(name: &str) -> bool {
+    name.len() <= 48
+        && name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+#[tauri::command]
+pub async fn terminate_workspace(
+    session_id: u64,
+    confirmed_name: String,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    let info = manager.connected(session_id).await?;
+    let host = info.get().ok_or("Connection ended.")?;
+    if !valid_workspace(&confirmed_name) || host.workspace.as_deref() != Some(&confirmed_name) {
+        return Err("Workspace name did not match.".into());
+    }
+    let mut channel = host.channel().await?;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        channel
+            .exec(true, format!("zmx kill {confirmed_name}"))
+            .await
+            .map_err(|_| "Termination request failed.")?;
+        while let Some(message) = channel.wait().await {
+            match message {
+                russh::ChannelMsg::ExitStatus { exit_status: 0 } => return Ok(()),
+                russh::ChannelMsg::ExitStatus { .. }
+                | russh::ChannelMsg::Failure
+                | russh::ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        Err("Termination was not confirmed.".to_owned())
+    })
+    .await
+    .map_err(|_| "Termination timed out.")?
+}
+
+#[test]
+fn workspace_names_are_single_non_option_arguments() {
+    for bad in [
+        "",
+        "--help",
+        "demo;ls",
+        "$(id)",
+        "x y",
+        "a/b",
+        "a\nb",
+        &"x".repeat(49),
+    ] {
+        assert!(!valid_workspace(bad));
+    }
+    assert!(valid_workspace("dev_1-work"));
 }
 
 /// Opaque per-session tag attached to the shell integration's OSC 133

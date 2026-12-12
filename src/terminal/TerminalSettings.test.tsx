@@ -26,6 +26,7 @@ describe("terminal settings", () => {
             mode: "blocks",
             modeDisabled: false,
             onMode,
+            stopRecovery: vi.fn(),
             onDisconnect,
           }}
           defaultView="terminal"

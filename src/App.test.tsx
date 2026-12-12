@@ -183,62 +183,111 @@ it("opts into E-ink from Settings and remembers the choice on restart", async ()
   expect(documentUsesEInk()).toBe(false);
 });
 
-it("unlocks saved servers and connects by profile ID without a saved secret in the request", async () => {
-  const fallback = vi.mocked(invoke).getMockImplementation()!;
-  const profiles = [
-    {
-      id: "2fac6921-5219-41e1-8d2e-abe0e8df9281",
-      name: "Home workstation",
-      host: "workstation.example",
-      port: 2222,
-      username: "fran",
-      authentication: { type: "password", saved: true },
-    },
-  ];
-  vi.mocked(invoke).mockImplementation((command, args, options) => {
-    if (command === "server_vault_status")
-      return Promise.resolve({
-        available: true,
-        exists: true,
-        unlocked: false,
-        profiles: [],
-      });
-    if (command === "server_vault_unlock")
-      return Promise.resolve({
-        available: true,
-        exists: true,
-        unlocked: true,
-        profiles,
-      });
+it.each([false, true])(
+  "connects by profile ID without a saved secret (persistent %s)",
+  async (persistent) => {
+    const fallback = vi.mocked(invoke).getMockImplementation()!;
+    const profiles = [
+      {
+        id: "2fac6921-5219-41e1-8d2e-abe0e8df9281",
+        name: "Home workstation",
+        host: "workstation.example",
+        port: 2222,
+        username: "fran",
+        authentication: { type: "password", saved: true },
+      },
+    ];
+    vi.mocked(invoke).mockImplementation((command, args, options) => {
+      if (command === "server_vault_status")
+        return Promise.resolve({
+          available: true,
+          exists: true,
+          unlocked: false,
+          profiles: [],
+        });
+      if (command === "server_vault_unlock")
+        return Promise.resolve({
+          available: true,
+          exists: true,
+          unlocked: true,
+          profiles,
+        });
 
-    return fallback(command, args, options);
-  });
-  act(() => root.render(null));
-  await act(() => Promise.resolve(root.render(<App />)));
-  const savedServer = [...host.querySelectorAll("button")].find(
-    (button) =>
-      button.getAttribute("aria-label") === "Connect to Home workstation",
-  );
-  expect(savedServer).toBeDefined();
-  await act(() => Promise.resolve(savedServer!.click()));
-  expect(
-    vi
-      .mocked(invoke)
-      .mock.calls.find(
-        ([command]) => command === "session_connect_profile",
-      )?.[1],
-  ).toMatchObject({
-    profileId: profiles[0]!.id,
-    secret: null,
-  });
-  expect(invoke).not.toHaveBeenCalledWith("session_connect", expect.anything());
-  expect(host.querySelector("header")?.textContent).toContain(
-    "workstation.example",
-  );
-  expect(host.querySelector('header [aria-pressed="true"]')?.textContent).toBe(
-    "Terminal",
-  );
-});
+      return fallback(command, args, options);
+    });
+    act(() => root.render(null));
+    await act(() => Promise.resolve(root.render(<App />)));
+    const savedServer = [...host.querySelectorAll("button")].find(
+      (button) =>
+        button.getAttribute("aria-label") === "Connect to Home workstation",
+    );
+    expect(savedServer).toBeDefined();
+    if (persistent) {
+      vi.useFakeTimers();
+      const field = host.querySelector<HTMLInputElement>(
+        '[aria-label="Remote workspace"]',
+      )!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(field, "dev");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await act(() => Promise.resolve(savedServer!.click()));
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.find(
+          ([command]) => command === "session_connect_profile",
+        )?.[1],
+    ).toMatchObject({
+      profileId: profiles[0]!.id,
+      workspace: persistent ? "dev" : null,
+      secret: null,
+    });
+    expect(invoke).not.toHaveBeenCalledWith(
+      "session_connect",
+      expect.anything(),
+    );
+    expect(host.querySelector("header")?.textContent).toContain(
+      "workstation.example",
+    );
+    expect(
+      host.querySelector('header [aria-pressed="true"]')?.textContent,
+    ).toBe("Terminal");
+    const calls = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([cmd]) => cmd === "session_connect_profile");
+    const latest = () =>
+      (
+        calls().at(-1)![1] as {
+          events: { onmessage: (e: SessionEvent) => void };
+        }
+      ).events;
+    act(() => latest().onmessage({ type: "status", status: "disconnected" }));
+    if (!persistent) {
+      expect(host.textContent).not.toContain("Cancel reconnect");
+      return;
+    }
+    expect(host.textContent).toContain("Reconnecting to dev");
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(calls()).toHaveLength(2);
+    expect(calls()[1]![1]).toMatchObject({
+      secret: null,
+      workspace: "dev",
+      profileId: profiles[0]!.id,
+    });
+    act(() => {
+      latest().onmessage({ type: "exitStatus", status: 0 });
+      latest().onmessage({ type: "status", status: "disconnected" });
+    });
+    await act(() => vi.advanceTimersByTimeAsync(9000));
+    expect(calls()).toHaveLength(2);
+  },
+);
 
 it.each([false, true])(
   "creates, edits and uses bookmarks with no Android screen lock (existing vault: %s)",
