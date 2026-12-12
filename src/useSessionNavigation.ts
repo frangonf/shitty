@@ -1,4 +1,4 @@
-import { FeedMemory } from "./terminal/feedMemory";
+import { FeedMemory } from "./shittyui/core";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import {
   useCallback,

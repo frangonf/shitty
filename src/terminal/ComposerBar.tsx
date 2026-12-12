@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { splitCommandAtCursor } from "./semanticSnapshot";
+import { splitCommandAtCursor } from "../shittyui/core";
 
 export type ComposerPhase = "idle" | "editing" | "running";
 

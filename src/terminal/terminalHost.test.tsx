@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ConversationFeed } from "./ConversationFeed";
-import { UI_SNAPSHOT_VERSION } from "./semanticSnapshot";
+import { UI_SNAPSHOT_VERSION } from "../shittyui/core";
 import { demoSnapshot } from "./snapshot";
 import type { TerminalHost } from "./terminalHost";
 import { useTerminalSnapshots } from "./useTerminalSnapshots";

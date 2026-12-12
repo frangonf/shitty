@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { newlineInputForShittyUi } from "./shittyUiInput";
-import type { ShittyUiSnapshot } from "./semanticSnapshot";
+import type { ShittyUiSnapshot } from "../shittyui/core";
 
 function snapshot(phase: "editing" | "running"): ShittyUiSnapshot {
   return {

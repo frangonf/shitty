@@ -7,7 +7,7 @@ import {
   planCommandReuse,
   planCompletionInsertion,
   type ShittyUiSnapshot,
-} from "./semanticSnapshot";
+} from "../shittyui/core";
 import { shouldRevealLiveFeedForInput } from "./terminalViewMode";
 import { splitModifiedText } from "./inputModifiers";
 import {

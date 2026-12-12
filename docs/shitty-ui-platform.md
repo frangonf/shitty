@@ -74,7 +74,7 @@ Neither OSC 7501 nor ACP support has been added in this change.
 - Run `mise run dev:web` and choose **Preview ShittyUI**. The browser renders
   sample results with the actual conversation, search, pin, copy and collapse
   behavior. It has no shell or native sharing capability.
-- The [semantic model](../src/terminal/semanticSnapshot.ts) can decode and
+- The [semantic model](../src/shittyui/core/semanticSnapshot.ts) can decode and
   merge history without React, a DOM or Tauri. The [Rust producer](../src-tauri/src/blocks/mod.rs)
   owns the live feed. Completed items keep their identity in freeze order.
   The frontend checks IDs, item shapes, revisions and retained ranges.
@@ -93,9 +93,9 @@ grid model, browser APIs, fonts and styles. The browser preview proves
 independence from native IPC for a reader. Independent producers, production
 embedding, cross-device continuity and public distribution remain open.
 
-The [sample transcript](../src/terminal/fixtures/commands.json) doubles as
+The [sample transcript](../src/shittyui/fixtures/commands.json) doubles as
 a contract fixture. A [Rust test](../src-tauri/tests/blocks.rs) produces
-the same JSON through the real block store. A [Node test](../src/terminal/commandReader.test.ts)
+the same JSON through the real block store. A [Node test](../src/shittyui/core/commandReader.test.ts)
 reads it without a browser or React. The browser preview renders the same
 file. This tests serialization and consumption within one repository.
 

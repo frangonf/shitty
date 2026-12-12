@@ -25,7 +25,7 @@ import {
   UI_SNAPSHOT_VERSION,
   type CommandItem,
   type ShittyUiSnapshot,
-} from "./semanticSnapshot";
+} from "../shittyui/core";
 import { decodeSnapshot, demoSnapshot, type Snapshot } from "./snapshot";
 
 (

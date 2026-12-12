@@ -330,6 +330,6 @@ fn browser_example_matches_rust_command_history() {
         items: store.items().to_vec(),
     };
     let example: serde_json::Value =
-        serde_json::from_str(include_str!("../../src/terminal/fixtures/commands.json")).unwrap();
+        serde_json::from_str(include_str!("../../src/shittyui/fixtures/commands.json")).unwrap();
     assert_eq!(serde_json::to_value(snapshot).unwrap(), example);
 }
