@@ -371,15 +371,30 @@ impl GhosttyEngine {
     /// bounded, immutable history.
     #[must_use]
     pub fn semantic_snapshot(&self) -> ShittyUiSnapshot {
-        let mut items: Vec<FeedItem> = self.blocks.items().to_vec();
+        self.semantic_update(None).snapshot
+    }
+
+    #[must_use]
+    pub fn semantic_update(&self, after: Option<u64>) -> crate::blocks::SemanticUpdate {
+        let history = self.blocks.items();
+        // Allocation order can differ from freeze order when background output
+        // arrives during editing. Only match the exact ID in current feed order.
+        let split = after
+            .and_then(|id| history.iter().position(|item| item.id() == id))
+            .map_or(0, |i| i + 1);
+        let retained = (split > 0).then(|| (history[0].id(), history[split - 1].id()));
+        let mut items = history[split..].to_vec();
         if let Some(item) = self.active_feed_item() {
             items.push(item);
         }
-        ShittyUiSnapshot {
-            version: SNAPSHOT_VERSION,
-            revision: self.semantic_revision,
-            integration: self.integration,
-            items,
+        crate::blocks::SemanticUpdate {
+            retained,
+            snapshot: ShittyUiSnapshot {
+                version: SNAPSHOT_VERSION,
+                revision: self.semantic_revision,
+                integration: self.integration,
+                items,
+            },
         }
     }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   SemanticSnapshotDecodeError,
+  mergeSemanticUpdate,
   completionChoices,
   decodeShittyUiSnapshot,
   formatCopyCommand,
@@ -260,4 +261,21 @@ describe("command reuse planning", () => {
       ),
     ).toEqual({ clearDraft: true, command: "git status" });
   });
+});
+
+it("retains history in freeze order and requests resync for missing bases", () => {
+  const items = [5, 3, 7].map((id) => ({
+    kind: "shellOutput" as const,
+    id,
+    output: ["history"],
+    outputTruncated: false,
+  }));
+  const base = snapshotWith(items);
+  const update = { ...snapshotWith([]), retained: [3, 7] };
+  const next = mergeSemanticUpdate(base, update);
+  expect(next?.items).toEqual(items.slice(1));
+  expect(next?.items[0]).toBe(items[1]);
+  expect(mergeSemanticUpdate(null, update)).toBeNull();
+  expect(mergeSemanticUpdate(base, { ...update, retained: [2, 7] })).toBeNull();
+  expect(mergeSemanticUpdate(base, snapshotWith([]))?.items).toEqual([]);
 });

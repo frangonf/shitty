@@ -166,6 +166,19 @@ impl SessionManager {
             .map_err(Into::into)
     }
 
+    pub async fn ui_update(
+        &self,
+        session_id: u64,
+        after: Option<u64>,
+    ) -> Result<crate::blocks::SemanticUpdate, ManagerError> {
+        self.entry(session_id)
+            .await?
+            .terminal
+            .semantic_update(after)
+            .await
+            .map_err(Into::into)
+    }
+
     pub async fn ui_snapshot(&self, session_id: u64) -> Result<ShittyUiSnapshot, ManagerError> {
         self.entry(session_id)
             .await?

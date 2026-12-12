@@ -158,6 +158,18 @@ fn measure_semantic_projection_and_wire_cost() {
     let frame = engine.snapshot().unwrap().encode().len();
     let grid = start.elapsed();
     assert!(bytes > 180_000 && semantic.items.len() >= 50);
+    let cursor = semantic.items[semantic.items.len() - 2].id();
+    let update = engine.semantic_update(Some(cursor));
+    assert_eq!(
+        update.snapshot.items,
+        semantic.items[semantic.items.len() - 1..]
+    );
+    let delta_bytes = serde_json::to_vec(&update).unwrap().len();
+    assert!(delta_bytes < bytes / 4);
+    eprintln!("delta_bytes={delta_bytes}");
+    let resync = engine.semantic_update(Some(u64::MAX));
+    assert!(resync.retained.is_none());
+    assert_eq!(resync.snapshot, semantic);
     eprintln!(
         "projection={projection:?} json={serialization:?} semantic_bytes={bytes} grid={grid:?} grid_bytes={frame}"
     );
