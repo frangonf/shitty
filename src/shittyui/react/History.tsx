@@ -47,13 +47,15 @@ export function History({
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
-          if (
-            event.key === "Enter" &&
-            hits[0] &&
-            needle === query &&
-            !event.nativeEvent.isComposing
-          )
-            onOpen(hits[0].id, hits[0].line);
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          // A fast submit can arrive before the deferred results have painted.
+          const value = event.currentTarget.value;
+          const first =
+            value === needle
+              ? hits[0]
+              : historyMatches(items, value, filter, pinned)[0];
+          if (first) onOpen(first.id, first.line);
         }}
       />
       <div className="flex gap-2">
