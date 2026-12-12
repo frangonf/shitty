@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { VaultKey } from "./SavedServers";
 
 const action =
@@ -16,9 +16,11 @@ export function InstallKey({
   const [password, setPassword] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
   const key = keys?.find((k) => k.id === id);
   useEffect(() => {
     function lock() {
+      generation.current++;
       setKeys(null);
       setId("");
       setPassword("");
@@ -28,11 +30,13 @@ export function InstallKey({
     return () => window.removeEventListener("shitty:vault-locked", lock);
   }, []);
   async function select() {
+    const request = generation.current;
     setBusy(true);
     try {
       const vault = await invoke<{ keys: VaultKey[]; unlocked: boolean }>(
         "server_vault_status",
       );
+      if (request !== generation.current) return;
       if (!vault.unlocked) {
         setNote("Unlock Saved servers first.");
         return;
@@ -42,7 +46,7 @@ export function InstallKey({
         vault.keys.length ? "" : "Generate a key in Saved servers first.",
       );
     } catch {
-      setNote("Vault unavailable.");
+      if (request === generation.current) setNote("Vault unavailable.");
     } finally {
       setBusy(false);
     }
