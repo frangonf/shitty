@@ -691,6 +691,7 @@ function ServerEditor({
               {keys.map((key) => (
                 <option key={key.id} value={key.id}>
                   {key.name}
+                  {key.publicKey && " · " + key.publicKey.split(" ", 1)[0]}
                 </option>
               ))}
             </select>
@@ -771,6 +772,29 @@ function ServerEditor({
   );
 }
 
+const keyAlgorithms = [
+  {
+    id: "ssh-ed25519",
+    label: "Ed25519",
+    hint: "Compact and widely supported. Classical signature.",
+  },
+  {
+    id: "ecdsa-sha2-nistp384",
+    label: "ECDSA P-384",
+    hint: "Classical NIST curve. Requires ECDSA support on the server.",
+  },
+  {
+    id: "ssh-mldsa44-ed25519",
+    label: "ML-DSA-44 + Ed25519",
+    hint: "Experimental post-quantum composite. Requires ssh-mldsa44-ed25519 on the server.",
+  },
+  {
+    id: "ssh-mldsa87-p384",
+    label: "ML-DSA-87 + P-384",
+    hint: "Experimental post-quantum composite. Requires ssh-mldsa87-p384 on the server.",
+  },
+] as const;
+
 function KeyManager({
   keys,
   disabled,
@@ -784,6 +808,9 @@ function KeyManager({
 }) {
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
+  const [algorithm, setAlgorithm] = useState<(typeof keyAlgorithms)[number]>(
+    keyAlgorithms[0],
+  );
   const [removing, setRemoving] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const duplicate = keys.some(
@@ -809,7 +836,7 @@ function KeyManager({
           if (!name.trim() || duplicate) return;
           void onChange(
             editing ? "key_rename" : "key_generate",
-            editing ? { id: editing, name } : { name },
+            editing ? { id: editing, name } : { name, algorithm: algorithm.id },
           );
           setEditing(null);
           setName("");
@@ -823,13 +850,40 @@ function KeyManager({
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
+        {!editing && (
+          <>
+            <label className="grid gap-1 text-sm">
+              Key algorithm
+              <select
+                className={field}
+                value={algorithm.id}
+                aria-describedby="algorithm-hint"
+                onChange={(event) => {
+                  const choice = keyAlgorithms.find(
+                    (k) => k.id === event.target.value,
+                  );
+                  if (choice) setAlgorithm(choice);
+                }}
+              >
+                {keyAlgorithms.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p id="algorithm-hint" className="text-xs text-zinc-400">
+              {algorithm.hint}
+            </p>
+          </>
+        )}
         {duplicate && <span role="alert">Choose a unique key name.</span>}
         <button
           type="submit"
           className={primary}
           disabled={duplicate || !name.trim()}
         >
-          {editing ? "Save name" : "Generate Ed25519 key"}
+          {editing ? "Save name" : `Generate ${algorithm.label} key`}
         </button>
         {editing && (
           <button

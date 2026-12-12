@@ -1,7 +1,7 @@
 # Saved servers and key management
 
 **Status:** Saved servers, saved credentials and key migration implemented.
-The open stack adds Ed25519 generation and confirmed installation with a
+The open stack adds selectable SSH key generation and confirmed installation with a
 separate login check. Profile switching stays manual. Device proof is pending.
 See the [current user flow](ssh-keys.md).
 
@@ -83,9 +83,9 @@ time**. Failed connections never silently overwrite credentials.
 
 ### Simple key management
 
-- Generate **Ed25519 only**, in Rust with the existing SSH key dependency and
-  OS randomness. Verify its locked-version API and enabled features before
-  implementation; add no dependency unless the existing one is insufficient.
+- Generate Ed25519 by default and offer ECDSA P-384 and the two
+  [experimental ML-DSA composites](ssh-keys.md#device-generated-keys).
+  Use the Rust SSH library and OS randomness.
 - Ask for a name, save through the native vault, then show the public OpenSSH
   line and SHA-256 fingerprint. Never send the generated private key to React.
 - Generated keys have no extra SSH passphrase in this first version. The vault

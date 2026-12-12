@@ -106,6 +106,12 @@ export function InstallKey({
                 <strong>{destination}</strong>? This restricts .ssh and
                 authorized_keys to their owner.
               </p>
+              {key.publicKey && (
+                <p className="break-all">
+                  Server must accept{" "}
+                  <code>{key.publicKey.split(" ", 1)[0]}</code>.
+                </p>
+              )}
               <code className="break-all">{key.fingerprint}</code>
               {key.needsPassphrase !== false && (
                 <input

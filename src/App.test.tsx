@@ -786,3 +786,60 @@ it("waits for Pi state and keeps extension dialogs on their own live session", a
     vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "agent_open"),
   ).toHaveLength(1);
 });
+
+it.each([
+  "ssh-ed25519",
+  "ecdsa-sha2-nistp384",
+  "ssh-mldsa44-ed25519",
+  "ssh-mldsa87-p384",
+])("requests the selected vault key algorithm %s", async (algorithm) => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  const status = {
+    exists: true,
+    unlocked: true,
+    available: true,
+    keys: [],
+    profiles: [],
+  };
+  vi.mocked(invoke).mockImplementation((cmd, args, opts) =>
+    cmd === "server_vault_status" || cmd === "key_generate"
+      ? Promise.resolve(status)
+      : fallback(cmd, args, opts),
+  );
+  act(() => root.render(null));
+  await act(() => Promise.resolve(root.render(<App />)));
+  act(() =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "Keys")!
+      .click(),
+  );
+  const choice = host.querySelector<HTMLSelectElement>(
+    '[aria-describedby="algorithm-hint"]',
+  )!;
+  expect(choice.value).toBe("ssh-ed25519");
+  act(() => {
+    choice.value = algorithm;
+    choice.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  if (algorithm.startsWith("ssh-mldsa"))
+    expect(host.querySelector("#algorithm-hint")?.textContent).toContain(
+      algorithm,
+    );
+  const name = host.querySelector<HTMLInputElement>('[aria-label="Key name"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(name, "Tablet");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() =>
+    Promise.resolve(
+      host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(),
+    ),
+  );
+  expect(invoke).toHaveBeenCalledWith("key_generate", {
+    algorithm,
+    name: "Tablet",
+  });
+});
