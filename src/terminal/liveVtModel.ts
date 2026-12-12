@@ -249,3 +249,21 @@ export function deriveLiveVtModel(
     runCount,
   };
 }
+
+/** Derive the prompt-cut view without regrouping the same decoded cells. */
+export function afterPrompt(full: LiveVtModel, startRow: number): LiveVtModel {
+  if (startRow === 0) return full;
+  const rows = full.rows.slice(startRow);
+  const cursor =
+    full.cursor && full.cursor.row >= startRow
+      ? { ...full.cursor, row: full.cursor.row - startRow }
+      : null;
+  return {
+    ...full,
+    startRow,
+    rows,
+    cursor,
+    cellCount: full.cols * rows.length,
+    runCount: rows.reduce((n, row) => n + row.runs.length, 0),
+  };
+}

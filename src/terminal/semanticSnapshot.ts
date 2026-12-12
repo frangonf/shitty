@@ -67,6 +67,43 @@ export function decodeShittyUiSnapshot(value: unknown): ShittyUiSnapshot {
   return snapshot as unknown as ShittyUiSnapshot;
 }
 
+export function historyCursor(snapshot: ShittyUiSnapshot | null) {
+  const items = snapshot?.items;
+  if (!items) return null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === "shellOutput" || item.phase === "completed")
+      return item.id;
+  }
+  return null;
+}
+
+export function mergeSemanticUpdate(
+  previous: ShittyUiSnapshot | null,
+  value: unknown,
+): ShittyUiSnapshot | null {
+  const snapshot = decodeShittyUiSnapshot(value);
+  const retained = (value as { retained?: unknown }).retained;
+  if (retained === undefined) return snapshot;
+  if (
+    !previous ||
+    !Array.isArray(retained) ||
+    retained.length !== 2 ||
+    retained[1] !== historyCursor(previous)
+  )
+    return null;
+  const start = previous.items.findIndex((item) => item.id === retained[0]);
+  const end = previous.items.findIndex((item) => item.id === retained[1]);
+  if (start < 0 || end < start || snapshot.revision < previous.revision)
+    return null;
+  return {
+    version: snapshot.version,
+    revision: snapshot.revision,
+    integration: snapshot.integration,
+    items: [...previous.items.slice(start, end + 1), ...snapshot.items],
+  };
+}
+
 export function isCommandItem(item: FeedItem): item is CommandItem {
   return item.kind === "command";
 }

@@ -70,7 +70,7 @@ enum TerminalCommand {
         reply: Reply<()>,
     },
     Frame(Reply<Vec<u8>>),
-    Semantic(Reply<ShittyUiSnapshot>),
+    Semantic(Option<u64>, Reply<crate::blocks::SemanticUpdate>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -336,8 +336,15 @@ impl TerminalHandle {
     }
 
     pub async fn semantic_snapshot(&self) -> Result<ShittyUiSnapshot, ActorError> {
+        Ok(self.semantic_update(None).await?.snapshot)
+    }
+
+    pub async fn semantic_update(
+        &self,
+        after: Option<u64>,
+    ) -> Result<crate::blocks::SemanticUpdate, ActorError> {
         let (reply, receive) = oneshot::channel();
-        self.send(TerminalCommand::Semantic(reply)).await?;
+        self.send(TerminalCommand::Semantic(after, reply)).await?;
         receive_reply(receive).await
     }
 
@@ -529,8 +536,8 @@ fn run(
                 }
                 let _ = reply.send(result);
             }
-            TerminalCommand::Semantic(reply) => {
-                let _ = reply.send(Ok(engine.semantic_snapshot()));
+            TerminalCommand::Semantic(after, reply) => {
+                let _ = reply.send(Ok(engine.semantic_update(after)));
                 ui_notified = false;
             }
             TerminalCommand::Shutdown(reply) => {

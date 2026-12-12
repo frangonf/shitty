@@ -3,12 +3,17 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { SessionUiState } from "../sessionState";
 import {
-  decodeShittyUiSnapshot,
+  historyCursor,
+  mergeSemanticUpdate,
   runningCommandOwnsTerminal,
   type ShittyUiSnapshot,
 } from "./semanticSnapshot";
 import type { LiveVtFrame } from "./LiveVtSurface";
-import { deriveLiveVtModel } from "./liveVtModel";
+import {
+  afterPrompt,
+  findLiveSurfaceStartRow,
+  deriveLiveVtModel,
+} from "./liveVtModel";
 import { RendererMetrics, skippedFrameCount } from "./renderMetrics";
 import { decodeSnapshot, demoSnapshot, type Snapshot } from "./snapshot";
 
@@ -58,9 +63,19 @@ export function useTerminalSnapshots(
       if (active) receiveFrame(bytes, revision);
     }, fail);
     const feed = framePull(async () => {
-      const value = await invoke<unknown>("session_ui_snapshot", { sessionId });
+      const base = uiSnapshotRef.current;
+      const value = await invoke<unknown>("session_ui_snapshot", {
+        sessionId,
+        after: historyCursor(base),
+      });
       if (!active) return;
-      const decoded = decodeShittyUiSnapshot(value);
+      const decoded = mergeSemanticUpdate(base, value);
+      if (!decoded) {
+        if (!base) throw new Error("Missing feed history");
+        uiSnapshotRef.current = null;
+        feed.request();
+        return;
+      }
       uiSnapshotRef.current = decoded;
       setUiSnapshot(decoded);
     }, fail);
@@ -105,12 +120,9 @@ function deriveFrame(
   snapshot: Snapshot,
   metrics: RendererMetrics,
 ): LiveVtFrame {
-  const model = metrics.measure("derive", () => deriveLiveVtModel(snapshot));
-  const fullModel =
-    model.startRow === 0
-      ? model
-      : metrics.measure("derive", () =>
-          deriveLiveVtModel(snapshot, { fullScreen: true }),
-        );
+  const fullModel = metrics.measure("derive", () =>
+    deriveLiveVtModel(snapshot, { fullScreen: true }),
+  );
+  const model = afterPrompt(fullModel, findLiveSurfaceStartRow(snapshot));
   return { model, fullModel, readyAt: performance.now() };
 }

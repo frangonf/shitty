@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -687,7 +688,7 @@ function CompletionOptions({
   );
 }
 
-function OutputLines({ lines }: { lines: string[] }) {
+const OutputLines = memo(function OutputLines({ lines }: { lines: string[] }) {
   return (
     <div className="grid px-3 py-2 text-sm leading-relaxed text-zinc-300">
       {lines.map((line, index) => (
@@ -701,4 +702,4 @@ function OutputLines({ lines }: { lines: string[] }) {
       ))}
     </div>
   );
-}
+});

@@ -68,6 +68,27 @@ pub struct ShittyUiSnapshot {
     pub items: Vec<FeedItem>,
 }
 
+/// The optional retained range references immutable items in this session only.
+/// A client without a matching base requests a full snapshot by omitting the cursor.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticUpdate {
+    #[serde(flatten)]
+    pub snapshot: ShittyUiSnapshot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retained: Option<(u64, u64)>,
+}
+
+impl FeedItem {
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        match self {
+            Self::Command(item) => item.id,
+            Self::ShellOutput(item) => item.id,
+        }
+    }
+}
+
 const MAX_ITEMS: usize = 200;
 const MAX_COMMAND_BYTES: usize = 64 * 1024;
 const MAX_BLOCK_OUTPUT_BYTES: usize = 1024 * 1024;

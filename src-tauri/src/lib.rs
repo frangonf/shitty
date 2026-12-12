@@ -14,7 +14,7 @@ mod server_profiles;
 mod session_indicator;
 pub mod ssh;
 
-use blocks::ShittyUiSnapshot;
+use blocks::SemanticUpdate;
 use engine::ghostty::{KeyInput, MouseInput};
 use engine::snapshot::Snapshot;
 use ssh::known_hosts::KnownHosts;
@@ -126,11 +126,12 @@ async fn session_frame(
 
 #[tauri::command]
 async fn session_ui_snapshot(
+    after: Option<u64>,
     session_id: u64,
     manager: tauri::State<'_, SessionManager>,
-) -> Result<ShittyUiSnapshot, String> {
+) -> Result<SemanticUpdate, String> {
     manager
-        .ui_snapshot(session_id)
+        .ui_update(session_id, after)
         .await
         .map_err(|error| error.to_string())
 }
