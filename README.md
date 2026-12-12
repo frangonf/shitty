@@ -53,7 +53,11 @@ mise run install
 ```
 
 Run `mise run dev` to open the desktop app at the SSH connection screen.
-Use `mise run dev:web` for a browser preview with a local demo snapshot.
+To explore ShittyUI independently, run `mise run dev:reader` and open
+[the two-reader example](http://127.0.0.1:1422/). It runs from
+[private packages](docs/shittyui-extraction.md) using local sample data.
+
+Use `mise run dev:web` for the SSH client frontend.
 Open [ShittyUI Playground](http://127.0.0.1:1420/playground.html) while
 that server is running to replay a session, inspect events or test missing
 updates. It accepts [local JSON recordings](docs/shitty-ui-protocol.md).

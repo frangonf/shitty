@@ -385,6 +385,16 @@ run = "node scripts/build-shittyui.ts"
 description = "Pack private ShittyUI libraries and declarations for external hosts"
 run = "node scripts/pack-shittyui.ts"
 
+[tasks."build:reader"]
+description = "Build the standalone React example from the private tarballs"
+depends = ["pack:shittyui"]
+run = "node scripts/build-reader.ts"
+
+[tasks."dev:reader"]
+description = "Preview the independent two-reader example on loopback"
+depends = ["build:reader"]
+run = "pnpm exec vite preview src/shittyui/consumer --outDir ../../../target/reader --host 127.0.0.1 --port 1422 --strictPort"
+
 [tasks."build:potty"]
 description = "Build the optional browser guest with the local Potty SDK"
 depends = ["build:shittyui"]
@@ -402,7 +412,6 @@ run = "node src/shittyui/potty/smoke.mjs"
 
 [tasks."build:project"]
 description = "Build the optional project reader against the private Potty session and React packages"
-depends = ["build:shittyui"]
 run = "node scripts/build-project.ts"
 
 [tasks."dev:project"]

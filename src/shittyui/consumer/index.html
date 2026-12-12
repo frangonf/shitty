@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ShittyUI · Compare command history</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <span>ShittyUI / React example</span>
+        <h1>One test, two runs</h1>
+        <p>
+          Search for <code>UTC</code> or pin a result in either reader. Each
+          keeps its own history and theme.
+        </p>
+      </header>
+      <div class="panes">
+        <section>
+          <div class="bar">
+            <h2>Before the fix</h2>
+            <button type="button" aria-label="Dark theme before the fix">
+              Dark theme
+            </button>
+          </div>
+          <div class="reader" id="before"></div>
+        </section>
+        <section>
+          <div class="bar">
+            <h2>After the fix</h2>
+            <button type="button" aria-label="Dark theme after the fix">
+              Dark theme
+            </button>
+          </div>
+          <div class="reader" id="after"></div>
+        </section>
+      </div>
+      <footer>
+        Read-only sample · Local JSON fixture · No shell connection
+      </footer>
+    </main>
+    <script type="module" src="./main.mjs"></script>
+  </body>
+</html>
