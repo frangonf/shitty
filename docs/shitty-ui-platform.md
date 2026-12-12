@@ -71,6 +71,11 @@ Neither OSC 7501 nor ACP support has been added in this change.
 
 ## What developers can use today
 
+- Run `mise run dev:reader` to compare two snapshots at
+  [the independent React example](http://127.0.0.1:1422/). The example builds
+  from the private core and React archives. See the [package guide](shittyui-extraction.md)
+  for host boundaries, installation and review steps.
+
 - Try the [experimental feed protocol](shitty-ui-protocol.md) using the
   recording, schemas and positive and negative test vectors.
 
@@ -91,10 +96,9 @@ Neither OSC 7501 nor ACP support has been added in this change.
   The [read-only example](../src/ShittyUiPreview.tsx) shows how a React host
   can render completed results directly.
 
-These are internal contracts. The live renderer still expects our decoded
-grid model, browser APIs, fonts and styles. The browser preview proves
-independence from native IPC for a reader. Independent producers, production
-embedding, cross-device continuity and public distribution remain open.
+The live grid remains a Shitty host component. The command reader and
+optional adapters have private package contracts. Independent producers,
+production embedding, cross-device continuity and public distribution remain open.
 
 The [sample transcript](../src/shittyui/fixtures/commands.json) doubles as
 a contract fixture. A [Rust test](../src-tauri/tests/blocks.rs) produces
@@ -121,30 +125,25 @@ loads no native bridge and cannot submit shell input.
 
 ## Embed the React reader
 
-Import the [renderer](../src/shittyui/react/index.ts) and provide a positioned
-parent with a height. Include Tailwind utilities and the
-[scoped theme](../src/shittyui/react/theme.css) in your CSS build. Adjust
-relative paths from the host stylesheet.
-
-```css
-@import "tailwindcss";
-@import "./shittyui/react/theme.css";
-@source "./shittyui/react";
-```
+The [example host](../src/shittyui/consumer/main.mjs) installs the matching
+core and React archives. Size the host and give each reader its own shadow
+root to contain the compiled reset and theme. No host Tailwind build is needed.
 
 ```tsx
-import { ShittyUi } from "./shittyui/react";
-import { decodeShittyUiSnapshot } from "./shittyui/core";
+import { createRoot } from "react-dom/client";
+import { ShittyUi } from "@shittyui/react";
+import { readerStyles } from "@shittyui/react/styles";
+import { decodeShittyUiSnapshot } from "@shittyui/core";
 
+const root = createRoot(host.attachShadow({ mode: "open" }));
 const snapshot = decodeShittyUiSnapshot(payload);
-
-function Inspector() {
-  return (
-    <section style={{ position: "relative", height: "28rem" }}>
-      <ShittyUi snapshot={snapshot} theme="light" />
-    </section>
-  );
-}
+root.render(
+  <>
+    <style>{readerStyles}</style>
+    <ShittyUi snapshot={snapshot} theme="light" />
+  </>,
+);
+// Call root.unmount() when disposing this host.
 ```
 
 Choose `dark` or `light` per instance. Override `--shittyui-accent`,
@@ -259,7 +258,10 @@ The project build uses only the packaged React panel and session SDK in the
 browser. It requires the [Potty transcript SDK](https://github.com/frangonf/potty/pull/46)
 and its matching project manager. Build the SDK with `pnpm build:sdk` inside
 Potty's development shell. Set `POTTY_ROOT` to that checkout if it differs
-from `../potty`. The app and disposable LAN guest build independently.
+from `../potty`. Alternatively set `POTTY_MODULES` to a `node_modules`
+directory containing the matching `@potty/session` and `@potty/react` packages.
+The project smoke test also needs `POTTY_ROOT` for the local foreground manager.
+The app and disposable LAN guest build independently.
 
 1. In a disposable project start `potty serve --clean`. This still runs
    with the permissions of your account.
@@ -318,6 +320,8 @@ and epoch. Wait for preceding terminal writes to complete before starting
 a task so the cursor is on the intended line.
 
 ```ts
+import { TaskMarkers } from "@shittyui/xterm";
+
 const markers = new TaskMarkers({ session, epoch });
 terminal.loadAddon(markers);
 const running = markers.start(command, directory);
