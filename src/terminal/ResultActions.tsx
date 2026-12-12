@@ -1,0 +1,115 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { useState, useMemo } from "react";
+import { formatCopyResult, type CommandItem } from "./semanticSnapshot";
+import { outputReferences } from "./outputReferences";
+const style =
+  "min-h-10 rounded border border-zinc-700 px-2 text-sm active:bg-zinc-800";
+export function ResultActions({
+  item,
+  copy,
+  copied,
+}: {
+  item: CommandItem;
+  copy: (key: string, text: string) => void;
+  copied: string | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState("1");
+  const [note, setNote] = useState("");
+  const references = useMemo(
+    () => (open ? outputReferences(item.output) : []),
+    [item.output, open],
+  );
+  const index = Number(selected) - 1;
+  const line = item.output[index];
+  const share = isTauri() && /Android/i.test(navigator.userAgent);
+  if (!share && !item.output.length) return null;
+  const lineKey = "line-" + item.id + "-" + index;
+  return (
+    <>
+      <button
+        type="button"
+        className="min-h-8 rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? "Less" : "More"}
+      </button>
+      {open && (
+        <section
+          aria-label="Result actions"
+          className="grid w-full min-w-0 gap-2 py-2 text-sm text-zinc-300"
+        >
+          {item.output.length > 0 && (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <label>
+                  Line{" "}
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={item.output.length}
+                    value={selected}
+                    className="w-20 rounded bg-zinc-800 p-2"
+                    onChange={(event) => setSelected(event.target.value)}
+                  />{" "}
+                  of {item.output.length}
+                </label>
+                <button
+                  className={style}
+                  disabled={line === undefined}
+                  onClick={() => {
+                    if (line !== undefined) copy(lineKey, line);
+                  }}
+                >
+                  {copied === lineKey ? "Copied" : "Copy line"}
+                </button>
+              </div>
+              <pre className="max-h-24 overflow-auto bg-zinc-900 p-2 text-xs">
+                {line ?? "Choose a line in range"}
+              </pre>
+            </>
+          )}
+          {references.length > 0 && (
+            <div className="grid min-w-0 gap-1">
+              <h3>Copy link or path</h3>
+              {references.map((value, i) => {
+                const key = "reference-" + item.id + "-" + i;
+                return (
+                  <button
+                    className={style + " truncate text-left font-mono"}
+                    key={value}
+                    onClick={() => copy(key, value)}
+                  >
+                    {copied === key ? "Copied" : value}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {share && (
+            <>
+              <p>
+                Sharing includes the command and output. Check for private
+                details first.
+              </p>
+              <button
+                className={style}
+                onClick={() => {
+                  setNote("");
+                  void invoke("share_result", {
+                    text: formatCopyResult(item.command, item.output),
+                  }).catch((reason) => setNote(String(reason)));
+                }}
+              >
+                Share result
+              </button>
+              {note && <p role="alert">{note}</p>}
+            </>
+          )}
+        </section>
+      )}
+    </>
+  );
+}

@@ -56,3 +56,22 @@ pub async fn session_minimize(window: tauri::WebviewWindow) -> Result<(), String
         .minimize()
         .map_err(|_| "Could not minimize the app.".to_owned())
 }
+
+#[tauri::command]
+pub async fn share_result(window: tauri::WebviewWindow, text: String) -> Result<(), String> {
+    if text.len() > 128 * 1024 {
+        return Err("Result exceeds 128 KiB. Copy a smaller selection.".to_owned());
+    }
+    #[cfg(target_os = "android")]
+    return window
+        .state::<AndroidIndicator>()
+        .0
+        .run_mobile_plugin_async("shareResult", serde_json::json!({"text":text}))
+        .await
+        .map_err(|_| "Could not share this result.".to_owned());
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = window;
+        Err("Sharing requires Android.".to_owned())
+    }
+}

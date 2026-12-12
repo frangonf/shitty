@@ -174,6 +174,7 @@ enum SemanticCapture {
         line_count: usize,
     },
     Executing {
+        started: std::time::Instant,
         output_start: TrackedGridRef,
         command: String,
         command_truncated: bool,
@@ -416,6 +417,7 @@ impl GhosttyEngine {
                         output: Vec::new(),
                         working_directory: None,
                         exit_status: None,
+                        duration_ms: None,
                         command_truncated: false,
                         output_truncated: false,
                     }));
@@ -432,11 +434,13 @@ impl GhosttyEngine {
                     output: completion,
                     working_directory: None,
                     exit_status: None,
+                    duration_ms: None,
                     command_truncated,
                     output_truncated,
                 }))
             }
             SemanticCapture::Executing {
+                started: _,
                 output_start,
                 command,
                 command_truncated,
@@ -460,6 +464,7 @@ impl GhosttyEngine {
                     output,
                     working_directory: working_directory.clone(),
                     exit_status: None,
+                    duration_ms: None,
                     command_truncated: *command_truncated,
                     output_truncated,
                 }))
@@ -472,6 +477,7 @@ impl GhosttyEngine {
                 output: Vec::new(),
                 working_directory: None,
                 exit_status: None,
+                duration_ms: None,
                 command_truncated: false,
                 output_truncated: false,
             })),
@@ -606,6 +612,7 @@ impl GhosttyEngine {
         });
         let working_directory = self.terminal.pwd().ok().and_then(decode_working_directory);
         self.capture = SemanticCapture::Executing {
+            started: std::time::Instant::now(),
             output_start,
             command,
             command_truncated,
@@ -617,6 +624,7 @@ impl GhosttyEngine {
     fn finish_execution(&mut self, exit_status: Option<i32>) {
         let previous = std::mem::replace(&mut self.capture, SemanticCapture::Idle);
         let SemanticCapture::Executing {
+            started,
             output_start,
             command,
             command_truncated,
@@ -628,6 +636,7 @@ impl GhosttyEngine {
         let Some(active) = self.active.take() else {
             return;
         };
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).ok();
         // Alternate-screen cells never enter the feed. If completion arrives
         // while the alternate screen is presented (recovery), the block still
         // freezes with unknown status and safely empty output.
@@ -645,6 +654,7 @@ impl GhosttyEngine {
             output,
             working_directory,
             exit_status,
+            duration_ms,
             command_truncated,
             output_truncated: false,
         });

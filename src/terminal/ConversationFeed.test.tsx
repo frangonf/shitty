@@ -693,6 +693,34 @@ describe("ShittyUI conversation feed", () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it("offers copy-only references and individual logical lines on timed results", () => {
+    const line = "Details https://example.test/a, ./file javascript:alert(1)";
+    const { container, onCopy } = renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 1,
+          phase: "completed",
+          output: [line, "./file"],
+          durationMs: 2100,
+        }),
+      ]),
+    );
+    const button = (name: string) =>
+      [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === name,
+      )!;
+    expect(container.textContent).toContain("2.1 s");
+    click(button("More"));
+    click(button("Copy line"));
+    expect(onCopy).toHaveBeenLastCalledWith(line);
+    click(button("https://example.test/a"));
+    expect(onCopy).toHaveBeenLastCalledWith("https://example.test/a");
+    expect(button("javascript:alert(1)")).toBeUndefined();
+    expect(container.querySelector("a")).toBeNull();
+    click(button("./file"));
+    expect(onCopy).toHaveBeenLastCalledWith("./file");
+  });
+
   it("copies command, output and complete result through the deterministic formatters", () => {
     renderFeed(
       snapshotWith([

@@ -345,6 +345,7 @@ pub fn run() {
             ssh::manager::terminate_workspace,
             session_connect,
             session_indicator::session_minimize,
+            session_indicator::share_result,
             session_frame,
             session_ui_snapshot,
             session_key,

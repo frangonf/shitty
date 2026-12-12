@@ -22,6 +22,7 @@ export interface CommandItem {
   output: string[];
   workingDirectory: string | null;
   exitStatus: number | null;
+  durationMs?: number;
   commandTruncated: boolean;
   outputTruncated: boolean;
 }
