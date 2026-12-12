@@ -283,6 +283,25 @@ opens as an observer. The host owns session lifetime and the original grid.
 Reload the reader and supply the link again to reconnect. The app does not
 store it in the URL or browser storage. Stop the gateway to revoke the link.
 
+### Move between clients
+
+Use the link button beside an output line. The copied reader URL contains
+only its origin, a job UUID and the one-based line number in the retained
+text. It excludes the gateway credential, label, query and output. A link
+reveals a job identifier. Share it only with trusted collaborators.
+
+Open it in a second browser with the same reader origin and connect
+separately to the original project. The reader opens the right page and
+highlights the linked line, even when the first client filtered its view.
+Missing or evicted jobs stay unavailable. The link never attaches to a
+terminal, executes input or selects a similarly named replacement job.
+
+To resume a running shell choose it under **Live sessions**. The first
+view is read-only. When the current controller detaches, **Take control**
+requests a new attachment from Potty. **Release control** switches back to
+watching. Returning after an error also starts with an observer. The smoke
+test checks both paths in separate Chromium contexts on the same machine.
+
 ## Further external experiments
 
 1. **Potty owns execution.** Its project manager already runs local PTYs,

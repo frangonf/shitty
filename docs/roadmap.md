@@ -18,16 +18,18 @@ for review against their immediate parents.
 
 The product hypothesis is **ShittyUI**: a mobile VT-to-UI translation layer.
 Reliable touch and Gboard input combine with reflowable linear output and live
-HTML terminal regions that keep coordinates for cursor-addressed state and
-reflow cursor-hidden frames, so primary-screen shell work and interactive
+HTML terminal regions that keep coordinates for cursor-addressed state even when
+the cursor is hidden, so primary-screen shell work and interactive
 applications remain readable, addressable and usable on a phone. Rust and
 Ghostty interpret terminal state; React renders decoded contracts. See
 [shitty-ui.md](shitty-ui.md).
 
 The [ShittyUI platform review](shitty-ui-platform.md) explores a second
 host, program status signals and the requirements for a portable result
-contract. The browser preview uses sample data. Cross-host sessions and a
-public SDK remain proposals.
+contract. The standalone preview uses sample data. The optional
+[Potty project reader](shitty-ui-platform.md#inspect-a-host-project)
+uses real sessions, opt-in job output, line references and explicit control
+handoff. Native Potty access and a public SDK remain proposals.
 
 ## Current focus: differentiating mobile MVP
 
@@ -119,10 +121,10 @@ Scrolling has different owners depending on terminal mode:
   ShittyUI feed for editing, running and completed commands. Rust supplies both
   lifecycle state and decoded terminal state. Linear output reflows; the
   active cursor-addressed region remains a coordinate-preserving HTML surface,
-  and a cursor-hidden frame reflows one line per terminal row.
+  including cursor-hidden frames.
   React never parses bytes or reconstructs history from old frames.
-- An alternate-screen application always remains a rigid Canvas2D grid for the
-  MVP. Its gestures are either local terminal controls or remote mouse input;
+- An alternate-screen application uses a rigid HTML grid in ShittyUI or
+  the canvas in Terminal mode. Its gestures are either local terminal controls or remote mouse input;
   its cells never become ShittyUI history.
 
 Ghostty scrollback therefore remains ShittyUI's compatibility path; it is not
