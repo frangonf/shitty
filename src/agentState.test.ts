@@ -24,3 +24,35 @@ it("keeps diffs apart from adjacent streamed text and bounds the transcript", ()
   expect(state.phase).toBe("running");
   expect(receiveAgent(state, { kind: "idle" }).phase).toBe("ready");
 });
+
+it("pairs out-of-order results by an explicit call ID and keeps ambiguous events separate", () => {
+  const tool = {
+    kind: "tool" as const,
+    text: "edit",
+    path: "a.ts",
+    callId: "a",
+  };
+  const end = {
+    kind: "result" as const,
+    callId: "b",
+    text: "finished",
+    diff: "+yes",
+    failed: false,
+  };
+  let state = receiveAgent(emptyAgent(), tool);
+  state = receiveAgent(state, { ...tool, callId: "b", path: "b.ts" });
+  state = receiveAgent(state, end);
+  state = receiveAgent(state, { ...end, callId: "a", failed: true });
+  expect(state.entries).toMatchObject([
+    { kind: "result", path: "a.ts", failed: true },
+    { kind: "result", path: "b.ts", diff: "+yes" },
+  ]);
+  const duplicate = receiveAgent(receiveAgent(emptyAgent(), tool), tool);
+  expect(receiveAgent(duplicate, { ...end, callId: "a" }).entries).toHaveLength(
+    3,
+  );
+  expect(
+    receiveAgent(duplicate, { ...end, callId: null }).entries,
+  ).toHaveLength(3);
+  expect(receiveAgent(state, end).entries).toHaveLength(3);
+});

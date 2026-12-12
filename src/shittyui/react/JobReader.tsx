@@ -7,10 +7,12 @@ const pageSize = 100;
 export function JobReader({
   output,
   copy,
+  diff = false,
   initialLine,
   lineLink,
 }: {
   output: JobOutput;
+  diff?: boolean;
   initialLine?: number | undefined;
   lineLink?: (line: number) => string;
   copy: (text: string) => Promise<void>;
@@ -72,11 +74,11 @@ export function JobReader({
               onClick={() =>
                 void write(
                   query ? hits.map((i) => lines[i]).join("\n") : output.text,
-                  query ? "Matches" : "Output",
+                  query ? "Matches" : diff ? "Diff" : "Output",
                 )
               }
             >
-              {query ? "Copy matches" : "Copy output"}
+              {query ? "Copy matches" : diff ? "Copy diff" : "Copy output"}
             </button>
           </div>
           <div className="job-tools" aria-live="polite">
@@ -110,6 +112,15 @@ export function JobReader({
               <div
                 key={i}
                 className="job-line"
+                data-change={
+                  diff
+                    ? lines[i]?.startsWith("+")
+                      ? "add"
+                      : lines[i]?.startsWith("-")
+                        ? "remove"
+                        : undefined
+                    : undefined
+                }
                 data-target={initialLine === i + 1}
                 ref={initialLine === i + 1 ? target : null}
               >

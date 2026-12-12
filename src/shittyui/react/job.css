@@ -76,3 +76,38 @@
   box-shadow: inset 3px 0 var(--mint, #77e1bc);
   color: #abfada;
 }
+.tool-report {
+  border: 1px solid var(--line, #394150);
+  border-radius: 8px;
+  padding: 8px;
+}
+.tool-summary {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  text-align: left;
+  justify-content: space-between;
+  gap: 12px;
+}
+.tool-summary span {
+  font-family: monospace;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.tool-summary strong {
+  font-size: 13px;
+  font-weight: 500;
+  flex: none;
+}
+.tool-report .job-tools button[aria-pressed="true"] {
+  background: #19322f;
+  color: #c2f6e5;
+}
+.tool-summary [data-failed="true"],
+.job-line[data-change="remove"] code {
+  color: #ff9798;
+}
+.job-line[data-change="add"] code {
+  color: #77e1bc;
+}

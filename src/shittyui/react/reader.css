@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @import "./theme.css";
+@import "./job.css";
 @source "./ShittyUi.tsx";
 @source "./History.tsx";
 @source "./ResultActions.tsx";
