@@ -1,7 +1,6 @@
 import { framePull } from "./framePull";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { TerminalSource } from "./terminalHost";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import type { SessionUiState } from "../sessionState";
 import {
   historyCursor,
   mergeSemanticUpdate,
@@ -15,18 +14,19 @@ import {
   deriveLiveVtModel,
 } from "./liveVtModel";
 import { RendererMetrics, skippedFrameCount } from "./renderMetrics";
-import { decodeSnapshot, demoSnapshot, type Snapshot } from "./snapshot";
+import type { Snapshot } from "./snapshot";
 
 // Each workspace is keyed by session ID, so a switch gets fresh pull state.
 export function useTerminalSnapshots(
-  sessionId: number | null,
-  session: SessionUiState,
+  source: TerminalSource,
+  session: { frameRevision: number; uiRevision: number },
   requestLiveFrame: boolean,
   setActionError: (message: string) => void,
 ) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
 
   const [uiSnapshot, setUiSnapshot] = useState<ShittyUiSnapshot | null>(null);
+  const [feedFailed, setFeedFailed] = useState(false);
   const [liveVtFrame, setLiveVtFrame] = useState<LiveVtFrame | null>(null);
   const needsModels =
     requestLiveFrame && runningCommandOwnsTerminal(uiSnapshot);
@@ -35,50 +35,54 @@ export function useTerminalSnapshots(
   const gridPull = useRef<ReturnType<typeof framePull> | null>(null);
   const feedPull = useRef<ReturnType<typeof framePull> | null>(null);
   const [rendererMetrics] = useState(() => new RendererMetrics());
-  const receiveFrame = useEffectEvent(
-    (bytes: ArrayBuffer, revision: number) => {
-      const skipped = skippedFrameCount(pulledFrame.current, revision);
-      if (skipped) rendererMetrics.frameSkipped(skipped);
-      const decoded = rendererMetrics.measure("decode", () =>
-        decodeSnapshot(bytes),
-      );
-      rendererMetrics.frameReceived(decoded.sequence);
-      setLiveVtFrame(
-        needsModels && !decoded.altScreen
-          ? deriveFrame(decoded, rendererMetrics)
-          : null,
-      );
-      setSnapshot(decoded);
-      pulledFrame.current = revision;
-    },
-  );
+  const receiveFrame = useEffectEvent((decoded: Snapshot, revision: number) => {
+    const skipped = skippedFrameCount(pulledFrame.current, revision);
+    if (skipped) rendererMetrics.frameSkipped(skipped);
+    rendererMetrics.frameReceived(decoded.sequence);
+    setLiveVtFrame(
+      needsModels && !decoded.altScreen
+        ? deriveFrame(decoded, rendererMetrics)
+        : null,
+    );
+    setSnapshot(decoded);
+    pulledFrame.current = revision;
+  });
   const currentRevision = useEffectEvent(() => session.frameRevision);
   useEffect(() => {
-    if (sessionId === null) return;
     let active = true;
     const fail = (reason: unknown) => setActionError(String(reason));
     const grid = framePull(async () => {
       const revision = currentRevision();
-      const bytes = await invoke<ArrayBuffer>("session_frame", { sessionId });
-      if (active) receiveFrame(bytes, revision);
+      const decoded = await source.readFrame(rendererMetrics);
+      if (active) receiveFrame(decoded, revision);
     }, fail);
-    const feed = framePull(async () => {
-      const base = uiSnapshotRef.current;
-      const value = await invoke<unknown>("session_ui_snapshot", {
-        sessionId,
-        after: historyCursor(base),
-      });
-      if (!active) return;
-      const decoded = mergeSemanticUpdate(base, value);
-      if (!decoded) {
-        if (!base) throw new Error("Missing feed history");
-        uiSnapshotRef.current = null;
-        feed.request();
-        return;
-      }
-      uiSnapshotRef.current = decoded;
-      setUiSnapshot(decoded);
-    }, fail);
+    let resync = false;
+    const feed = framePull(
+      async () => {
+        if (!source.readFeed) return;
+        const base = uiSnapshotRef.current;
+        const value = await source.readFeed(
+          resync ? null : historyCursor(base),
+        );
+        if (!active) return;
+        const decoded = mergeSemanticUpdate(resync ? null : base, value);
+        if (!decoded || (base && decoded.revision < base.revision)) {
+          if (!base || resync) throw new Error("Missing or stale feed history");
+          resync = true;
+          feed.request();
+          return;
+        }
+        resync = false;
+        setFeedFailed(false);
+        uiSnapshotRef.current = decoded;
+        setUiSnapshot(decoded);
+      },
+      (reason) => {
+        resync = true;
+        setFeedFailed(true);
+        fail(reason);
+      },
+    );
     gridPull.current = grid;
     feedPull.current = feed;
     return () => {
@@ -86,28 +90,16 @@ export function useTerminalSnapshots(
       grid.close();
       feed.close();
     };
-  }, [sessionId, setActionError]);
+  }, [source, rendererMetrics, setActionError]);
   useEffect(
     () => gridPull.current?.request(),
-    [session.frameRevision, needsModels, sessionId],
+    [session.frameRevision, needsModels, source],
   );
-  useEffect(() => feedPull.current?.request(), [session.uiRevision, sessionId]);
   useEffect(() => {
-    if (sessionId !== null) return;
-    let active = true;
-    const demo = isTauri()
-      ? invoke<ArrayBuffer>("demo_snapshot")
-          .then(decodeSnapshot)
-          .catch(demoSnapshot)
-      : Promise.resolve(demoSnapshot());
-    void demo.then((value) => {
-      if (active) setSnapshot(value);
-    });
-    return () => {
-      active = false;
-    };
-  }, [sessionId]);
+    if (source.readFeed) feedPull.current?.request();
+  }, [session.uiRevision, source]);
   return {
+    feedFailed,
     snapshot,
     uiSnapshot,
     uiSnapshotRef,

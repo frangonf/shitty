@@ -278,3 +278,58 @@ fn serializes_the_tagged_camel_case_snapshot_contract() {
     assert_eq!(value["items"][1]["output"][0], "motd");
     assert_eq!(value["items"][1]["outputTruncated"], false);
 }
+
+#[test]
+fn browser_example_matches_rust_command_history() {
+    use shitty_lib::blocks::{Integration, SNAPSHOT_VERSION, ShittyUiSnapshot};
+    let mut store = BlockStore::default();
+    let results: &[(&str, &[&str], i32, u64)] = &[
+        (
+            "git status --short",
+            &[" M src/clock.ts", " M test/clock.test.ts"],
+            0,
+            42,
+        ),
+        (
+            "pnpm test",
+            &[
+                "FAIL test/clock.test.ts",
+                "Expected 12:00 UTC, received 13:00 UTC",
+                "1 failed · 36 passed",
+            ],
+            1,
+            1250,
+        ),
+        (
+            "git diff -- src/clock.ts",
+            &["- return date.getHours()", "+ return date.getUTCHours()"],
+            0,
+            29,
+        ),
+        (
+            "pnpm test",
+            &["PASS test/clock.test.ts", "37 passed"],
+            0,
+            1190,
+        ),
+    ];
+    for &(command, lines, status, duration) in results {
+        let id = store.allocate_id();
+        store.push_completed(CommandBlock {
+            working_directory: Some("~/projects/world-clock".into()),
+            output: lines.iter().map(|line| (*line).to_owned()).collect(),
+            exit_status: Some(status),
+            duration_ms: Some(duration),
+            ..command_block(id, command)
+        });
+    }
+    let snapshot = ShittyUiSnapshot {
+        version: SNAPSHOT_VERSION,
+        revision: 4,
+        integration: Integration::Active,
+        items: store.items().to_vec(),
+    };
+    let example: serde_json::Value =
+        serde_json::from_str(include_str!("../../src/terminal/fixtures/commands.json")).unwrap();
+    assert_eq!(serde_json::to_value(snapshot).unwrap(), example);
+}

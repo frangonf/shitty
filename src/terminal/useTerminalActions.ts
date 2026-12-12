@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import type { TerminalControls } from "./terminalHost";
 import { useCallback, useState, useRef, type RefObject } from "react";
 import type { ConversationFeedHandle } from "./ConversationFeed";
 import type { TerminalInputHandle } from "./TerminalInputView";
@@ -19,11 +19,10 @@ import {
   type KeyInput,
   type MouseInput,
 } from "./terminalInput";
-import { copyTextToClipboard } from "./clipboard";
 import { newlineInputForShittyUi } from "./shittyUiInput";
 
 export function useTerminalActions(
-  sessionId: number | null,
+  controls: TerminalControls | null,
   feedPresented: boolean,
   uiSnapshotRef: RefObject<ShittyUiSnapshot | null>,
   setActionError: (message: string) => void,
@@ -33,15 +32,13 @@ export function useTerminalActions(
   const feed = useRef<ConversationFeedHandle | null>(null);
   const sendKey = useCallback(
     (input: KeyInput): void => {
-      if (sessionId === null) return;
+      if (controls === null) return;
       if (shouldRevealLiveFeedForInput(feedPresented)) {
         feed.current?.revealLive();
       }
-      void invoke("session_key", { sessionId, input }).catch((error) =>
-        setActionError(String(error)),
-      );
+      void controls.key(input).catch((error) => setActionError(String(error)));
     },
-    [feedPresented, sessionId, setActionError],
+    [feedPresented, controls, setActionError],
   );
 
   const sendInputNewline = useCallback((): void => {
@@ -59,7 +56,7 @@ export function useTerminalActions(
     const editing = liveEditingItem(uiSnapshotRef.current);
     if (
       !editing ||
-      sessionId === null ||
+      controls === null ||
       moving.current ||
       !Number.isSafeInteger(delta)
     )
@@ -82,7 +79,7 @@ export function useTerminalActions(
           current.command !== editing.command
         )
           break;
-        await invoke("session_key", { sessionId, input });
+        await controls.key(input);
       }
     } catch (error) {
       setActionError(String(error));
@@ -103,15 +100,13 @@ export function useTerminalActions(
 
   const sendPlainText = useCallback(
     (text: string): void => {
-      if (sessionId === null || text === "") return;
+      if (controls === null || text === "") return;
       if (shouldRevealLiveFeedForInput(feedPresented)) {
         feed.current?.revealLive();
       }
-      void invoke("session_text", { sessionId, text }).catch((error) =>
-        setActionError(String(error)),
-      );
+      void controls.text(text).catch((error) => setActionError(String(error)));
     },
-    [feedPresented, sessionId, setActionError],
+    [feedPresented, controls, setActionError],
   );
 
   const toggleKeyModifier = useCallback(
@@ -134,7 +129,7 @@ export function useTerminalActions(
 
   const sendText = useCallback(
     (text: string): void => {
-      if (sessionId === null || text === "") return;
+      if (controls === null || text === "") return;
       const armed =
         keyModifiers.control || keyModifiers.alt || keyModifiers.shift;
       if (armed) {
@@ -148,29 +143,18 @@ export function useTerminalActions(
       }
       sendPlainText(text);
     },
-    [keyModifiers, sendKey, sendPlainText, sessionId],
+    [keyModifiers, sendKey, sendPlainText, controls],
   );
 
   const sendPaste = useCallback(
     (text: string): void => {
-      if (sessionId === null || text === "") return;
+      if (controls === null || text === "") return;
       if (shouldRevealLiveFeedForInput(feedPresented)) {
         feed.current?.revealLive();
       }
-      void invoke("session_paste", { sessionId, text }).catch((error) =>
-        setActionError(String(error)),
-      );
+      void controls.paste(text).catch((error) => setActionError(String(error)));
     },
-    [feedPresented, sessionId, setActionError],
-  );
-
-  const copy = useCallback(
-    (text: string): void => {
-      void copyTextToClipboard(text).catch((error) =>
-        setActionError(String(error)),
-      );
-    },
-    [setActionError],
+    [feedPresented, controls, setActionError],
   );
 
   // Reuse pastes a historical command into the live zsh buffer without
@@ -178,7 +162,7 @@ export function useTerminalActions(
   // draft in its kill ring, so Ctrl-Y can restore it. Enter is never sent.
   const reuseCommand = useCallback(
     (command: string): void => {
-      if (sessionId === null || command === "") return;
+      if (controls === null || command === "") return;
       const plan = planCommandReuse(
         liveEditingItem(uiSnapshotRef.current),
         command,
@@ -186,13 +170,11 @@ export function useTerminalActions(
       if (!plan) return;
       feed.current?.revealLive();
       terminalInput.current?.focus();
-      void invoke("session_reuse_command", {
-        sessionId,
-        text: plan.command,
-        clearDraft: plan.clearDraft,
-      }).catch((error) => setActionError(String(error)));
+      void controls
+        .reuseCommand(plan.command, plan.clearDraft)
+        .catch((error) => setActionError(String(error)));
     },
-    [sessionId, uiSnapshotRef, setActionError],
+    [controls, uiSnapshotRef, setActionError],
   );
 
   const insertCompletion = useCallback(
@@ -201,49 +183,44 @@ export function useTerminalActions(
         liveEditingItem(uiSnapshotRef.current),
         candidate,
       );
-      if (sessionId === null || plan === null) return;
+      if (controls === null || plan === null) return;
       feed.current?.revealLive();
-      const paste = (): Promise<void> =>
-        invoke("session_paste", { sessionId, text: plan.text });
+      const paste = (): Promise<void> => controls.paste(plan.text);
       const insert = plan.clearWord
-        ? invoke("session_key", {
-            sessionId,
-            input: makeCharacterInput("w", { control: true }),
-          }).then(paste)
+        ? controls.key(makeCharacterInput("w", { control: true })).then(paste)
         : paste();
       void insert.catch((error) => setActionError(String(error)));
     },
-    [sessionId, uiSnapshotRef, setActionError],
+    [controls, uiSnapshotRef, setActionError],
   );
 
   const sendMouse = useCallback(
     (input: MouseInput): void => {
       terminalInput.current?.reset();
-      if (sessionId === null) return;
-      void invoke("session_mouse", { sessionId, input }).catch((error) =>
-        setActionError(String(error)),
-      );
+      if (controls === null) return;
+      void controls
+        .mouse(input)
+        .catch((error) => setActionError(String(error)));
     },
-    [sessionId, setActionError],
+    [controls, setActionError],
   );
 
   const scrollTerminal = useCallback(
     (deltaRows: number): void => {
-      if (sessionId === null || deltaRows === 0) return;
-      void invoke("session_scroll", {
-        sessionId,
-        deltaRows,
-      }).catch((error) => setActionError(String(error)));
+      if (controls === null || deltaRows === 0) return;
+      void controls
+        .scroll(deltaRows)
+        .catch((error) => setActionError(String(error)));
     },
-    [sessionId, setActionError],
+    [controls, setActionError],
   );
 
   const scrollTerminalToBottom = useCallback((): void => {
-    if (sessionId === null) return;
-    void invoke("session_scroll_bottom", { sessionId }).catch((error) =>
-      setActionError(String(error)),
-    );
-  }, [sessionId, setActionError]);
+    if (controls === null) return;
+    void controls
+      .scrollBottom()
+      .catch((error) => setActionError(String(error)));
+  }, [controls, setActionError]);
 
   const sendBarKey = (input: KeyInput) => {
     terminalInput.current?.reset();
@@ -264,7 +241,6 @@ export function useTerminalActions(
     clearKeyModifiers,
     sendText,
     sendPaste,
-    copy,
     reuseCommand,
     insertCompletion,
     sendMouse,

@@ -1,0 +1,152 @@
+# ShittyUI as a developer tool
+
+**Direction for discussion · 12 December 2026**
+
+A developer should be able to leave a running task, find the failed command on
+a different device, inspect the relevant output and return to the same live
+session. A tool builder should be able to offer that workflow without adopting
+our SSH client, a particular agent or an entire terminal application.
+
+## What we set out to do
+
+The [original roadmap](https://github.com/frangonf/shitty/blob/525b2db/docs/roadmap.md)
+asked whether touch, Gboard and command navigation could make shell work
+materially better on a phone. The [conversation design](shitty-ui-conversation.md)
+keeps the shell in charge of editing. The [live VT design](shitty-ui.md)
+keeps the terminal engine in charge of the screen.
+
+Keep that test. If someone can find, copy and act on a failure more easily
+from their phone, the same interaction may help inside an editor panel or a
+browser. Real Gboard, rotation and return from a running Pi session still need
+[device acceptance](pi-mvp-acceptance.md).
+
+## Where the ecosystem is going
+
+| Evidence                                                                                                                                                                                                                                                                                                                                                       | Implication for ShittyUI                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The Unix [PTY](https://www.man7.org/linux/man-pages/man7/pty.7.html) lets an unmodified interactive program run under another process. [kitty shell integration](https://sw.kovidgoyal.net/kitty/shell-integration/) adds command navigation and [kittens](https://sw.kovidgoyal.net/kitty/kittens/custom/) can consume selected command output.               | Make a command result useful to other tools. Preserve the ordinary terminal when optional metadata is missing.                                                             |
+| [kitty's keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) lets applications opt into richer behavior. [Remote control](https://sw.kovidgoyal.net/kitty/remote-control/) has a separate permission model.                                                                                                                                 | Negotiate small capabilities separately. Seeing a session should never imply control.                                                                                      |
+| [libghostty](https://mitchellh.com/writing/libghostty-1-0) exposes a reusable terminal engine. [xterm.js](https://xtermjs.org/docs/guides/hooks/) offers parser hooks. [VS Code](https://code.visualstudio.com/docs/terminal/shell-integration) and [Warp](https://docs.warp.dev/terminal/blocks) already organize output around commands.                     | Let hosts keep their engine. The useful addition is a portable history, navigation and verification experience.                                                            |
+| [Superlogical opened Rex to everyone on December 3](https://www.superlogical.com/updates/rex-available-to-everyone). Its [server](https://www.superlogical.com/rex/docs/what-is-rex) owns persistent sessions and exposes stable IDs, scripting and remote clients. [cmux](https://cmux.com/) also brings agent attention and programmable terminals together. | A list of remote agents is already a product category. Test whether a drop-in view of the underlying work solves a problem for those building similar tools.               |
+| [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) supports phone handoff. Microsoft's [experimental Intelligent Terminal](https://github.com/microsoft/intelligent-terminal) uses ACP. [ACP tool calls](https://agentclientprotocol.com/protocol/tool-calls) already carry diffs and terminal references.                           | Use explicit agent events. Support inspection of a human shell command and an agent-launched job with the same interaction when their sources provide equivalent evidence. |
+| In the [2026 Stack Overflow survey](https://survey.stackoverflow.co/2026/), 48% of respondents to the trust question chose easy verification as the condition for trusting AI output.                                                                                                                                                                          | Test a workflow where a developer can check a claim against the command, output, exit status and diff. This survey does not establish demand for our SDK.                  |
+
+## Keep four kinds of evidence distinct
+
+| The host has                                                   | What the UI can honestly show                                                             | What remains unknown                                                              |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Only a decoded screen, including Mosh or a Potty observer      | A live grid. Keep cursor-addressed regions and alternate screens rigid.                   | Which command produced a line, erased output, exit results and agent intent.      |
+| Shell lifecycle, working directory and captured logical output | Addressable commands, search, line copy, reflow, timing, truncation and known exit codes. | Whether a tool achieved its objective. A zero exit can still hide a skipped test. |
+| A program's self-reported status                               | A waiting or progress indicator scoped to that program and session.                       | Whether the requester is genuine or the operation is authorized.                  |
+| A host job result or a structured Pi or ACP event              | The reported job outcome, diff, tool call or request, attributed to the source.           | Whether unrelated shell output belongs to the task. Require an explicit link.     |
+
+For example, a test runner may print a green summary and then fail during
+cleanup. Show the real exit status beside the captured lines. If an agent
+claims success while a linked job failed, retain both facts. If the job ID
+is missing, keep the records separate.
+
+A hidden cursor is a presentation hint in the current renderer. A dashboard
+and a paragraph can both hide it. Treat uncertain layouts as grids. Keep
+the core regression suite focused on repaint, progress lines, nested shells,
+Unicode, resize, alternate screens, truncated output and interrupted streams.
+Avoid per-program prompt patterns or inferring approvals from terminal text.
+
+### A concrete interoperability candidate
+
+Evaluate the [Rex Program Status Protocol proposal, OSC 7501](https://www.superlogical.com/rex/docs/build/program-status)
+before inventing a status extension. A program can identify a task as working,
+blocked, idle, done or failed. A long-running agent can ask for attention
+without ending its outer shell command. The spec defines record lifetime,
+clearing, feature discovery and bounds. An implementation needs the complete
+behavior, including discovery replies, before advertising support.
+
+Treat reports as untrusted display hints. Validate them in the host, limit
+resource use, scope records to the terminal, rate-limit notifications and
+keep private text off the lock screen. Test missing and filtered reports
+through multiplexers. A permission hint may open the relevant session.
+Only an explicit request through a trusted agent channel can offer a
+decision. Screen text never grants control.
+
+Neither OSC 7501 nor ACP support has been added in this change.
+
+## What developers can use today
+
+- Run `mise run dev:web` and choose **Preview ShittyUI**. The browser renders
+  sample results with the actual conversation, search, pin, copy and collapse
+  behavior. It has no shell or native sharing capability.
+- The [semantic model](../src/terminal/semanticSnapshot.ts) can decode and
+  merge history without React, a DOM or Tauri. The [Rust producer](../src-tauri/src/blocks/mod.rs)
+  owns the live feed. Completed items keep their identity in freeze order.
+  The frontend checks IDs, item shapes, revisions and retained ranges.
+- A [terminal host](../src/terminal/terminalHost.ts) supplies decoded frames,
+  optional semantic updates, optional controls and optional sharing. Key
+  each mounted workspace by its attachment. Discard its history cursor on
+  a new attachment. A missing base triggers a full pull. Invalid data
+  disables feed presentation while the grid stays available.
+- The [Tauri adapter](../src/tauriTerminal.ts) implements that interface.
+  Android integration, connection management and SSH stay in the application.
+  The [read-only example](../src/ShittyUiPreview.tsx) shows how a React host
+  can render completed results directly.
+
+These are internal contracts. The live renderer still expects our decoded
+grid model, browser APIs, fonts and styles. The browser preview proves
+independence from native IPC for a reader. Independent producers, production
+embedding, cross-device continuity and public distribution remain open.
+
+The [sample transcript](../src/terminal/fixtures/commands.json) doubles as
+a contract fixture. A [Rust test](../src-tauri/tests/blocks.rs) produces
+the same JSON through the real block store. A [Node test](../src/terminal/commandReader.test.ts)
+reads it without a browser or React. The browser preview renders the same
+file. This tests serialization and consumption within one repository.
+
+## React, Web Components and a public contract
+
+Keep the semantic decoder, history reconciliation and test vectors free of
+framework imports. Keep React as the first interactive renderer. A framework
+rewrite cannot recover facts lost upstream.
+
+For the first plain HTML host, prototype a custom element around the same
+renderer. Supply a session handle as a property, emit user intents as events,
+and release subscriptions on detach. Keep credentials outside attributes and
+DOM events. Test two concurrent instances, stylesheet isolation, keyboard
+focus, IME composition, text selection and accessibility. A wrapper still
+ships its renderer and requires explicit style and font packaging. Measure
+incremental download size and startup time in the actual host before funding
+a second renderer. See [custom elements](https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_custom_elements)
+and [React interoperability](https://react.dev/blog/2024/12/05/react-19#support-for-custom-elements).
+
+A public protocol is warranted when independent implementations need the
+same guarantees. Start with a read-only command result. Define session and
+epoch identity, item ID, source, phase, logical lines, known or unknown exit,
+truncation, revision and full resynchronization. Specify ordering, replay,
+limits, version negotiation and handling of unknown capabilities. Keep
+screen transport, process ownership and privileged actions separate. Reuse
+existing shell and agent protocols where possible. Publish examples and
+invalid fixtures before committing to a stable version.
+
+## First external experiment
+
+1. **Potty owns execution.** Its project manager already runs local PTYs,
+   supports watchers and one controller, and tracks job exits. Its current
+   screen snapshots and job summaries alone cannot reconstruct a complete
+   transcript. Start with an explicitly launched, bounded test job whose
+   owner supplies command metadata, captured output and exit state. When
+   only a screen exists, present the screen.
+2. **ShittyUI owns inspection.** Feed the same fixture from Rust and Potty
+   into a framework-free reader and the React conversation. Assert matching
+   identities, output, exit, truncation and recovery after a missing update.
+   Preserve the same reading anchor while new output arrives. Test a host
+   that can observe but cannot write, resize or execute.
+3. **shitty owns mobile access.** Prototype a narrow, versioned bridge over
+   a verified SSH channel to an explicitly chosen project. Demonstrate
+   desktop-to-phone handoff without exposing Potty's web gateway, duplicating
+   an emulator or starting another session manager. Keep ordinary SSH usable.
+4. **Invite a third host.** Give an editor or agent-tool developer the fixtures
+   and integration notes. Measure time to first useful result and compare
+   finding a failure and returning to live work against that host's grid.
+
+Proceed to an SDK if the third host can integrate without app internals and
+people complete the workflow faster with no loss of terminal correctness.
+If the value depends on guessing each TUI's layout, stop that generalization.
+Keep the useful reader and invest in explicit producer integrations. Check
+distribution terms separately before sharing code between projects.

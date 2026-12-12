@@ -1,4 +1,3 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useState, useMemo } from "react";
 import { formatCopyResult, type CommandItem } from "./semanticSnapshot";
 import { outputReferences } from "./outputReferences";
@@ -8,10 +7,12 @@ export function ResultActions({
   item,
   copy,
   copied,
+  share,
 }: {
   item: CommandItem;
   copy: (key: string, text: string) => void;
   copied: string | null;
+  share: ((text: string) => Promise<void>) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState("1");
@@ -22,7 +23,6 @@ export function ResultActions({
   );
   const index = Number(selected) - 1;
   const line = item.output[index];
-  const share = isTauri() && /Android/i.test(navigator.userAgent);
   if (!share && !item.output.length) return null;
   const lineKey = "line-" + item.id + "-" + index;
   return (
@@ -98,9 +98,9 @@ export function ResultActions({
                 className={style}
                 onClick={() => {
                   setNote("");
-                  void invoke("share_result", {
-                    text: formatCopyResult(item.command, item.output),
-                  }).catch((reason) => setNote(String(reason)));
+                  void share(formatCopyResult(item.command, item.output)).catch(
+                    (reason) => setNote(String(reason)),
+                  );
                 }}
               >
                 Share result

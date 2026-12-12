@@ -44,10 +44,11 @@ interface ConversationFeedProps {
   cellWidth: number;
   cellHeight: number;
   rendererMetrics: RendererMetrics;
-  onFocusInput: () => void;
-  onReuseCommand: (command: string) => void;
-  onInsertCompletion: (candidate: string) => void;
-  onCopy: (text: string) => void;
+  onFocusInput?: () => void;
+  onReuseCommand?: ((command: string) => void) | undefined;
+  onInsertCompletion?: ((candidate: string) => void) | undefined;
+  onCopy: (text: string) => void | Promise<void>;
+  onShare?: ((text: string) => Promise<void>) | undefined;
 }
 
 /** Shell output longer than this starts collapsed; commands start expanded. */
@@ -73,6 +74,7 @@ export const ConversationFeed = forwardRef<
     onReuseCommand,
     onInsertCompletion,
     onCopy,
+    onShare,
   },
   ref,
 ) {
@@ -90,6 +92,8 @@ export const ConversationFeed = forwardRef<
   );
   const [copied, setCopied] = useState<string | null>(null);
   const lastRevision = useRef<number | null>(memory.revision);
+  const [copyError, setCopyError] = useState(false);
+  const copyAttempt = useRef(0);
   const copiedTimer = useRef<number | null>(null);
 
   const revision = snapshot?.revision ?? null;
@@ -222,7 +226,7 @@ export const ConversationFeed = forwardRef<
 
   const focusLive = useCallback(() => {
     revealLive();
-    onFocusInput();
+    onFocusInput?.();
   }, [onFocusInput, revealLive]);
 
   // Follow new output while the reader is at the live end of the feed.
@@ -273,6 +277,7 @@ export const ConversationFeed = forwardRef<
 
   useEffect(
     () => () => {
+      copyAttempt.current++;
       if (copiedTimer.current !== null) {
         window.clearTimeout(copiedTimer.current);
       }
@@ -305,8 +310,18 @@ export const ConversationFeed = forwardRef<
   }, [setFollowingState]);
 
   const copyItem = useCallback(
-    (key: string, text: string) => {
-      onCopy(text);
+    async (key: string, text: string) => {
+      const attempt = ++copyAttempt.current;
+      setCopyError(false);
+      setCopied(null);
+      try {
+        const result = onCopy(text);
+        if (result) await result;
+      } catch {
+        if (attempt === copyAttempt.current) setCopyError(true);
+        return;
+      }
+      if (attempt !== copyAttempt.current) return;
       setCopied(key);
       if (copiedTimer.current !== null) {
         window.clearTimeout(copiedTimer.current);
@@ -349,6 +364,11 @@ export const ConversationFeed = forwardRef<
 
   return (
     <div className="absolute inset-0 flex flex-col">
+      {copyError && (
+        <p role="alert" className="p-2 text-sm text-red-300">
+          Could not copy to the clipboard. Check clipboard access and try again.
+        </p>
+      )}
       {items.some(
         (item) => item.kind === "shellOutput" || item.phase === "completed",
       ) && (
@@ -421,12 +441,13 @@ export const ConversationFeed = forwardRef<
                 cellHeight={cellHeight}
                 rendererMetrics={rendererMetrics}
                 reflowCursorless={reflowCursorless}
-                onFocusComposer={focusLive}
+                onFocusComposer={onFocusInput ? focusLive : undefined}
                 onFocusLiveOutput={onFocusInput}
                 onEnterInspecting={enterInspecting}
                 onReuseCommand={onReuseCommand}
                 onInsertCompletion={onInsertCompletion}
-                onCopy={copyItem}
+                onCopy={(key, text) => void copyItem(key, text)}
+                onShare={onShare}
                 onToggleCollapsed={toggleCollapsed}
               />
             ) : (
@@ -480,6 +501,7 @@ function CommandCard({
   onReuseCommand,
   onInsertCompletion,
   onCopy,
+  onShare,
   onToggleCollapsed,
 }: {
   item: CommandItem;
@@ -492,12 +514,13 @@ function CommandCard({
   cellHeight: number;
   rendererMetrics: RendererMetrics;
   reflowCursorless: boolean;
-  onFocusComposer: () => void;
-  onFocusLiveOutput: () => void;
+  onFocusComposer: (() => void) | undefined;
+  onFocusLiveOutput: (() => void) | undefined;
   onEnterInspecting: () => void;
-  onReuseCommand: (command: string) => void;
-  onInsertCompletion: (candidate: string) => void;
+  onReuseCommand?: ((command: string) => void) | undefined;
+  onInsertCompletion?: ((candidate: string) => void) | undefined;
   onCopy: (key: string, text: string) => void;
+  onShare: ConversationFeedProps["onShare"];
   onToggleCollapsed: (id: number, collapsed: boolean) => void;
 }) {
   if (item.phase === "editing") {
@@ -515,6 +538,7 @@ function CommandCard({
           type="button"
           className="flex w-full min-w-0 touch-manipulation items-baseline gap-2 px-3 py-3 text-left"
           onMouseDown={(event) => event.preventDefault()}
+          disabled={!onFocusComposer}
           onClick={onFocusComposer}
           aria-label="Focus the live shell prompt"
         >
@@ -529,7 +553,7 @@ function CommandCard({
             <span data-composer-suggestion className="text-zinc-500">
               {afterCursor}
             </span>
-            {item.command === "" && (
+            {onFocusComposer && item.command === "" && (
               <span className="text-zinc-500">type to run…</span>
             )}
           </code>
@@ -679,7 +703,8 @@ function CommandCard({
               {collapsed ? "Expand output" : "Collapse output"}
             </button>
           )}
-          {canReuseCommand &&
+          {onReuseCommand &&
+            canReuseCommand &&
             !item.commandTruncated &&
             item.command !== "" &&
             !/[\r\n]/u.test(item.command) && (
@@ -692,7 +717,12 @@ function CommandCard({
                 Edit
               </button>
             )}
-          <ResultActions item={item} copy={onCopy} copied={copied} />
+          <ResultActions
+            share={onShare}
+            item={item}
+            copy={onCopy}
+            copied={copied}
+          />
         </div>
       )}
 
@@ -783,7 +813,7 @@ function CompletionOptions({
 }: {
   lines: string[];
   truncated: boolean;
-  onInsert: (candidate: string) => void;
+  onInsert: ConversationFeedProps["onInsertCompletion"];
 }) {
   const choices = completionChoices(lines);
   return (
@@ -795,7 +825,8 @@ function CompletionOptions({
           className="terminal-font min-h-9 touch-manipulation rounded border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-left text-sm text-zinc-200 active:border-amber-600 active:bg-zinc-800"
           aria-label={`Insert completion ${choice}`}
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onInsert(choice)}
+          disabled={!onInsert}
+          onClick={() => onInsert?.(choice)}
         >
           {choice}
         </button>

@@ -24,6 +24,11 @@ applications remain readable, addressable and usable on a phone. Rust and
 Ghostty interpret terminal state; React renders decoded contracts. See
 [shitty-ui.md](shitty-ui.md).
 
+The [ShittyUI platform review](shitty-ui-platform.md) explores a second
+host, program status signals and the requirements for a portable result
+contract. The browser preview uses sample data. Cross-host sessions and a
+public SDK remain proposals.
+
 ## Current focus: differentiating mobile MVP
 
 The differentiating MVP consists of the implemented foundation and its
