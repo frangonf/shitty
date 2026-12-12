@@ -28,6 +28,15 @@ Cargo update into a single group, and the Tauri CLI refuses to build when the
 `tauri` crate and `@tauri-apps/api` differ by minor version. Move those packages
 across minor and major versions together, by hand, in one pull request;
 `pnpm check:tauri` fails the Web checks job in CI whenever the two halves drift.
+
+`.github/workflows/dependabot-automerge.yml` enables auto-merge (squash) on
+Dependabot pull requests when every bump is a patch or minor update (patch only
+below 1.0); they merge once the required checks pass. Other updates stay open
+for manual review. Because the ruleset requires branches to be up to date and
+Dependabot only rebases on conflicts, an hourly job merges `main` into
+auto-merge pull requests that fell behind and dispatches CI on them. Dependabot
+stops rebasing a pull request updated this way; comment `@dependabot recreate`
+if it needs a fresh one.
 CI runs on hosted
 `ubuntu-26.04` runners and saves the `mbx` cache only on `main` (`push`) builds.
 
