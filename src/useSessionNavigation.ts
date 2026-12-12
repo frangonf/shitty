@@ -1,3 +1,4 @@
+import { FeedMemory } from "./terminal/feedMemory";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { useCallback, useRef, useState } from "react";
 import type { ConnectOptions, GridDimensions } from "./connection";
@@ -19,6 +20,8 @@ export interface LiveSession {
   port: number;
   username: string;
   connectedAt: number | null;
+  memory: FeedMemory;
+  unread: boolean;
   state: SessionUiState;
   viewMode: TerminalViewMode;
 }
@@ -46,7 +49,14 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
   const navigate = useCallback((screen: SessionNavigation["screen"]): void => {
     if (connectionAttempt.current)
       connectionAttempt.current.openOnConnect = false;
-    setNavigation((state) => ({ ...state, screen, error: null }));
+    setNavigation((state) => ({
+      ...state,
+      screen,
+      error: null,
+      sessions: state.sessions.map((s) =>
+        s.id === screen ? { ...s, unread: false } : s,
+      ),
+    }));
   }, []);
   const openSessions = useCallback(() => navigate("sessions"), [navigate]);
   const minimize = (): void => {
@@ -117,10 +127,22 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
           });
           return;
         }
-        updateSession(sessionId, (session) => ({
-          ...session,
-          connectedAt,
-          state: reduceSessionEvent(session.state, event),
+        setNavigation((state) => ({
+          ...state,
+          sessions: state.sessions.map((session) =>
+            session.id !== sessionId
+              ? session
+              : {
+                  ...session,
+                  connectedAt,
+                  unread:
+                    session.unread ||
+                    (state.screen !== sessionId &&
+                      (event.type === "frameReady" ||
+                        event.type === "uiRevision")),
+                  state: reduceSessionEvent(session.state, event),
+                },
+          ),
         }));
       };
       const destination = "profile" in request ? request.profile : request;
@@ -146,6 +168,8 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
         port: destination.port,
         username: destination.username,
         state: initialState,
+        memory: new FeedMemory(),
+        unread: false,
         connectedAt,
         viewMode: defaultView,
       };
