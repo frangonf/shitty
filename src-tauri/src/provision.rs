@@ -51,9 +51,10 @@ async fn install(host: &ConnectedHost, key: &PublicKey) -> Result<(), String> {
 }
 
 async fn verify(host: &ConnectedHost, key: russh::keys::PrivateKey) -> Result<(), String> {
-    let mut client = client::connect(
+    let stream = host.peer.tcp(host.port).await?;
+    let mut client = client::connect_stream(
         Arc::new(client::Config::default()),
-        (host.host.as_str(), host.port),
+        stream,
         Pin(host.fingerprint.clone()),
     )
     .await

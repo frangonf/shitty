@@ -147,6 +147,18 @@ failure stops recovery. A quick connection or manually entered credential
 requires connecting again. No outgoing keystrokes are replayed. The app
 does not store a terminal transcript or an automatic startup connection.
 
+## Embedded NetBird on Android (experimental)
+
+[Join a NetBird network](netbird.md) from the connection screen and select
+**Use NetBird** per host. The app can reach an authorized peer by its
+overlay IPv4 address over SSH and Mosh. The first implementation keeps
+one identity in memory and uses the SDK's Android relay path.
+
+Physical acceptance remains open. Test a real setup key on a phone,
+switch between Wi-Fi and cellular during Mosh, and check reconnection
+after backgrounding. Evaluate device-backed identity storage, peer discovery
+and direct peer connections separately.
+
 ## Mosh roaming (experimental)
 
 Expand **Session · ordinary SSH**, enable **Mosh roaming** and connect

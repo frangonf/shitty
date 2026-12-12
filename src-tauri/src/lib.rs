@@ -9,6 +9,7 @@ mod agent;
 pub mod blocks;
 pub mod engine;
 pub mod key_store;
+mod netbird;
 pub mod osc;
 mod potty;
 mod provision;
@@ -340,6 +341,9 @@ pub fn run() {
             app_info_cmd,
             server_bookmarks::server_bookmarks,
             server_bookmarks::server_bookmarks_update,
+            netbird::netbird_status,
+            netbird::netbird_join,
+            netbird::netbird_leave,
             server_profiles::server_vault_status,
             server_profiles::server_vault_unlock,
             server_profiles::server_vault_lock,

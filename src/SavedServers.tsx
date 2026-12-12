@@ -1,3 +1,4 @@
+import { HostField } from "./NetBird";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -622,17 +623,7 @@ function ServerEditor({
           />
         </label>
         <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
-          <label className="grid gap-1 text-sm">
-            Host
-            <input
-              className={field}
-              value={host}
-              onChange={(event) => setHost(event.currentTarget.value)}
-              required
-              autoCapitalize="none"
-              autoCorrect="off"
-            />
-          </label>
+          <HostField value={host} onChange={setHost} className={field} />
           <label className="grid gap-1 text-sm">
             Port
             <input

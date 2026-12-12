@@ -207,8 +207,17 @@ async fn exercise_channels(key: PrivateKey) {
 }
 
 fn options(port: u16) -> ConnectOptions {
+    #[cfg(netbird_lab)]
+    if let Some(dir) = std::env::var_os("SHITTY_FIXTURE") {
+        std::fs::write(std::path::Path::new(&dir).join("tcp"), port.to_string()).unwrap();
+        return target_options("netbird://100.99.0.2", 22);
+    }
+    target_options("127.0.0.1", port)
+}
+
+fn target_options(host: &str, port: u16) -> ConnectOptions {
     ConnectOptions {
-        host: "127.0.0.1".into(),
+        host: host.into(),
         port,
         username: "fixture".into(),
         authentication: Authentication::Password {
@@ -280,6 +289,18 @@ async fn relay_mosh(stdout: &mut [u8], paused: Arc<AtomicBool>) {
         let Ok(socket) = UdpSocket::bind((Ipv4Addr::LOCALHOST, candidate)).await else {
             continue;
         };
+        #[cfg(netbird_lab)]
+        if let Some(dir) = std::env::var_os("SHITTY_FIXTURE") {
+            std::fs::write(
+                std::path::Path::new(&dir).join("udp"),
+                candidate.to_string(),
+            )
+            .unwrap();
+            port.copy_from_slice(b"61000");
+        } else {
+            port.copy_from_slice(candidate.to_string().as_bytes());
+        }
+        #[cfg(not(netbird_lab))]
         port.copy_from_slice(candidate.to_string().as_bytes());
         tokio::spawn(async move {
             let mut datagram = [0; 4096];
@@ -306,6 +327,10 @@ async fn relay_mosh(stdout: &mut [u8], paused: Arc<AtomicBool>) {
 #[tokio::test]
 #[ignore = "requires stock mosh-server on PATH and a UTF-8 locale"]
 async fn stock_mosh_through_verified_ssh_and_ghostty() {
+    exercise_mosh().await;
+}
+
+async fn exercise_mosh() {
     use crate::engine::snapshot::Snapshot;
     use std::process::{Command, Stdio};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -407,4 +432,34 @@ async fn stock_mosh_through_verified_ssh_and_ghostty() {
     })
     .await
     .expect("Mosh integration deadline");
+}
+
+#[cfg(netbird_lab)]
+#[tokio::test]
+#[ignore = "requires the isolated management and relay fixture"]
+async fn embedded_netbird_ssh_and_mosh() {
+    use crate::netbird;
+    use std::{path::PathBuf, time::Duration};
+    let dir = PathBuf::from(std::env::var_os("SHITTY_FIXTURE").unwrap());
+    let url = std::env::var("SHITTY_MANAGEMENT").unwrap();
+    assert!(url.starts_with("https://127.0.0.1:"));
+    netbird::netbird_join(url, "00000000-0000-4000-8000-000000000001".into())
+        .await
+        .unwrap();
+    assert_eq!(netbird::netbird_status(), Some(true));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !dir.join("ready").exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("fixture peer failed to bind");
+    assert!(netbird::connect("netbird://100.99.0.3", 22).await.is_err());
+    tokio::time::timeout(Duration::from_secs(45), exercise_channels(fixture(33)))
+        .await
+        .expect("overlay SSH deadline");
+    exercise_mosh().await;
+    netbird::netbird_leave().await.unwrap();
+    assert_eq!(netbird::netbird_status(), Some(false));
+    assert!(netbird::connect("netbird://100.99.0.2", 22).await.is_err());
 }

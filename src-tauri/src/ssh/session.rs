@@ -102,6 +102,7 @@ impl ConnectOptions {
         if self.host.len() > MAX_HOST_BYTES {
             return Err(SessionError::new("host is too long"));
         }
+        crate::netbird::address(&self.host).map_err(SessionError::new)?;
         if self.username.trim().is_empty() {
             return Err(SessionError::new("username is required"));
         }
@@ -251,6 +252,7 @@ impl client::Handler for ClientHandler {
 
 #[derive(Debug)]
 pub(crate) struct ConnectedHost {
+    pub peer: crate::netbird::Peer,
     pub workspace: Option<String>,
     pub client: std::sync::Weak<client::Handle<ClientHandler>>,
     pub host: String,
@@ -334,17 +336,15 @@ async fn run_connected(
         port: options.port,
         broker,
     };
-    let address = (options.host.as_str(), options.port);
-    let stream = tokio::select! {
+    let (stream, peer) = tokio::select! {
         result = tokio::time::timeout(
             Duration::from_secs(30),
-            tokio::net::TcpStream::connect(address),
+            crate::netbird::connect(&options.host, options.port),
         ) => result
             .map_err(|_| SessionError::new("SSH connection timed out"))?
             .map_err(display_error)?,
         _ = cancellation(cancel) => return Err(SessionError::new("SSH connection cancelled")),
     };
-    let peer = stream.peer_addr().map_err(display_error)?.ip();
     let mut client = tokio::select! {
         result = client::connect_stream(Arc::new(config), stream, handler) => {
             result.map_err(display_error)?
@@ -486,6 +486,7 @@ async fn run_connected(
     .await?;
     let client = Arc::new(client);
     let _ = launch.connected.set(ConnectedHost {
+        peer,
         workspace: launch.workspace.clone(),
         client: Arc::downgrade(&client),
         host: options.host.clone(),

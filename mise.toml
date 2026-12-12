@@ -34,6 +34,7 @@ hk = { version = "2.13.0", workflow = "release.yml" }
 "github:zizmorcore/zizmor" = "1.33.1"
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
+go = "1.26.10"
 
 [tasks."setup:linux"]
 description = "Install Linux packages for desktop builds and the Android emulator (Debian/Ubuntu)"
@@ -339,6 +340,22 @@ run = "pnpm test:web"
 description = "Run repository tooling unit tests"
 run = "pnpm test:tooling"
 
+[tasks."test:netbird"]
+description = "Test the native NetBird bridge"
+run = """
+cd netbird
+test -z "$(gofmt -l .)"
+CGO_ENABLED=1 go test -mod=readonly .
+"""
+
+[tasks."test:netbird:relay"]
+description = "Run SSH and stock Mosh through two temporary NetBird peers on Linux"
+run = """
+command -v mosh-server >/dev/null || { echo "Install mosh-server first."; exit 1; }
+cd netbird
+SHITTY_NETBIRD_LAB=1 CGO_ENABLED=1 go test -mod=readonly -count=1 -timeout 8m -v ./lab
+"""
+
 [tasks."test:rust"]
 description = "Run Rust unit and integration tests"
 run = "cargo test --manifest-path src-tauri/Cargo.toml --locked"
@@ -348,6 +365,7 @@ description = "Run all unit and integration tests"
 run = """
 mise run test:web
 mise run test:tooling
+mise run test:netbird
 mise run test:rust
 """
 

@@ -1,3 +1,4 @@
+import { HostField } from "./NetBird";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -197,18 +198,12 @@ export function ConnectionForm({
             <p className="text-sm text-zinc-400">SSH into your machine</p>
           </div>
         </div>
-        <label className="grid gap-1 text-xs text-zinc-400">
-          Host
-          <input
-            className={input}
-            value={host}
-            onChange={(event) => setHost(event.currentTarget.value)}
-            placeholder="server.example.com"
-            required
-            autoCapitalize="none"
-            autoCorrect="off"
-          />
-        </label>
+        <HostField
+          value={host}
+          onChange={setHost}
+          className={input}
+          labelClass="grid gap-1 text-xs text-zinc-400"
+        />
         <label className="grid gap-1 text-xs text-zinc-400">
           Port
           <input
