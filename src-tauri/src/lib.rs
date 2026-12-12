@@ -9,6 +9,7 @@ pub mod blocks;
 pub mod engine;
 pub mod key_store;
 pub mod osc;
+mod provision;
 mod server_bookmarks;
 mod server_profiles;
 mod session_indicator;
@@ -331,6 +332,7 @@ pub fn run() {
             key_store::key_generate,
             key_store::key_rename,
             key_share,
+            provision::install_public_key,
             key_store_list,
             key_store_save,
             key_store_delete,

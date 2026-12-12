@@ -1,3 +1,4 @@
+import { InstallKey } from "../InstallKey";
 import type { SessionStatus } from "../sessionState";
 import { TerminalModeToggle } from "./TerminalModeToggle";
 import type { LayoutOrientation } from "./headerVisibility";
@@ -9,6 +10,7 @@ import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 
 interface TerminalSettingsProps {
   session: {
+    install?: { sessionId: number; destination: string } | undefined;
     host: string;
     status: SessionStatus;
     mode: TerminalViewMode;
@@ -171,6 +173,7 @@ export function TerminalSettings({
           </button>
         </div>
 
+        {session?.install && <InstallKey {...session.install} />}
         {onOpenSessions && (
           <button
             type="button"
