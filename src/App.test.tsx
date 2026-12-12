@@ -69,6 +69,45 @@ function closeSettings() {
   act(() => host.querySelector<HTMLButtonElement>("section button")?.click());
 }
 
+const appearance = () =>
+  host.querySelector<HTMLSelectElement>('select[aria-label="Appearance"]')!;
+
+function changeAppearance(value: string) {
+  appearance().value = value;
+  appearance().dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function mockSystemTheme(light: boolean) {
+  const media = Object.assign(new EventTarget(), { matches: light });
+  vi.stubGlobal("matchMedia", () => media);
+  return (light: boolean) => {
+    media.matches = light;
+    act(() => {
+      media.dispatchEvent(new Event("change"));
+    });
+  };
+}
+
+const documentUsesEInk = () =>
+  document.documentElement.hasAttribute("data-eink");
+
+const documentUsesLight = () =>
+  document.documentElement.hasAttribute("data-light");
+
+function mockDisplayRefresh(available: boolean) {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "display_refresh_available"
+      ? Promise.resolve(available)
+      : fallback(command, args, options),
+  );
+}
+
+async function restartApp() {
+  act(() => root.render(null));
+  await act(() => Promise.resolve(root.render(<App />)));
+}
+
 async function connect() {
   await act(() => {
     host
@@ -139,34 +178,189 @@ it("starts in Terminal and remembers the default view for new connections", asyn
   expect(selectedView()).toBe("ShittyUI");
 });
 
-it("opts into E-ink from Settings and remembers the choice on restart", async () => {
-  const eInkSwitch = () =>
-    host.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="E-ink mode"]',
+it("defaults to dark without a system preference and follows system theme changes", async () => {
+  expect(documentUsesLight()).toBe(false);
+  const setSystemLight = mockSystemTheme(true);
+  await restartApp();
+  expect(documentUsesLight()).toBe(true);
+  expect(documentUsesEInk()).toBe(false);
+  act(() => settings().click());
+  expect(appearance().value).toBe("system");
+  setSystemLight(false);
+  expect(documentUsesLight()).toBe(false);
+  setSystemLight(true);
+  expect(documentUsesLight()).toBe(true);
+});
+
+it("uses System for a previous default and retains a previous E-ink opt-in", async () => {
+  mockDisplayRefresh(true);
+  mockSystemTheme(true);
+  localStorage.setItem("shitty:renderer:eInk", "0");
+  await restartApp();
+  act(() => settings().click());
+  expect(appearance().value).toBe("system");
+  expect(documentUsesLight()).toBe(true);
+  expect(documentUsesEInk()).toBe(false);
+
+  mockSystemTheme(false);
+  localStorage.setItem("shitty:renderer:eInk", "1");
+  await restartApp();
+  act(() => settings().click());
+  await act(() => vi.waitFor(() => expect(appearance().value).toBe("eink")));
+  expect(documentUsesEInk()).toBe(true);
+});
+
+it("remembers dark, light and E-ink choices and can return to System", async () => {
+  const setSystemLight = mockSystemTheme(true);
+  mockDisplayRefresh(true);
+  await restartApp();
+  act(() => settings().click());
+  act(() => changeAppearance("dark"));
+  expect(documentUsesEInk()).toBe(false);
+  expect(documentUsesLight()).toBe(false);
+  await restartApp();
+  act(() => settings().click());
+  expect(appearance().value).toBe("dark");
+
+  setSystemLight(false);
+  act(() => changeAppearance("light"));
+  expect(documentUsesLight()).toBe(true);
+  expect(documentUsesEInk()).toBe(false);
+  await restartApp();
+  act(() => settings().click());
+  expect(appearance().value).toBe("light");
+
+  await act(() =>
+    vi.waitFor(() =>
+      expect([...appearance().options].map((option) => option.value)).toContain(
+        "eink",
+      ),
+    ),
+  );
+  act(() => changeAppearance("eink"));
+  expect(documentUsesEInk()).toBe(true);
+  await restartApp();
+  act(() => settings().click());
+  await act(() => vi.waitFor(() => expect(appearance().value).toBe("eink")));
+  act(() => changeAppearance("system"));
+  expect(documentUsesEInk()).toBe(false);
+  setSystemLight(true);
+  expect(documentUsesLight()).toBe(true);
+});
+
+it("offers the E-ink appearance only when native display support is available", async () => {
+  const values = () => [...appearance().options].map((option) => option.value);
+
+  mockDisplayRefresh(false);
+  await restartApp();
+  act(() => settings().click());
+  expect(values()).toEqual(["system", "dark", "light"]);
+
+  mockDisplayRefresh(true);
+  await restartApp();
+  act(() => settings().click());
+  await act(() =>
+    vi.waitFor(() =>
+      expect(values()).toEqual(["system", "dark", "light", "eink"]),
+    ),
+  );
+});
+
+it("requests a display refresh from the E-ink settings after closing the sheet", async () => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  let settingsWasOpen: boolean | undefined;
+  const dialog = () => host.querySelector('[aria-label="Terminal settings"]');
+  const refreshButton = () =>
+    [...host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Refresh display",
     );
-  const documentUsesEInk = () =>
-    document.documentElement.hasAttribute("data-eink");
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "display_refresh_available") return Promise.resolve(true);
+    if (command === "refresh_display") {
+      settingsWasOpen = dialog() !== null;
+      return Promise.resolve();
+    }
+    return fallback(command, args, options);
+  });
 
-  expect(documentUsesEInk()).toBe(false);
-  act(() => settings().click());
-  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("false");
-  act(() => eInkSwitch()?.click());
-  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("true");
-  expect(documentUsesEInk()).toBe(true);
+  await act(() => Promise.resolve(settings().click()));
+  expect(refreshButton()).toBeUndefined();
+  await act(() => Promise.resolve(changeAppearance("eink")));
+  expect(refreshButton()).toBeDefined();
+  expect(invoke).not.toHaveBeenCalledWith("refresh_display");
+  act(() => refreshButton()?.click());
 
+  await act(() =>
+    vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("refresh_display")),
+  );
+  expect(settingsWasOpen).toBe(false);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "refresh_display"),
+  ).toHaveLength(1);
+});
+
+it("keeps the three BOOX refresh options independent across restarts", async () => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "display_refresh_available"
+      ? Promise.resolve(true)
+      : fallback(command, args, options),
+  );
+  const toggle = (label: string) =>
+    host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const fastScroll = () => toggle("Fast refresh while scrolling");
+  const regional = () => toggle("Regional refresh");
+  const clean = () => toggle("Clean refresh after large redraws");
+
+  await act(() => Promise.resolve(settings().click()));
+  expect(fastScroll().checked).toBe(false);
+  expect(regional().checked).toBe(false);
+  expect(clean().checked).toBe(false);
+  await act(() => Promise.resolve(fastScroll().click()));
+  expect(regional().checked).toBe(false);
+  expect(clean().checked).toBe(false);
+
+  await restartApp();
+  await act(() => Promise.resolve(settings().click()));
+  expect(fastScroll().checked).toBe(true);
+  expect(regional().checked).toBe(false);
+  expect(clean().checked).toBe(false);
+  await act(() => Promise.resolve(fastScroll().click()));
+  await act(() => Promise.resolve(regional().click()));
+
+  await restartApp();
+  await act(() => Promise.resolve(settings().click()));
+  expect(fastScroll().checked).toBe(false);
+  expect(regional().checked).toBe(true);
+  await act(() => Promise.resolve(regional().click()));
+  await act(() => Promise.resolve(clean().click()));
+
+  await restartApp();
+  await act(() => Promise.resolve(settings().click()));
+  expect(fastScroll().checked).toBe(false);
+  expect(regional().checked).toBe(false);
+  expect(clean().checked).toBe(true);
+});
+
+it("keeps the display refresh action hidden when native support is unavailable", async () => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "display_refresh_available"
+      ? Promise.resolve(false)
+      : fallback(command, args, options),
+  );
+  localStorage.setItem("shitty:renderer:eInk", "1");
   act(() => root.render(null));
   await act(() => Promise.resolve(root.render(<App />)));
-  expect(documentUsesEInk()).toBe(true);
-  await connect();
-  act(() => settings().click());
-  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("true");
-  act(() => eInkSwitch()?.click());
-  expect(eInkSwitch()?.getAttribute("aria-checked")).toBe("false");
-  expect(documentUsesEInk()).toBe(false);
+  await act(() => Promise.resolve(settings().click()));
 
-  act(() => root.render(null));
-  await act(() => Promise.resolve(root.render(<App />)));
-  expect(documentUsesEInk()).toBe(false);
+  expect(invoke).toHaveBeenCalledWith("display_refresh_available");
+  expect(host.textContent).not.toContain("Refresh display");
+  expect(host.textContent).not.toContain("Fast refresh while scrolling");
+  expect(host.textContent).not.toContain("Regional refresh");
+  expect(host.textContent).not.toContain("Clean refresh after large redraws");
 });
 
 it("unlocks saved servers and connects by profile ID without a saved secret in the request", async () => {

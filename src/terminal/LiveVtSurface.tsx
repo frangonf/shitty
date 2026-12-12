@@ -6,6 +6,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
+import type { TerminalTheme } from "./appearance";
 import type { LiveVtModel, LiveVtRun } from "./liveVtModel";
 import { RendererMetrics } from "./renderMetrics";
 import {
@@ -29,7 +30,7 @@ interface LiveVtSurfaceProps {
   cellWidth: number;
   cellHeight: number;
   metrics: RendererMetrics;
-  eInk?: boolean;
+  theme?: TerminalTheme;
   onFocusInput?: (() => void) | undefined;
 }
 
@@ -40,7 +41,6 @@ const TAP_MAX_DURATION_MS = 500;
 function runStyle(
   run: LiveVtRun,
   palette: ReturnType<typeof terminalPalette>,
-  row: number,
   cellHeight: number,
 ): CSSProperties {
   const coloring = runColoring(run.fg, run.bg, run.flags, palette);
@@ -48,7 +48,7 @@ function runStyle(
     ...coloring,
     color: (run.flags & FLAG_HIDDEN) !== 0 ? "transparent" : coloring.color,
     gridColumn: `${run.startCol + 1} / span ${run.columnSpan}`,
-    gridRow: row + 1,
+    gridRow: 1,
     height: cellHeight,
     lineHeight: `${cellHeight}px`,
     whiteSpace: "pre",
@@ -63,22 +63,22 @@ function cursorName(style: CursorStyle): string {
 function cursorStyle(
   style: CursorStyle,
   col: number,
-  row: number,
   cellHeight: number,
   foreground: string,
-  eInk: boolean,
+  theme: TerminalTheme,
 ): CSSProperties {
   const base: CSSProperties = {
     gridColumn: col + 1,
-    gridRow: row + 1,
+    gridRow: 1,
     zIndex: 1,
     height: cellHeight,
     lineHeight: `${cellHeight}px`,
     pointerEvents: "none",
     whiteSpace: "pre",
   };
-  const color = eInk ? "#fff" : foreground;
-  if (eInk) base.mixBlendMode = "difference";
+  // White with difference inverts both normal and reverse-video cells.
+  const color = theme === "dark" ? foreground : "#fff";
+  if (theme !== "dark") base.mixBlendMode = "difference";
   switch (style) {
     case 1:
       return { ...base, borderLeft: `2px solid ${color}` };
@@ -101,7 +101,7 @@ export function LiveVtSurface({
   cellWidth,
   cellHeight,
   metrics,
-  eInk = false,
+  theme = "dark",
   onFocusInput,
 }: LiveVtSurfaceProps) {
   const { model } = frame;
@@ -160,7 +160,7 @@ export function LiveVtSurface({
 
   if (model.altScreen) return null;
 
-  const palette = terminalPalette(model.defaultFg, model.defaultBg, eInk);
+  const palette = terminalPalette(model.defaultFg, model.defaultBg, theme);
   const foreground = palette.foreground(DEFAULT_COLOR);
   const background = palette.background(DEFAULT_COLOR);
   return (
@@ -195,7 +195,13 @@ export function LiveVtSurface({
             key={row.sourceRow}
             role="row"
             data-vt-row={row.sourceRow}
-            style={{ display: "contents" }}
+            // Give each row a measurable box for regional panel refreshes.
+            style={{
+              display: "grid",
+              gridRow: rowIndex + 1,
+              gridColumn: "1 / -1",
+              gridTemplateColumns: "inherit",
+            }}
           >
             {row.runs.map((run) => (
               <span
@@ -207,28 +213,27 @@ export function LiveVtSurface({
                 className={
                   (run.flags & FLAG_BLINK) !== 0 ? "vt-blink" : undefined
                 }
-                style={runStyle(run, palette, rowIndex, cellHeight)}
+                style={runStyle(run, palette, cellHeight)}
               >
                 {run.text}
               </span>
             ))}
+            {model.cursor?.row === rowIndex && (
+              <span
+                aria-hidden="true"
+                data-vt-cursor={cursorName(model.cursor.style)}
+                className="vt-cursor"
+                style={cursorStyle(
+                  model.cursor.style,
+                  model.cursor.col,
+                  cellHeight,
+                  foreground,
+                  theme,
+                )}
+              />
+            )}
           </div>
         ))}
-        {model.cursor && (
-          <span
-            aria-hidden="true"
-            data-vt-cursor={cursorName(model.cursor.style)}
-            className="vt-cursor"
-            style={cursorStyle(
-              model.cursor.style,
-              model.cursor.col,
-              model.cursor.row,
-              cellHeight,
-              foreground,
-              eInk,
-            )}
-          />
-        )}
       </div>
     </div>
   );

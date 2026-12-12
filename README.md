@@ -30,9 +30,13 @@ coordinates, and cursor-hidden frames reflow one line per terminal row.
 Alternate-screen apps and sessions without shell integration use the classic
 grid.
 
-You can switch between live SSH sessions, toggle **E-ink mode** or choose a
-**Default view** in **Settings**, and
+You can switch between live SSH sessions and
 [save server profiles on Android or server bookmarks on desktop and Android](docs/ssh-keys.md).
+In **Settings**, choose a **Default view** and set **Appearance** to System,
+Dark or Light. On BOOX hardware, Android debug builds also offer **E-ink**
+with a manual **Refresh display** action. Fast scrolling, regional refresh
+and clean refresh after large redraws are independent experiments that start
+off. Firmware support varies.
 See the [roadmap](docs/roadmap.md) for MVP acceptance and deferred transport work.
 
 ## Run locally
