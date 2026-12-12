@@ -1,5 +1,6 @@
 packages:
   - .
+  - src/shittyui/core
 
 minimumReleaseAge: 1440
 trustPolicy: no-downgrade

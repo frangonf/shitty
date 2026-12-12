@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ShittyUi } from "./shittyui/react";
 import { copyTextToClipboard } from "./terminal/clipboard";
-import { decodeShittyUiSnapshot } from "./shittyui/core";
+import { decodeShittyUiSnapshot } from "@shittyui/core";
 import example from "./shittyui/fixtures/commands.json?raw";
 
 /** A read-only integration that needs no session, transport or native bridge. */

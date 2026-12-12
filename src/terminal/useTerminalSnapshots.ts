@@ -5,7 +5,7 @@ import {
   FeedHistory,
   runningCommandOwnsTerminal,
   type ShittyUiSnapshot,
-} from "../shittyui/core";
+} from "@shittyui/core";
 import type { LiveVtFrame } from "./LiveVtSurface";
 import {
   afterPrompt,

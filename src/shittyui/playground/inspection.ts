@@ -4,7 +4,7 @@ import {
   type FeedAgreement,
   type FeedEvent,
   type RecordingStep,
-} from "../core";
+} from "@shittyui/core";
 
 export function observer(clipboard: boolean): FeedAgreement {
   return negotiateFeed(

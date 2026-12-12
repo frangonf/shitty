@@ -2,7 +2,7 @@ import {
   decodeShittyUiSnapshot,
   type ShittyUiSnapshot,
   type FeedItem,
-} from "./semanticSnapshot";
+} from "./semanticSnapshot.js";
 
 /** Experimental embedding envelope. Independent of the Rust snapshot version. */
 export const FEED_PROTOCOL = 1;

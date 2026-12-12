@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { History } from "./History";
-import { decodeShittyUiSnapshot } from "../core";
+import { decodeShittyUiSnapshot } from "@shittyui/core";
 import commands from "../fixtures/commands.json";
 
 it("submits the current input before a deferred search paints and ignores composition", () => {

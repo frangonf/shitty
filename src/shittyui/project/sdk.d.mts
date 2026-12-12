@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { JobOutput } from "../core";
+import type { JobOutput } from "@shittyui/core";
 export interface Job {
   id: string;
   name: string;

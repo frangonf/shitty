@@ -1,4 +1,4 @@
-import { FeedMemory } from "../core";
+import { FeedMemory } from "@shittyui/core";
 import { readAnchor, restoreAnchor } from "./feedAnchors";
 import { ResultActions } from "./ResultActions";
 import { History } from "./History";
@@ -28,7 +28,7 @@ import {
   type HistoryFilter,
   type ShittyUiSnapshot,
   type ShellOutputItem,
-} from "../core";
+} from "@shittyui/core";
 
 export interface ShittyUiHandle {
   /** Resume following and reveal the live block without stealing focus. */

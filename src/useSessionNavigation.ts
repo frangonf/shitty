@@ -1,5 +1,5 @@
 import { SHITTY_UI_PREVIEW } from "./terminal/rendererFlags";
-import { FeedMemory } from "./shittyui/core";
+import { FeedMemory } from "@shittyui/core";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import {
   useCallback,

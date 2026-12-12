@@ -381,6 +381,10 @@ run = "pnpm exec vite build --mode playground --outDir target/playground"
 description = "Build the private ShittyUI embedding module with React supplied by its host"
 run = "node scripts/build-shittyui.ts"
 
+[tasks."pack:shittyui"]
+description = "Pack private ShittyUI libraries and declarations for external hosts"
+run = "node scripts/pack-shittyui.ts"
+
 [tasks."build:potty"]
 description = "Build the optional browser guest with the local Potty SDK"
 depends = ["build:shittyui"]

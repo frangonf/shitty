@@ -1,4 +1,4 @@
-import type { Anchor } from "../core";
+import type { Anchor } from "@shittyui/core";
 
 // Store logical locations only. A new WebView never receives the old transcript.
 export function readAnchor(node: HTMLElement): Anchor | null {

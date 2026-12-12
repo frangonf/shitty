@@ -1,6 +1,6 @@
-import { FeedReader } from "./replay";
-import { FEED_PROTOCOL, type FeedIdentity } from "./events";
-import { UI_SNAPSHOT_VERSION, type CommandItem } from "./semanticSnapshot";
+import { FeedReader } from "./replay.js";
+import { FEED_PROTOCOL, type FeedIdentity } from "./events.js";
+import { UI_SNAPSHOT_VERSION, type CommandItem } from "./semanticSnapshot.js";
 
 export type TaskResult =
   | {

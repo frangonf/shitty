@@ -1,5 +1,5 @@
 /** Private ESM entry for React hosts. Install the stylesheet in the reader's shadow root. */
-export * from "./core";
+export * from "@shittyui/core";
 export * from "./react";
 export { TerminalGrid } from "../terminal/LiveVtSurface";
 export type { LiveVtModel } from "../terminal/liveVtModel";
