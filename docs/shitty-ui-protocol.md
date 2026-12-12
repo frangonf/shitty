@@ -115,3 +115,15 @@ if (agreement) {
   console.log(reader.snapshot?.items.at(-1));
 }
 ```
+
+Use `parseRecording(text, agreement)` for a complete local JSON array.
+It accepts up to 262,144 UTF-16 code units and 512 events. A recording
+must advance in order. A gap, stale message, foreign attachment, event
+after end or unnegotiated update rejects the entire import with the event
+number. A live reader can instead ignore duplicates and request recovery.
+
+Each indexed step exposes a validated event and the resulting snapshot.
+Seeking is an array lookup. Frozen history items are shared across steps.
+The event reader owns its accepted data, discards unrecognized payload
+fields and freezes its snapshots. Callers can reuse their input objects.
+The lower-level native decoder still borrows its payload from the host.
