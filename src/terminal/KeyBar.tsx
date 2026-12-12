@@ -8,7 +8,9 @@ import {
   type SpecialKeyKind,
 } from "./terminalInput";
 
+import { shortcuts, type Shortcut } from "./shortcuts";
 interface KeyBarProps {
+  extraKeys?: Shortcut[];
   modifiers: KeyModifiers;
   onToggleModifier: (modifier: "control" | "alt" | "shift") => void;
   onClearModifiers: () => void;
@@ -17,6 +19,7 @@ interface KeyBarProps {
 }
 
 export function KeyBar({
+  extraKeys = [],
   modifiers,
   onToggleModifier,
   onClearModifiers,
@@ -87,6 +90,20 @@ export function KeyBar({
         >
           Tab
         </button>
+        {extraKeys.map((name) => (
+          <button
+            type="button"
+            className={button}
+            key={name}
+            onMouseDown={preserveInputFocus}
+            onClick={() => {
+              onKey(shortcuts[name]);
+              onClearModifiers();
+            }}
+          >
+            {name}
+          </button>
+        ))}
         <div className="min-w-2 flex-1" />
         {(
           [

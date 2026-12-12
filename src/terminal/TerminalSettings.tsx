@@ -10,7 +10,10 @@ import {
 } from "./keyRowVisibility";
 import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 
+import { shortcutNames, type Shortcut } from "./shortcuts";
 interface TerminalSettingsProps {
+  extraKeys?: Shortcut[];
+  onExtraKeys?: (keys: Shortcut[]) => void;
   session: {
     agent?: { active: boolean; open: (directory: string) => void } | undefined;
     install?: { sessionId: number; destination: string } | undefined;
@@ -39,6 +42,8 @@ interface TerminalSettingsProps {
 }
 
 export function TerminalSettings({
+  extraKeys = [],
+  onExtraKeys,
   session,
   defaultView,
   onDefaultView,
@@ -157,6 +162,32 @@ export function TerminalSettings({
           </select>
         </label>
 
+        {onExtraKeys && (
+          <details className="border-t border-zinc-800 py-2 text-sm">
+            <summary className="py-2">Extra keys · {extraKeys.length}</summary>
+            <div className="flex flex-wrap gap-2">
+              {shortcutNames.map((name) => {
+                const enabled = extraKeys.includes(name);
+                return (
+                  <button
+                    key={name}
+                    aria-pressed={enabled}
+                    className="min-h-11 rounded border border-zinc-700 px-3 aria-pressed:border-amber-500 aria-pressed:text-amber-400"
+                    onClick={() =>
+                      onExtraKeys(
+                        shortcutNames.filter((k) =>
+                          k === name ? !enabled : extraKeys.includes(k),
+                        ),
+                      )
+                    }
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+          </details>
+        )}
         <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
           <div>
             <p className="text-sm font-medium">E-ink mode</p>

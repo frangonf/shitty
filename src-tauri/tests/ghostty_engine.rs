@@ -130,6 +130,7 @@ fn freezes_a_completed_semantic_command_as_logical_output() {
     assert_eq!(blocks[0].command, "printf hi");
     assert_eq!(blocks[0].output, vec!["héllo 界"]);
     assert_eq!(blocks[0].exit_status, Some(7));
+    assert!(blocks[0].duration_ms.is_some());
 }
 
 #[test]

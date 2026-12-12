@@ -9,6 +9,7 @@ fn command_block(id: u64, command: &str) -> CommandBlock {
         output: Vec::new(),
         working_directory: None,
         exit_status: Some(0),
+        duration_ms: None,
         command_truncated: false,
         output_truncated: false,
     }

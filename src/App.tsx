@@ -19,6 +19,7 @@ import { sessionHeaderLabel } from "./sessionHeader";
 import { initialSessionState, type HostKeyPrompt } from "./sessionState";
 import { ConversationFeed } from "./terminal/ConversationFeed";
 import { ComposerBar } from "./terminal/ComposerBar";
+import { loadShortcuts, shortcutStorageKey } from "./terminal/shortcuts";
 import { KeyBar } from "./terminal/KeyBar";
 import { getRendererFlag, RENDERER_FLAGS } from "./terminal/rendererFlags";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
@@ -386,6 +387,7 @@ function TerminalWorkspace({
   );
   const [headerVisibility, setHeaderVisibility] =
     useState<HeaderVisibilityPreferences>(loadStoredHeaderVisibility);
+  const [extraKeys, setExtraKeys] = useState(loadShortcuts);
   const [keyRowVisibility, setKeyRowVisibility] = useState(() => {
     try {
       return parseKeyRowVisibility(
@@ -564,6 +566,7 @@ function TerminalWorkspace({
 
   useEffect(() => {
     try {
+      window.localStorage.setItem(shortcutStorageKey, extraKeys.join(","));
       window.localStorage.setItem(
         KEY_ROW_VISIBILITY_STORAGE_KEY,
         keyRowVisibility,
@@ -571,7 +574,7 @@ function TerminalWorkspace({
     } catch {
       // A denied WebView store must not block the terminal.
     }
-  }, [keyRowVisibility]);
+  }, [keyRowVisibility, extraKeys]);
 
   useEffect(() => {
     if (keyRowVisibility !== "with-keyboard") return;
@@ -917,6 +920,7 @@ function TerminalWorkspace({
 
       {showKeyRow && (
         <KeyBar
+          extraKeys={extraKeys}
           modifiers={keyModifiers}
           onToggleModifier={toggleKeyModifier}
           onClearModifiers={clearKeyModifiers}
@@ -961,6 +965,8 @@ function TerminalWorkspace({
 
       {settingsOpen && (
         <TerminalSettings
+          extraKeys={extraKeys}
+          onExtraKeys={setExtraKeys}
           defaultView={defaultView}
           onDefaultView={onDefaultView}
           eInk={eInk}

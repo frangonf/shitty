@@ -1,6 +1,7 @@
 package com.frangonf.shitty
 
 import android.app.Activity
+import android.content.Intent
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
@@ -16,6 +17,16 @@ class SessionIndicatorPlugin(private val activity: Activity) : Plugin(activity) 
             args.getLong("sessionId"),
             args.getBoolean("active"),
         )
+        invoke.resolve()
+    }
+
+    @Command
+    fun shareResult(invoke: Invoke) = withActivity(invoke) { main ->
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, invoke.getArgs().getString("text"))
+        }
+        main.startActivity(Intent.createChooser(share, "Share result"))
         invoke.resolve()
     }
 

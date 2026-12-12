@@ -1,4 +1,5 @@
 import { FeedMemory, readAnchor, restoreAnchor } from "./feedMemory";
+import { ResultActions } from "./ResultActions";
 import { History } from "./History";
 import {
   forwardRef,
@@ -626,6 +627,13 @@ function CommandCard({
           <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
             {item.command || "(command unavailable)"}
           </code>
+          {item.durationMs !== undefined && (
+            <span className="shrink-0 text-xs text-zinc-400">
+              {item.durationMs < 1000
+                ? item.durationMs + " ms"
+                : (item.durationMs / 1000).toFixed(1) + " s"}
+            </span>
+          )}
           {status}
         </div>
         {item.workingDirectory && item.phase !== "running" && (
@@ -684,6 +692,7 @@ function CommandCard({
                 Edit
               </button>
             )}
+          <ResultActions item={item} copy={onCopy} copied={copied} />
         </div>
       )}
 

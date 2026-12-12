@@ -29,6 +29,9 @@ pub struct CommandBlock {
     pub output: Vec<String>,
     pub working_directory: Option<String>,
     pub exit_status: Option<i32>,
+    /// Elapsed time between command and finish markers observed by this client.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     pub command_truncated: bool,
     pub output_truncated: bool,
 }
