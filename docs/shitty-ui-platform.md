@@ -74,7 +74,7 @@ Neither OSC 7501 nor ACP support has been added in this change.
 - Try the [experimental feed protocol](shitty-ui-protocol.md) using the
   recording, schemas and positive and negative test vectors.
 
-- Run `mise run dev:web` and choose **Preview ShittyUI**. The browser renders
+- Run `VITE_SHITTYUI_PREVIEW=1 mise run dev:web` and choose **Preview ShittyUI**. The browser renders
   sample results with the actual conversation, search, pin, copy and collapse
   behavior. It has no shell or native sharing capability.
 - The [semantic model](../src/shittyui/core/semanticSnapshot.ts) can decode and
@@ -106,7 +106,8 @@ file. This tests serialization and consumption within one repository.
 
 Run `mise run dev:web` and open
 [the standalone playground](http://127.0.0.1:1420/playground.html).
-The built `dist/playground.html` also works from a static HTTP server
+Use `mise run build:playground` for a standalone site. Serve
+`target/playground/playground.html` from a static HTTP server
 with the generated asset directory. Start with the failed test. Step
 through the diff, the successful retry and the session end. Compare
 **Phone width** with the full reader or switch themes mid-session.

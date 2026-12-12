@@ -33,7 +33,7 @@ function subscribeBack(close: () => void) {
 }
 
 /** The app supplies its own VT surface, feature flags and Android back event. */
-export const ConversationFeed = forwardRef<
+export const ConversationFeed = /*#__PURE__*/ forwardRef<
   ConversationFeedHandle,
   ConversationFeedProps
 >(function ConversationFeed(

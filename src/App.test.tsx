@@ -9,6 +9,14 @@ import * as liveVt from "./terminal/liveVtModel";
 import type { ServerBookmark } from "./ServerBookmarks";
 import type { SessionEvent } from "./sessionState";
 
+const flags = vi.hoisted(() => ({ preview: true }));
+vi.mock("./terminal/rendererFlags", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./terminal/rendererFlags")>()),
+  get SHITTY_UI_PREVIEW() {
+    return flags.preview;
+  },
+}));
+
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
   invoke: vi.fn(),
@@ -73,6 +81,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  flags.preview = true;
   act(() => root.unmount());
   host.remove();
   window.localStorage.clear();
@@ -918,4 +927,24 @@ it.each([
     algorithm,
     name: "Tablet",
   });
+});
+
+it("uses the classic grid without pulling a feed or rewriting the preview preference", async () => {
+  flags.preview = false;
+  window.localStorage.setItem("shitty:default-view", "blocks");
+  vi.mocked(isTauri).mockReturnValue(false);
+  await act(() => Promise.resolve(root.render(<App key="classic" />)));
+  expect(host.textContent).not.toContain("Preview ShittyUI");
+  vi.mocked(isTauri).mockReturnValue(true);
+  await act(() => Promise.resolve(root.render(<App key="classic-native" />)));
+  await connect();
+  expect(host.querySelector("[data-html-screen]")).toBeNull();
+  expect(host.textContent).not.toContain("ShittyUI");
+  act(() => settings().click());
+  expect(host.querySelector('[aria-label="Default view"]')).toBeNull();
+  expect(host.textContent).not.toContain("Presentation");
+  expect(window.localStorage.getItem("shitty:default-view")).toBe("blocks");
+  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).not.toContain(
+    "session_ui_snapshot",
+  );
 });

@@ -20,6 +20,7 @@ describe("terminal settings", () => {
     act(() => {
       root.render(
         <TerminalSettings
+          presentation
           session={{
             host: "example.com",
             status: "connected",

@@ -13,6 +13,7 @@ import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 
 import { shortcutNames, type Shortcut } from "./shortcuts";
 interface TerminalSettingsProps {
+  presentation: boolean;
   extraKeys?: Shortcut[];
   onExtraKeys?: (keys: Shortcut[]) => void;
   session: {
@@ -44,6 +45,7 @@ interface TerminalSettingsProps {
 }
 
 export function TerminalSettings({
+  presentation,
   extraKeys = [],
   onExtraKeys,
   session,
@@ -95,7 +97,7 @@ export function TerminalSettings({
           </button>
         </div>
 
-        {session && (
+        {presentation && session && (
           <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
             <div>
               <p className="text-sm font-medium">Presentation</p>
@@ -111,20 +113,22 @@ export function TerminalSettings({
           </div>
         )}
 
-        <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
-          <span>Default view</span>
-          <select
-            aria-label="Default view"
-            className="min-h-10 rounded border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100"
-            value={defaultView}
-            onChange={(event) =>
-              onDefaultView(parseDefaultView(event.currentTarget.value))
-            }
-          >
-            <option value="terminal">Terminal</option>
-            <option value="blocks">ShittyUI</option>
-          </select>
-        </label>
+        {presentation && (
+          <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
+            <span>Default view</span>
+            <select
+              aria-label="Default view"
+              className="min-h-10 rounded border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100"
+              value={defaultView}
+              onChange={(event) =>
+                onDefaultView(parseDefaultView(event.currentTarget.value))
+              }
+            >
+              <option value="terminal">Terminal</option>
+              <option value="blocks">ShittyUI</option>
+            </select>
+          </label>
+        )}
 
         <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
           <div>

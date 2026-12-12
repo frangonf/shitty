@@ -1,3 +1,4 @@
+import { SHITTY_UI_PREVIEW } from "./terminal/rendererFlags";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { decodeSnapshot, demoSnapshot } from "./terminal/snapshot";
 import type { TerminalHost } from "./terminal/terminalHost";
@@ -25,7 +26,7 @@ export function tauriTerminal(
       focus: (focused) => invoke("session_focus", { sessionId, focused }),
     },
   };
-  if (withFeed) {
+  if (SHITTY_UI_PREVIEW && withFeed) {
     host.readFeed = (after) =>
       invoke("session_ui_snapshot", { sessionId, after });
     if (/Android/i.test(navigator.userAgent)) {

@@ -66,7 +66,7 @@ const FOLLOW_THRESHOLD_PX = 24;
 const ACTION_BUTTON =
   "min-h-8 touch-manipulation rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 active:bg-zinc-800";
 
-export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
+export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
   function ShittyUi(
     {
       snapshot,
@@ -1028,7 +1028,7 @@ function CompletionOptions({
   );
 }
 
-const OutputLines = memo(function OutputLines({
+const OutputLines = /*#__PURE__*/ memo(function OutputLines({
   lines,
   start = 0,
   filter = "",
