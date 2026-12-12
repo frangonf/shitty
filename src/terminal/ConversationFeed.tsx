@@ -1,3 +1,5 @@
+import { FeedMemory, readAnchor, restoreAnchor } from "./feedMemory";
+import { History } from "./History";
 import {
   forwardRef,
   memo,
@@ -5,6 +7,7 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -33,6 +36,7 @@ export interface ConversationFeedHandle {
 }
 
 interface ConversationFeedProps {
+  memory?: FeedMemory | undefined;
   snapshot: ShittyUiSnapshot | null;
   eInk?: boolean;
   liveVtFrame: LiveVtFrame | null;
@@ -58,6 +62,7 @@ export const ConversationFeed = forwardRef<
 >(function ConversationFeed(
   {
     snapshot,
+    memory: sessionMemory,
     eInk = false,
     liveVtFrame,
     cellWidth,
@@ -72,14 +77,18 @@ export const ConversationFeed = forwardRef<
 ) {
   const container = useRef<HTMLDivElement | null>(null);
   const content = useRef<HTMLDivElement | null>(null);
-  const [following, setFollowing] = useState(true);
-  const followingRef = useRef(true);
-  const [unread, setUnread] = useState(false);
+  const [localMemory] = useState(() => new FeedMemory());
+  const memory = sessionMemory ?? localMemory;
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [pinned, setPinned] = useState(memory.pinned);
+  const [following, setFollowing] = useState(memory.mode === "following");
+  const followingRef = useRef(following);
+  const [unread, setUnread] = useState(memory.unread);
   const [collapsed, setCollapsed] = useState<ReadonlyMap<number, boolean>>(
-    new Map(),
+    memory.collapsed,
   );
   const [copied, setCopied] = useState<string | null>(null);
-  const lastRevision = useRef<number | null>(null);
+  const lastRevision = useRef<number | null>(memory.revision);
   const copiedTimer = useRef<number | null>(null);
 
   const revision = snapshot?.revision ?? null;
@@ -89,10 +98,56 @@ export const ConversationFeed = forwardRef<
     (item) => isCommandItem(item) && item.phase === "editing",
   );
 
-  const setFollowingState = useCallback((next: boolean) => {
-    followingRef.current = next;
-    setFollowing(next);
-  }, []);
+  const setFollowingState = useCallback(
+    (next: boolean) => {
+      followingRef.current = next;
+      memory.position(
+        next ? "following" : "inspecting",
+        next || !container.current ? null : readAnchor(container.current),
+      );
+      setFollowing(next);
+    },
+    [memory],
+  );
+
+  useLayoutEffect(() => {
+    if (!snapshot) return;
+    memory.remember(
+      collapsed,
+      pinned,
+      snapshot.revision,
+      unread,
+      snapshot.items,
+    );
+    if (!following && container.current)
+      restoreAnchor(container.current, memory.anchor);
+  }, [memory, collapsed, pinned, snapshot, following, unread]);
+
+  useEffect(() => {
+    const select = () => {
+      const selection = document.getSelection();
+      if (
+        selection &&
+        !selection.isCollapsed &&
+        container.current?.contains(selection.anchorNode)
+      ) {
+        setFollowingState(false);
+        memory.position("selecting");
+      } else if (memory.mode === "selecting") memory.position("inspecting");
+    };
+    document.addEventListener("selectionchange", select);
+    return () => document.removeEventListener("selectionchange", select);
+  }, [memory, setFollowingState]);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const back = (event: Event) => {
+      event.preventDefault();
+      setHistoryOpen(false);
+    };
+    window.addEventListener("shitty:back", back, true);
+    return () => window.removeEventListener("shitty:back", back, true);
+  }, [historyOpen]);
 
   const gestureRef = useRef(false);
   const followingBeforeGestureRef = useRef(false);
@@ -133,6 +188,7 @@ export const ConversationFeed = forwardRef<
   const revealLive = useCallback(() => {
     setFollowingState(true);
     setUnread(false);
+    setHistoryOpen(false);
     scrollToLive();
   }, [scrollToLive, setFollowingState]);
 
@@ -171,7 +227,9 @@ export const ConversationFeed = forwardRef<
   // Follow new output while the reader is at the live end of the feed.
   useEffect(() => {
     if (revision === null || !followingRef.current) return;
-    const frame = requestAnimationFrame(scrollToLive);
+    const frame = requestAnimationFrame(() => {
+      if (followingRef.current) scrollToLive();
+    });
     return () => cancelAnimationFrame(frame);
   }, [revision, scrollToLive]);
 
@@ -182,12 +240,17 @@ export const ConversationFeed = forwardRef<
     if (!node) return;
     let frame = 0;
     const observer = new ResizeObserver(() => {
-      if (!followingRef.current) return;
+      if (!followingRef.current) {
+        if (!gestureRef.current) restoreAnchor(node, memory.anchor);
+        return;
+      }
       // A viewport shrink (Gboard) that lands during an inspecting gesture must
       // not steal the reader's anchor; re-anchor only once the touch ends.
       if (gestureRef.current && !followingBeforeGestureRef.current) return;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(scrollToLive);
+      frame = requestAnimationFrame(() => {
+        if (followingRef.current) scrollToLive();
+      });
     });
     observer.observe(node);
     if (content.current) observer.observe(content.current);
@@ -195,7 +258,7 @@ export const ConversationFeed = forwardRef<
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [scrollToLive]);
+  }, [scrollToLive, memory]);
 
   // New output while inspecting becomes unread instead of stealing position.
   useEffect(() => {
@@ -227,13 +290,14 @@ export const ConversationFeed = forwardRef<
           return caret.top >= viewport.top && caret.bottom <= viewport.bottom;
         })()
       : atLiveEnd();
+    if (memory.mode === "selecting") return;
     if (atLivePosition) {
       setFollowingState(true);
       setUnread(false);
     } else {
       setFollowingState(false);
     }
-  }, [atLiveEnd, setFollowingState]);
+  }, [atLiveEnd, setFollowingState, memory]);
 
   const enterInspecting = useCallback(() => {
     setFollowingState(false);
@@ -251,13 +315,18 @@ export const ConversationFeed = forwardRef<
     [onCopy],
   );
 
-  const toggleCollapsed = useCallback((id: number, next: boolean) => {
-    setCollapsed((current) => {
-      const updated = new Map(current);
-      updated.set(id, next);
-      return updated;
-    });
-  }, []);
+  const toggleCollapsed = useCallback(
+    (id: number, next: boolean) => {
+      setCollapsed((current) => {
+        const updated = new Map(
+          [...current].filter(([key]) => items.some((item) => item.id === key)),
+        );
+        updated.set(id, next);
+        return updated;
+      });
+    },
+    [items],
+  );
 
   const isCollapsed = useCallback(
     (item: CommandItem | ShellOutputItem) => {
@@ -278,14 +347,57 @@ export const ConversationFeed = forwardRef<
   );
 
   return (
-    <div className="absolute inset-0">
+    <div className="absolute inset-0 flex flex-col">
+      {items.some(
+        (item) => item.kind === "shellOutput" || item.phase === "completed",
+      ) && (
+        <div className="flex shrink-0 justify-end border-b border-zinc-800 px-2">
+          <button
+            className="min-h-9 px-2 text-xs text-zinc-300"
+            onClick={() => {
+              setFollowingState(false);
+              setHistoryOpen(true);
+            }}
+          >
+            Search history
+          </button>
+        </div>
+      )}
+      {historyOpen && (
+        <History
+          items={items}
+          pinned={pinned}
+          onClose={() => setHistoryOpen(false)}
+          onPin={(id) =>
+            setPinned((current) => {
+              const next = new Set(
+                items
+                  .filter((entry) => current.has(entry.id))
+                  .map((entry) => entry.id),
+              );
+              if (!next.delete(id)) next.add(id);
+              return next;
+            })
+          }
+          onOpen={(id, line) => {
+            setHistoryOpen(false);
+            setFollowingState(false);
+            toggleCollapsed(id, false);
+            memory.position("inspecting", {
+              id,
+              line: line < 0 ? null : line,
+              offset: 0,
+            });
+          }}
+        />
+      )}
       <div
         ref={container}
         onScroll={handleScroll}
         onPointerDownCapture={beginGesture}
         onPointerUpCapture={endGesture}
         onPointerCancelCapture={endGesture}
-        className="h-full overflow-y-auto overscroll-contain bg-zinc-950 p-2"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-zinc-950 p-2"
         aria-label="ShittyUI conversation"
       >
         <div ref={content} className="flex min-h-full flex-col gap-3">
@@ -695,6 +807,7 @@ const OutputLines = memo(function OutputLines({ lines }: { lines: string[] }) {
         <div
           // Logical lines are immutable but may repeat, so ordinal is the stable identity.
           key={index}
+          data-output-line={index}
           className="terminal-font min-w-0 break-words whitespace-pre-wrap"
         >
           {line || "\u00a0"}

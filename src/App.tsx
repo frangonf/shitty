@@ -1,3 +1,4 @@
+import { makeKeyInput } from "./terminal/terminalInput";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import shittyLogo from "../src-tauri/icons/128x128.png";
 import {
@@ -216,6 +217,7 @@ function App() {
                       {number ? `${number} · ` : ""}
                       {session.state.title ? `${address} · ` : ""}
                       {status}
+                      {session.unread ? " · New output" : ""}
                     </span>
                   </button>
                   <button
@@ -420,6 +422,7 @@ function TerminalWorkspace({
     sendBarKey,
     sendInputNewline,
     submitCommand,
+    moveCursor,
     stopCommand,
     toggleKeyModifier,
     clearKeyModifiers,
@@ -792,6 +795,7 @@ function TerminalWorkspace({
             aria-hidden={!feedPresented}
           >
             <ConversationFeed
+              memory={liveSession?.memory}
               ref={feed}
               snapshot={uiSnapshot}
               eInk={eInk}
@@ -845,6 +849,8 @@ function TerminalWorkspace({
           cursorOffset={composerItem?.cursorOffset ?? 0}
           onFocus={() => terminalInput.current?.focus()}
           onRun={submitCommand}
+          onMove={(delta) => void moveCursor(delta)}
+          onHistory={(direction) => sendBarKey(makeKeyInput(direction))}
           onStop={stopCommand}
         />
       )}

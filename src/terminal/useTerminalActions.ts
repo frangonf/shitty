@@ -54,6 +54,43 @@ export function useTerminalActions(
     );
   }, [feedPresented, keyModifiers, sendKey, uiSnapshotRef]);
 
+  const moving = useRef(false);
+  const moveCursor = async (delta: number) => {
+    const editing = liveEditingItem(uiSnapshotRef.current);
+    if (
+      !editing ||
+      sessionId === null ||
+      moving.current ||
+      !Number.isSafeInteger(delta)
+    )
+      return;
+    if (Math.abs(delta) > 256) {
+      setActionError(
+        "Tap closer to the cursor to move at most 256 characters.",
+      );
+      return;
+    }
+    moving.current = true;
+    terminalInput.current?.reset();
+    const input = makeKeyInput(delta < 0 ? "arrowLeft" : "arrowRight");
+    try {
+      for (let i = 0; i < Math.abs(delta); i++) {
+        const current = liveEditingItem(uiSnapshotRef.current);
+        if (
+          !terminalInput.current ||
+          current?.id !== editing.id ||
+          current.command !== editing.command
+        )
+          break;
+        await invoke("session_key", { sessionId, input });
+      }
+    } catch (error) {
+      setActionError(String(error));
+    } finally {
+      moving.current = false;
+    }
+  };
+
   const submitCommand = useCallback((): void => {
     terminalInput.current?.reset();
     sendKey(makeKeyInput("enter"));
@@ -221,6 +258,7 @@ export function useTerminalActions(
     sendBarKey,
     sendInputNewline,
     submitCommand,
+    moveCursor,
     stopCommand,
     toggleKeyModifier,
     clearKeyModifiers,
