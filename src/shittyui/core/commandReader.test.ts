@@ -2,12 +2,11 @@
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { decodeShittyUiSnapshot, historyCursor } from "./semanticSnapshot";
-import { historyMatches } from "./feedMemory";
+import { decodeShittyUiSnapshot, historyCursor, historyMatches } from "./index";
 
 it("finds the failed run in the Rust fixture without a browser or React", () => {
   const data = readFileSync(
-    new URL("./fixtures/commands.json", import.meta.url),
+    new URL("../fixtures/commands.json", import.meta.url),
     "utf8",
   );
   const history = decodeShittyUiSnapshot(JSON.parse(data));

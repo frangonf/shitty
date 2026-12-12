@@ -7,7 +7,7 @@
 //! snapshot on demand, so a block keeps one identity across its lifecycle.
 
 /// Version of the frontend-facing semantic snapshot contract. Bump together
-/// with `src/terminal/semanticSnapshot.ts` on any breaking change.
+/// with `src/shittyui/core/semanticSnapshot.ts` on any breaking change.
 pub const SNAPSHOT_VERSION: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]

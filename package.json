@@ -20,7 +20,7 @@
     "test:tooling": "node --test scripts/*.test.ts",
     "test:web": "vitest run",
     "test:web:watch": "vitest",
-    "typecheck": "tsc -b --pretty false"
+    "typecheck": "tsc -p src/shittyui/core --pretty false && tsc -b --pretty false"
   },
   "engines": {
     "node": ">=26.13.1 <27",

@@ -3,8 +3,8 @@ import { DEFAULT_GRID } from "./connection";
 import { ConversationFeed } from "./terminal/ConversationFeed";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import { RendererMetrics } from "./terminal/renderMetrics";
-import { decodeShittyUiSnapshot } from "./terminal/semanticSnapshot";
-import example from "./terminal/fixtures/commands.json?raw";
+import { decodeShittyUiSnapshot } from "./shittyui/core";
+import example from "./shittyui/fixtures/commands.json?raw";
 
 const sample = decodeShittyUiSnapshot(JSON.parse(example));
 

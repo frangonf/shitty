@@ -1,4 +1,5 @@
-import { FeedMemory, readAnchor, restoreAnchor } from "./feedMemory";
+import { FeedMemory } from "../shittyui/core";
+import { readAnchor, restoreAnchor } from "./feedAnchors";
 import { ResultActions } from "./ResultActions";
 import { History } from "./History";
 import {
@@ -29,7 +30,7 @@ import {
   type CommandItem,
   type ShittyUiSnapshot,
   type ShellOutputItem,
-} from "./semanticSnapshot";
+} from "../shittyui/core";
 
 export interface ConversationFeedHandle {
   /** Resume following and reveal the live block without stealing focus. */

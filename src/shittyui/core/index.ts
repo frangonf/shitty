@@ -1,0 +1,4 @@
+/** Headless entry point. Browser and native host adapters depend on this layer. */
+export * from "./semanticSnapshot";
+export * from "./feedMemory";
+export * from "./outputReferences";

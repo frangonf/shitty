@@ -679,7 +679,7 @@ No Warp code is copied by this specification.
 - [`src-tauri/src/engine/actor.rs`](../src-tauri/src/engine/actor.rs)
 - [`src-tauri/src/blocks/mod.rs`](../src-tauri/src/blocks/mod.rs)
 - [`src/terminal/ConversationFeed.tsx`](../src/terminal/ConversationFeed.tsx)
-- [`src/terminal/semanticSnapshot.ts`](../src/terminal/semanticSnapshot.ts)
+- [`src/shittyui/core/semanticSnapshot.ts`](../src/shittyui/core/semanticSnapshot.ts)
 - [`src/terminal/TerminalView.tsx`](../src/terminal/TerminalView.tsx)
 
 ### Warp behavioral reference

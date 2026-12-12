@@ -6,7 +6,7 @@ import {
   mergeSemanticUpdate,
   runningCommandOwnsTerminal,
   type ShittyUiSnapshot,
-} from "./semanticSnapshot";
+} from "../shittyui/core";
 import type { LiveVtFrame } from "./LiveVtSurface";
 import {
   afterPrompt,

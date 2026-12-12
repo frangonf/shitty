@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
-import { formatCopyResult, type CommandItem } from "./semanticSnapshot";
-import { outputReferences } from "./outputReferences";
+import { formatCopyResult, type CommandItem } from "../shittyui/core";
+import { outputReferences } from "../shittyui/core";
 const style =
   "min-h-10 rounded border border-zinc-700 px-2 text-sm active:bg-zinc-800";
 export function ResultActions({
