@@ -119,6 +119,39 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun sharePublicKey(invoke: Invoke) = guarded(invoke) {
+        val key = checkNotNull(servers.key(invoke.getArgs().getString("id")))
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, key.getString("publicKey"))
+        }
+        activity.startActivity(Intent.createChooser(send, "Share public key"))
+        invoke.resolve()
+    }
+
+    @Command
+    fun keyGrant(invoke: Invoke) = guarded(invoke) {
+        reply(invoke, JSONObject().put("token", servers.token()))
+    }
+
+    @Command
+    fun generateKey(invoke: Invoke) = guarded(invoke) {
+        val args = invoke.getArgs()
+        check(servers.token() == args.getJSONObject("grant").getString("token"))
+        val key = args.getJSONObject("key")
+        check(servers.keyInfo().none { it.getString("name").equals(key.getString("name"), true) })
+        servers.saveKey(key)
+        reply(invoke, servers.status())
+    }
+
+    @Command
+    fun renameKey(invoke: Invoke) = guarded(invoke) {
+        val args = invoke.getArgs()
+        servers.renameKey(args.getString("id"), args.getString("name"))
+        reply(invoke, servers.status())
+    }
+
+    @Command
     fun serverStatus(invoke: Invoke) = guarded(invoke) {
         reply(invoke, servers.status())
     }
