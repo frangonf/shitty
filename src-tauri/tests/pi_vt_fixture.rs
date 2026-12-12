@@ -95,3 +95,70 @@ fn regular_pi_fixture_is_independent_of_transport_chunk_boundaries() {
     assert_eq!(bytewise_semantic.integration, expected_semantic.integration);
     assert_eq!(bytewise_semantic.items, expected_semantic.items);
 }
+
+#[test]
+fn replay_redraw_resize_and_fullscreen_return() {
+    for chunk_size in [1, 7, 4096] {
+        let mut engine = GhosttyEngine::new(COLS, ROWS, 64).unwrap();
+        for chunk in PI_REGULAR_VT.chunks(chunk_size) {
+            engine.feed(chunk);
+        }
+        let original = engine.semantic_snapshot().items.remove(0);
+        let FeedItem::Command(command) = original else {
+            panic!("missing command")
+        };
+        for (bytes, alt, label) in [
+            (
+                "\x1b[?2026h\x1b[H\x1b[2Kworking 界\x1b[?2026l",
+                false,
+                "working 界",
+            ),
+            ("\x1b[?1049h\x1b[Hfullscreen", true, "fullscreen"),
+            ("\x1b[?1049l", false, "working 界"),
+            ("\x1b]133;?\x07\x1b[H\x1b[2Kdone", false, "done"),
+        ] {
+            for chunk in bytes.as_bytes().chunks(chunk_size) {
+                engine.feed(chunk);
+            }
+            let frame = engine.snapshot().unwrap();
+            assert_eq!(frame.alt_screen, alt);
+            assert_eq!(row_text(&frame, 0), label);
+            if alt {
+                engine.resize(ROWS, COLS + 4, 8, 16).unwrap();
+                assert_eq!(row_text(&engine.snapshot().unwrap(), 0), "fullscreen");
+                engine.resize(ROWS, COLS, 8, 16).unwrap();
+            }
+        }
+        let feed = engine.semantic_snapshot();
+        let [FeedItem::Command(after)] = feed.items.as_slice() else {
+            panic!("unexpected lifecycle")
+        };
+        assert_eq!(after.id, command.id);
+        assert!(after.output.iter().all(|line| !line.contains("fullscreen")));
+    }
+}
+
+#[test]
+fn measure_semantic_projection_and_wire_cost() {
+    use std::time::Instant;
+    let mut engine = GhosttyEngine::new(100, 25, 10_000).unwrap();
+    for _ in 0..50 {
+        engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07test\r\n\x1b]133;C\x07");
+        engine.feed("a".repeat(4096).as_bytes());
+        engine.feed(b"\r\n\x1b]133;D;0\x07");
+    }
+    engine.feed(PI_REGULAR_VT);
+    let start = Instant::now();
+    let semantic = engine.semantic_snapshot();
+    let projection = start.elapsed();
+    let start = Instant::now();
+    let bytes = serde_json::to_vec(&semantic).unwrap().len();
+    let serialization = start.elapsed();
+    let start = Instant::now();
+    let frame = engine.snapshot().unwrap().encode().len();
+    let grid = start.elapsed();
+    assert!(bytes > 180_000 && semantic.items.len() >= 50);
+    eprintln!(
+        "projection={projection:?} json={serialization:?} semantic_bytes={bytes} grid={grid:?} grid_bytes={frame}"
+    );
+}
