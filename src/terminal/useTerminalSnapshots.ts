@@ -2,8 +2,7 @@ import { framePull } from "./framePull";
 import type { TerminalSource } from "./terminalHost";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
-  historyCursor,
-  mergeSemanticUpdate,
+  FeedHistory,
   runningCommandOwnsTerminal,
   type ShittyUiSnapshot,
 } from "../shittyui/core";
@@ -56,29 +55,26 @@ export function useTerminalSnapshots(
       const decoded = await source.readFrame(rendererMetrics);
       if (active) receiveFrame(decoded, revision);
     }, fail);
-    let resync = false;
+    const history = new FeedHistory(uiSnapshotRef.current);
     const feed = framePull(
       async () => {
         if (!source.readFeed) return;
-        const base = uiSnapshotRef.current;
-        const value = await source.readFeed(
-          resync ? null : historyCursor(base),
-        );
+        const retrying = history.needsRefresh;
+        const value = await source.readFeed(history.cursor);
         if (!active) return;
-        const decoded = mergeSemanticUpdate(resync ? null : base, value);
-        if (!decoded || (base && decoded.revision < base.revision)) {
-          if (!base || resync) throw new Error("Missing or stale feed history");
-          resync = true;
+        const decoded = history.apply(value);
+        if (!decoded) {
+          if (!history.snapshot || retrying)
+            throw new Error("Missing or stale feed history");
           feed.request();
           return;
         }
-        resync = false;
         setFeedFailed(false);
         uiSnapshotRef.current = decoded;
         setUiSnapshot(decoded);
       },
       (reason) => {
-        resync = true;
+        history.invalidate();
         setFeedFailed(true);
         fail(reason);
       },

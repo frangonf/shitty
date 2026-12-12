@@ -90,3 +90,28 @@ contain offer pairs of expected validity and data, valid events, structurally
 invalid events and `runtimeInvalid` events that pass schema checks but fail
 the decoder. Verify the recording in order, then drop the first update to
 test recovery. Schema validation alone cannot verify ordering or state.
+
+## Use the headless reader
+
+For a live feed, construct a `FeedReader` with the expected identity and
+the agreement from `negotiateFeed`. Call `receive` for every event. On
+`refresh`, ask the host for a snapshot and disable input until recovery.
+`ignored` leaves the view unchanged. On `ended`, stop all controls.
+Treat messages and returned snapshots as immutable. Discard the reader
+when the attachment changes.
+
+For local playback, `replayFeed(events, agreement, count)` reconstructs
+a prefix of a recording of up to 512 events. The initial snapshot sets
+identity. The example below seeks to the failing test.
+
+```ts
+import { negotiateFeed, replayFeed } from "./shittyui/core";
+
+const agreement = negotiateFeed({ versions: [1], features: ["updates"] }, [
+  "updates",
+]);
+if (agreement) {
+  const reader = replayFeed(events, agreement, 3);
+  console.log(reader.snapshot?.items.at(-1));
+}
+```
