@@ -722,3 +722,67 @@ it("keeps the web preview independent of native IPC", async () => {
   expect(host.querySelector("fieldset")?.disabled).toBe(true);
   expect(invoke).not.toHaveBeenCalled();
 });
+
+it("waits for Pi state and keeps extension dialogs on their own live session", async () => {
+  await connect();
+  act(() => settings().click());
+  const click = async (label: string) => {
+    const button = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === label,
+    );
+    expect(button).toBeDefined();
+    await act(() => Promise.resolve(button!.click()));
+  };
+  await click("Start remote Pi");
+  const { events } = vi
+    .mocked(invoke)
+    .mock.calls.find(([cmd]) => cmd === "agent_open")![1] as {
+    events: { onmessage: (event: import("./agentState").AgentEvent) => void };
+  };
+  expect(host.textContent).toContain("Pi · starting");
+  act(() => events.onmessage({ kind: "idle" }));
+  const field = host.querySelector("textarea")!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(field, "hello");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("Send");
+  expect(invoke).toHaveBeenCalledWith("agent_action", {
+    sessionId: 1,
+    action: { type: "prompt", message: "hello" },
+  });
+  await click("Stop");
+  expect(invoke).toHaveBeenCalledWith("agent_action", {
+    sessionId: 1,
+    action: { type: "abort" },
+  });
+  await click("Terminal");
+  act(() =>
+    events.onmessage({
+      kind: "question",
+      id: "a",
+      title: "Continue?",
+      text: "Check review",
+      method: "confirm",
+      options: [],
+      timeout: null,
+      prefill: "",
+      overflow: false,
+    }),
+  );
+  await click("Pi · Answer");
+  expect(host.textContent).toContain("Continue?");
+  await click("Cancel");
+  expect(invoke).toHaveBeenCalledWith("agent_action", {
+    sessionId: 1,
+    action: { type: "cancel", id: "a" },
+  });
+  act(() => events.onmessage({ kind: "closed", text: "" }));
+  expect(host.textContent).toContain("Restart");
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "agent_open"),
+  ).toHaveLength(1);
+});
