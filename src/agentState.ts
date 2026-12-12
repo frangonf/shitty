@@ -1,8 +1,9 @@
+import { pairTool, type ToolStarted, type ToolResult } from "./shittyui/core";
 export type AgentEvent =
   | { kind: "text" | "user" | "error" | "closed"; text: string }
   | { kind: "running" | "idle" }
-  | { kind: "tool"; text: string; path: string }
-  | { kind: "result"; text: string; failed: boolean; diff: string }
+  | ToolStarted
+  | ToolResult
   | {
       kind: "question";
       id: string;
@@ -17,11 +18,18 @@ export type AgentEvent =
 export interface AgentState {
   directory: string;
   phase: "starting" | "ready" | "running" | "closed";
+  firstEntry: number;
   entries: AgentEvent[];
   questions: Extract<AgentEvent, { kind: "question" }>[];
 }
 export function emptyAgent(): AgentState {
-  return { directory: "", phase: "starting", entries: [], questions: [] };
+  return {
+    directory: "",
+    phase: "starting",
+    entries: [],
+    firstEntry: 0,
+    questions: [],
+  };
 }
 
 export function receiveAgent(state: AgentState, event: AgentEvent): AgentState {
@@ -37,7 +45,13 @@ export function receiveAgent(state: AgentState, event: AgentEvent): AgentState {
     };
   const entries = state.entries.slice();
   const last = entries.at(-1);
-  if (last?.kind === "text" && event.kind === "text") {
+  if (event.kind === "result") {
+    const match = pairTool(entries, event);
+    const start = entries[match];
+    if (start?.kind === "tool")
+      entries[match] = { ...event, name: start.text, path: start.path };
+    else entries.push(event);
+  } else if (last?.kind === "text" && event.kind === "text") {
     entries[entries.length - 1] = {
       kind: "text",
       text: (last.text + event.text).slice(-65536),
@@ -53,6 +67,7 @@ export function receiveAgent(state: AgentState, event: AgentEvent): AgentState {
           : event.kind === "user"
             ? "running"
             : state.phase,
+    firstEntry: state.firstEntry + Math.max(0, entries.length - 80),
     entries: entries.slice(-80),
     questions: event.kind === "closed" ? [] : state.questions,
   };

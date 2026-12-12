@@ -75,6 +75,12 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().chars().take(16384).collect()
 }
 
+fn call_id(v: &Value) -> Option<&str> {
+    v["toolCallId"]
+        .as_str()
+        .filter(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+}
+
 fn project(v: &Value) -> Option<Value> {
     Some(match v["type"].as_str()? {
         "response" if v["command"] == "get_state" && v["success"] == true => json!({"kind":"idle"}),
@@ -87,10 +93,45 @@ fn project(v: &Value) -> Option<Value> {
             json!({"kind":"error","text":text(&v["message"]["errorMessage"])})
         }
         "tool_execution_start" => {
-            json!({"kind":"tool","text":text(&v["toolName"]),"path":text(&v["args"]["path"])})
+            json!({"kind":"tool","callId":call_id(v),"text":text(&v["toolName"]),"path":text(&v["args"]["path"])})
         }
         "tool_execution_end" => {
-            json!({"kind":"result","text":text(&v["result"]["content"][0]["text"]),"diff":text(&v["result"]["details"]["diff"]),"failed":v["isError"]==true})
+            let mut output = String::new();
+            let mut remaining = 16384;
+            let mut truncated = false;
+            if let Some(blocks) = v["result"]["content"].as_array() {
+                for block in blocks {
+                    let Some(part) = block["text"].as_str() else {
+                        truncated = true;
+                        continue;
+                    };
+                    if !output.is_empty() {
+                        if remaining == 0 {
+                            truncated = true;
+                            break;
+                        }
+                        output.push('\n');
+                        remaining -= 1;
+                    }
+                    for c in part.chars() {
+                        if remaining == 0 {
+                            truncated = true;
+                            break;
+                        }
+                        output.push(c);
+                        remaining -= 1;
+                    }
+                    if remaining == 0 && truncated {
+                        break;
+                    }
+                }
+            }
+            let diff = &v["result"]["details"]["diff"];
+            let preview = text(diff);
+            json!({"kind":"result","callId":call_id(v),"name":text(&v["toolName"]),
+            "text":output,"truncated":truncated,
+            "diffTruncated":diff.as_str().is_some_and(|s|s.len()>preview.len()),
+            "diff":preview,"failed":v["isError"]==true})
         }
         "extension_ui_request"
             if matches!(
@@ -337,6 +378,16 @@ mod tests {
             vec![json!({"kind":"text","text":"界"}), json!({"kind":"idle"})]
         );
         assert!(lines.feed(b"invalid\n", |_| Ok(())).is_err());
+    }
+    #[test]
+    fn tool_results_keep_explicit_identity_and_bound_text_and_diffs() {
+        let v=project(&json!({"type":"tool_execution_end","toolCallId":"second","toolName":"edit","result":{"content":[{"text":"one"},{"text":"two"},{"type":"image","data":"hidden"}],"details":{"diff":"界".repeat(16500)}}})).unwrap();
+        assert_eq!(v["text"], "one\ntwo");
+        assert_eq!(v["callId"], "second");
+        assert_eq!(v["truncated"], true);
+        assert_eq!(v["diffTruncated"], true);
+        assert_eq!(v["diff"].as_str().unwrap().chars().count(), 16384);
+        assert_eq!(call_id(&json!({"toolCallId":"x".repeat(257)})), None);
     }
     #[test]
     fn reports_only_new_questions_and_completed_runs() {

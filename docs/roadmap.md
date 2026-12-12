@@ -213,6 +213,17 @@ results and diffs, and limits each RPC record to 4 MiB. Verify an actual
 coding turn, extension questions, backgrounding and reconnect on the target
 device before release. Regular Pi in a PTY remains a separate acceptance path.
 
+### Inspect a tool result
+
+The [Pi tool event contract](https://github.com/earendil-works/pi/blob/main/packages/agent/src/types.ts)
+supplies a tool call ID. The reader pairs a completion only with a unique
+matching start in this agent session. Missing, evicted or ambiguous calls
+leave separate entries. Open a result to inspect output and any reported
+diff. Filter or copy each independently. Text and diff previews are capped
+at 16,384 Unicode scalar values each. Omitted content is marked. A reported
+tool failure remains separate from shell exit status and Potty job identity.
+The reader cannot authorize an agent action.
+
 ## Working with results
 
 Use **History** in ShittyUI to search commands and output, filter failures

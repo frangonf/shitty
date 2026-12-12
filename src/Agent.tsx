@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, memo } from "react";
+import { ToolReport } from "./shittyui/react";
+import { copyTextToClipboard } from "./terminal/clipboard";
 import type { AgentEvent } from "./agentState";
 import type { useAgents } from "./useAgents";
 const button =
@@ -49,33 +51,7 @@ const Entry = memo(function Entry({ entry }: { entry: AgentEvent }) {
         </p>
       );
     case "result":
-      return (
-        <details className="rounded-lg border border-zinc-700 p-3">
-          <summary>
-            {entry.failed ? "Tool failed" : "Tool result"}
-            {entry.diff ? " · View diff" : ""}
-          </summary>
-          <pre className="max-h-80 overflow-auto text-xs">{entry.text}</pre>
-          {entry.diff && (
-            <pre className="max-h-80 overflow-auto text-xs">
-              {entry.diff.split("\n").map((line, i) => (
-                <span
-                  key={i}
-                  className={
-                    line.startsWith("+")
-                      ? "block text-emerald-400"
-                      : line.startsWith("-")
-                        ? "block text-red-400"
-                        : "block"
-                  }
-                >
-                  {line}
-                </span>
-              ))}
-            </pre>
-          )}
-        </details>
-      );
+      return <ToolReport result={entry} copy={copyTextToClipboard} />;
     case "closed":
     case "error":
       return (
@@ -158,7 +134,7 @@ export function Agent({
           appear here.
         </p>
         {state.entries.map((entry, i) => (
-          <Entry key={i} entry={entry} />
+          <Entry key={state.firstEntry + i} entry={entry} />
         ))}
       </div>
       {question ? (

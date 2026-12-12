@@ -8,3 +8,4 @@ export * from "./recording";
 export * from "./taskFeed";
 export * from "./liveSurface";
 export * from "./jobOutput";
+export * from "./tools";
