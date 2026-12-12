@@ -772,7 +772,15 @@ it("keeps the web preview independent of native IPC", async () => {
         .find((b) => b.textContent === name)!
         .click();
     });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   click("Preview ShittyUI");
+  expect(host.querySelectorAll("article")).toHaveLength(4);
   expect(host.textContent).toContain("Sample history");
   expect(host.querySelector("form")).toBeNull();
   click("Close preview");

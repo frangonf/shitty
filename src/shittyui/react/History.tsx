@@ -1,6 +1,6 @@
 import { useState, useMemo, useDeferredValue } from "react";
-import { historyMatches, type HistoryFilter } from "../shittyui/core";
-import type { FeedItem } from "../shittyui/core";
+import { historyMatches, type HistoryFilter } from "../core";
+import type { FeedItem } from "../core";
 
 export function History({
   items,
@@ -29,7 +29,7 @@ export function History({
     >
       <div className="flex items-center justify-between">
         <h2 className="font-semibold">History · {hits.length}</h2>
-        <button className="min-h-11 px-2" onClick={onClose}>
+        <button type="button" className="min-h-11 px-2" onClick={onClose}>
           Close
         </button>
       </div>
@@ -47,6 +47,7 @@ export function History({
       <div className="flex gap-2">
         {(["all", "failed", "pinned"] as const).map((f) => (
           <button
+            type="button"
             key={f}
             className="min-h-10 rounded-full border border-zinc-700 px-4 text-sm capitalize aria-pressed:border-amber-500 aria-pressed:text-amber-400"
             aria-pressed={filter === f}
@@ -63,6 +64,7 @@ export function History({
         {hits.map((hit) => (
           <div key={hit.id} className="flex items-center gap-2 py-1">
             <button
+              type="button"
               className="min-h-12 min-w-0 flex-1 text-left"
               onClick={() => onOpen(hit.id, hit.line)}
             >
@@ -76,6 +78,7 @@ export function History({
               )}
             </button>
             <button
+              type="button"
               className="size-11 text-xl text-amber-400"
               aria-label={pinned.has(hit.id) ? "Unpin result" : "Pin result"}
               aria-pressed={pinned.has(hit.id)}

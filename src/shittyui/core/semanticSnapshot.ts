@@ -208,17 +208,38 @@ export function runningCommandOwnsTerminal(
 
 const COMPLETION_TRUNCATION_LINE = "… completion list truncated …";
 
-/** Convert semantic completion columns into stable, individually tappable labels. */
-export function completionChoices(lines: string[]): string[] {
+/** Keep a single remote output line from expanding into thousands of controls. */
+export function completionOptions(lines: string[]) {
   const choices = new Set<string>();
+  let truncated = false;
   for (const line of lines) {
-    if (line === COMPLETION_TRUNCATION_LINE) continue;
+    if (line === COMPLETION_TRUNCATION_LINE) {
+      truncated = true;
+      continue;
+    }
     for (const choice of line.split(/\s{2,}/u)) {
       const label = choice.trim();
-      if (label !== "") choices.add(label);
+      if (!label || choices.has(label)) continue;
+      if (choices.size === 256)
+        return { choices: [...choices], truncated: true };
+      if (!isReusableCommand(label)) {
+        truncated = true;
+        continue;
+      }
+      choices.add(label);
     }
   }
-  return [...choices];
+  return { choices: [...choices], truncated };
+}
+
+export function completionChoices(lines: string[]): string[] {
+  return completionOptions(lines).choices;
+}
+
+export function isReusableCommand(command: string) {
+  return (
+    command.length > 0 && command.length <= 65536 && !/\p{Cc}/u.test(command)
+  );
 }
 
 export interface CursorSplit {
@@ -304,6 +325,8 @@ export function planCompletionInsertion(
   const slash = token.lastIndexOf("/");
   const directory = slash < 0 ? "" : token.slice(0, slash + 1);
   const label = candidate.replace(/[@*=>|]$/u, "");
+  if (!isReusableCommand(label) || !isReusableCommand(directory + label))
+    return null;
   const text = Array.from(`${directory}${label}`)
     .map((character) =>
       /^[\p{L}\p{N}._/+-]$/u.test(character) ? character : `\\${character}`,
@@ -317,6 +340,7 @@ export function planCommandReuse(
   editing: CommandItem | null,
   command: string,
 ): CommandReusePlan | null {
-  if (!editing) return null;
+  if (!editing || editing.phase !== "editing" || !isReusableCommand(command))
+    return null;
   return { clearDraft: editing.command !== "", command };
 }

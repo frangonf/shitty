@@ -5,6 +5,7 @@ import {
   SemanticSnapshotDecodeError,
   mergeSemanticUpdate,
   completionChoices,
+  completionOptions,
   decodeShittyUiSnapshot,
   formatCopyCommand,
   formatCopyOutput,
@@ -191,6 +192,25 @@ describe("completion insertion planning", () => {
     commandTruncated: false,
     outputTruncated: false,
   };
+
+  it("bounds completion controls and blocks hidden or stale input", () => {
+    const options = completionOptions([
+      Array.from({ length: 300 }, (_, i) => String(i)).join("  "),
+    ]);
+    expect(options.choices).toHaveLength(256);
+    expect(options.truncated).toBe(true);
+    expect(
+      planCompletionInsertion(
+        { ...editing, output: ["bad\nname"] },
+        "bad\nname",
+      ),
+    ).toBeNull();
+    expect(
+      planCommandReuse({ ...editing, phase: "running" }, "pwd"),
+    ).toBeNull();
+    for (const value of ["", "ls\r", "ls\n", "text\u001b", "x".repeat(65537)])
+      expect(planCommandReuse(editing, value)).toBeNull();
+  });
 
   it("appends after whitespace and never includes an execution action", () => {
     expect(planCompletionInsertion(editing, "file1")).toEqual({
