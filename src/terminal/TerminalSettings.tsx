@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { InstallKey } from "../InstallKey";
 import type { SessionStatus } from "../sessionState";
 import { TerminalModeToggle } from "./TerminalModeToggle";
@@ -12,6 +14,9 @@ interface TerminalSettingsProps {
   session: {
     install?: { sessionId: number; destination: string } | undefined;
     host: string;
+    workspace?: string | null;
+    sessionId?: number;
+    stopRecovery: () => void;
     status: SessionStatus;
     mode: TerminalViewMode;
     modeDisabled: boolean;
@@ -173,6 +178,13 @@ export function TerminalSettings({
           </button>
         </div>
 
+        {session?.workspace && session.sessionId && (
+          <Terminate
+            stopRecovery={session.stopRecovery}
+            name={session.workspace}
+            sessionId={session.sessionId}
+          />
+        )}
         {session?.install && <InstallKey {...session.install} />}
         {onOpenSessions && (
           <button
@@ -198,10 +210,56 @@ export function TerminalSettings({
             className="mt-2 min-h-11 w-full rounded border border-red-800 bg-red-950 px-3 text-sm font-medium text-red-200 active:bg-red-900"
             onClick={session.onDisconnect}
           >
-            Disconnect
+            {session.workspace ? "Detach" : "Disconnect"}
           </button>
         )}
       </section>
     </div>
+  );
+}
+
+function Terminate({
+  name,
+  sessionId,
+  stopRecovery,
+}: {
+  name: string;
+  sessionId: number;
+  stopRecovery: () => void;
+}) {
+  const [value, setValue] = useState("");
+  const [note, setNote] = useState("");
+  return (
+    <details className="my-2 text-sm">
+      <summary className="py-3">End remote workspace {name}</summary>
+      <p>
+        This stops remote processes for all attached clients. Enter the
+        workspace name to confirm.
+      </p>
+      <input
+        aria-label="Confirm workspace name"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        className="min-h-11 w-full bg-zinc-900 p-2"
+      />
+      <button
+        disabled={value !== name}
+        className="min-h-11 text-red-300 disabled:opacity-50"
+        onClick={() => {
+          stopRecovery();
+          setValue("");
+          void invoke("terminate_workspace", {
+            sessionId,
+            confirmedName: value,
+          }).then(
+            () => setNote("Workspace ended."),
+            (reason) => setNote(String(reason)),
+          );
+        }}
+      >
+        End workspace
+      </button>
+      <p role="status">{note}</p>
+    </details>
   );
 }

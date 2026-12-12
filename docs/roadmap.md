@@ -121,3 +121,20 @@ Scrolling has different owners depending on terminal mode:
 
 Ghostty scrollback therefore remains ShittyUI's compatibility path; it is not
 temporary React-side history.
+
+## Named remote sessions
+
+For long-running terminal work, expand **Session · ordinary SSH** before
+connecting and enter a workspace name. The remote login must have `zmx`
+on its non-interactive PATH. Attaching creates the named workspace when it
+doesn't exist. It uses Terminal mode. **Detach** closes this SSH connection.
+Re-enter the same name on the same account to attach again after process
+death. **End remote workspace** requires the name and stops other clients too.
+A server reboot or a terminated workspace can lose remote state.
+
+If the current saved workspace loses its connection, the app can retry at
+2, 4 and 8 seconds, using the profile ID and normal host verification.
+Navigation, cancellation, a vault lock, an explicit exit or a credential
+failure stops recovery. A quick connection or manually entered credential
+requires connecting again. No outgoing keystrokes are replayed. The app
+does not store a terminal transcript or an automatic startup connection.

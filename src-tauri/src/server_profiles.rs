@@ -281,6 +281,7 @@ pub async fn server_profile_delete(
 
 #[tauri::command]
 pub async fn session_connect_profile(
+    workspace: Option<String>,
     profile_id: String,
     secret: Option<String>,
     grid: ConnectionGrid,
@@ -330,7 +331,7 @@ pub async fn session_connect_profile(
         }
     });
     let (session_id, receiver) = manager
-        .connect_deferred(options, Some(authentication))
+        .connect_deferred(options, Some(authentication), workspace)
         .await
         .map_err(|error| error.to_string())?;
     crate::forward_session_events(app, session_id, receiver, events);

@@ -135,6 +135,8 @@ function App() {
     sessions,
     error,
     current,
+    retry,
+    cancelRetry,
     connecting,
     hasActiveSession,
     openSessions,
@@ -142,6 +144,7 @@ function App() {
     updateSession,
     connect,
     disconnect,
+    stopRecovery,
     minimize,
   } = useSessionNavigation(defaultView);
   const checkedStartupVault = useRef(false);
@@ -154,6 +157,18 @@ function App() {
     if (screen === "sessions") document.title = "Sessions — shitty";
   }, [screen]);
 
+  if (retry)
+    return (
+      <main className="fixed inset-0 grid place-content-center gap-4 bg-zinc-950 p-4 text-zinc-100">
+        <p role="status">Reconnecting to {retry.workspace}…</p>
+        <button
+          className="min-h-11 rounded border border-zinc-700"
+          onClick={cancelRetry}
+        >
+          Cancel reconnect
+        </button>
+      </main>
+    );
   if (screen === "sessions") {
     const entries = sessions.map((session) => {
       const address = `${session.username}@${session.host}${session.port === 22 ? "" : `:${session.port}`}`;
@@ -217,16 +232,17 @@ function App() {
                       {number ? `${number} · ` : ""}
                       {session.state.title ? `${address} · ` : ""}
                       {status}
+                      {session.workspace ? " · " + session.workspace : ""}
                       {session.unread ? " · New output" : ""}
                     </span>
                   </button>
                   <button
                     type="button"
-                    aria-label={`Disconnect ${accessibleName}`}
+                    aria-label={`${session.workspace ? "Detach" : "Disconnect"} ${accessibleName}`}
                     className="min-h-11 shrink-0 rounded border border-zinc-700 px-2 text-xs text-zinc-300 active:bg-zinc-800"
                     onClick={() => disconnect(session.id)}
                   >
-                    Disconnect
+                    {session.workspace ? "Detach" : "Disconnect"}
                   </button>
                 </li>
               );
@@ -252,6 +268,7 @@ function App() {
       onOpenSessions={sessions.length || connecting ? openSessions : undefined}
       onMinimize={hasActiveSession ? minimize : undefined}
       onDisconnect={disconnect}
+      stopRecovery={stopRecovery}
       onViewMode={(mode) => {
         if (current)
           updateSession(current.id, (session) => ({
@@ -302,6 +319,7 @@ interface TerminalWorkspaceProps {
   onOpenSessions: (() => void) | undefined;
   onMinimize: (() => void) | undefined;
   onDisconnect: (sessionId: number) => void;
+  stopRecovery: (sessionId: number) => void;
   onViewMode: Dispatch<SetStateAction<TerminalViewMode>>;
   onHostKeyDecision: (prompt: HostKeyPrompt) => void;
 }
@@ -319,6 +337,7 @@ function TerminalWorkspace({
   onOpenSessions,
   onMinimize,
   onDisconnect,
+  stopRecovery,
   onViewMode: setViewMode,
   onHostKeyDecision,
 }: TerminalWorkspaceProps) {
@@ -327,6 +346,7 @@ function TerminalWorkspace({
   const sessionId = liveSession?.id ?? null;
   const connectedAt = liveSession?.connectedAt;
   const session = liveSession?.state ?? initialSessionState;
+  const [workspace, setWorkspace] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [integrationWaitElapsed, setIntegrationWaitElapsed] = useState(false);
   const [layoutOrientation, setLayoutOrientation] = useState(
@@ -865,14 +885,38 @@ function TerminalWorkspace({
         />
       )}
       {!hasSession && (
-        <SavedServers
-          takeStartupUnlock={takeStartupUnlock}
-          disabled={settingsOpen || connecting}
-          onConnect={(options) => onConnect(options, grid.current)}
-          onConnectProfile={(profile, secret) =>
-            onConnect({ profile, secret }, grid.current)
-          }
-        />
+        <>
+          <details className="shrink-0 border-t border-zinc-800 px-3 py-1 text-sm">
+            <summary className="py-2">
+              {workspace
+                ? "Persistent · " + workspace
+                : "Session · ordinary SSH"}
+            </summary>
+            <input
+              aria-label="Remote workspace"
+              placeholder="Optional zmx workspace name"
+              className="min-h-11 w-full rounded border border-zinc-700 px-3"
+              value={workspace}
+              maxLength={48}
+              onChange={(event) => setWorkspace(event.target.value)}
+            />
+            <p className="py-2 text-xs text-zinc-400">
+              Use the same name to reattach after closing the app. Requires
+              remote zmx. Uses Terminal. Saved logins can reconnect after
+              connection loss. Clear for ordinary SSH.
+            </p>
+          </details>
+          <SavedServers
+            takeStartupUnlock={takeStartupUnlock}
+            disabled={settingsOpen || connecting}
+            onConnect={(options) =>
+              onConnect({ ...options, workspace }, grid.current)
+            }
+            onConnectProfile={(profile, secret) =>
+              onConnect({ profile, secret, workspace }, grid.current)
+            }
+          />
+        </>
       )}
 
       {settingsOpen && (
@@ -896,6 +940,9 @@ function TerminalWorkspace({
                             sessionHeaderLabel(liveSession),
                         }
                       : undefined,
+                  workspace: liveSession.workspace,
+                  stopRecovery: () => stopRecovery(liveSession.id),
+                  sessionId: liveSession.id,
                   status: session.status,
                   host: sessionHeaderLabel(liveSession),
                   mode: presentedViewMode,
