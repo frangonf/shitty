@@ -115,6 +115,8 @@ export const ConversationFeed = forwardRef<
       subtree: true,
       childList: true,
       characterData: true,
+      // Cursor motion and changes to run colors can leave text untouched.
+      attributeFilter: ["style", "class"],
     });
     return () => observer.disconnect();
   }, [onRefreshRegion]);
