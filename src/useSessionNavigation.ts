@@ -1,0 +1,187 @@
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { useCallback, useRef, useState } from "react";
+import type { ConnectOptions, GridDimensions } from "./connection";
+import type { SavedServer } from "./SavedServers";
+import {
+  initialSessionState,
+  reduceSessionEvent,
+  type SessionEvent,
+  type SessionUiState,
+} from "./sessionState";
+import type { TerminalViewMode } from "./terminal/terminalViewMode";
+
+export type ConnectionRequest =
+  ConnectOptions | { profile: SavedServer; secret: string | null };
+
+export interface LiveSession {
+  id: number;
+  host: string;
+  port: number;
+  username: string;
+  connectedAt: number | null;
+  state: SessionUiState;
+  viewMode: TerminalViewMode;
+}
+
+interface SessionNavigation {
+  screen: "connect" | "sessions" | number;
+  sessions: LiveSession[];
+  error: string | null;
+}
+
+export function useSessionNavigation(defaultView: TerminalViewMode) {
+  const [navigation, setNavigation] = useState<SessionNavigation>({
+    screen: "connect",
+    sessions: [],
+    error: null,
+  });
+  const [connecting, setConnecting] = useState(false);
+  const connectionAttempt = useRef<{ openOnConnect: boolean } | null>(null);
+  const { screen, sessions, error } = navigation;
+  const current = sessions.find((session) => session.id === screen) ?? null;
+  const hasActiveSession =
+    isTauri() &&
+    sessions.some((session) => session.state.status === "connected");
+
+  const navigate = useCallback((screen: SessionNavigation["screen"]): void => {
+    if (connectionAttempt.current)
+      connectionAttempt.current.openOnConnect = false;
+    setNavigation((state) => ({ ...state, screen, error: null }));
+  }, []);
+  const openSessions = useCallback(() => navigate("sessions"), [navigate]);
+  const minimize = (): void => {
+    void invoke("session_minimize").catch((error) =>
+      setNavigation((state) => ({ ...state, error: String(error) })),
+    );
+  };
+
+  const updateSession = (
+    id: number,
+    update: (session: LiveSession) => LiveSession,
+  ): void => {
+    setNavigation((state) => ({
+      ...state,
+      sessions: state.sessions.map((session) =>
+        session.id === id ? update(session) : session,
+      ),
+    }));
+  };
+
+  const connect = async (
+    request: ConnectionRequest,
+    grid: GridDimensions,
+  ): Promise<void> => {
+    if (!isTauri() || connectionAttempt.current) return;
+    const attempt = { openOnConnect: true };
+    connectionAttempt.current = attempt;
+    setConnecting(true);
+    setNavigation((state) => ({ ...state, error: null }));
+    let connectedAt: number | null = null;
+    let id: number | null = null;
+    let initialState: SessionUiState = {
+      ...initialSessionState,
+      status: "connecting",
+    };
+    try {
+      const events = new Channel<SessionEvent>();
+      events.onmessage = (event) => {
+        if (event.type === "status" && event.status === "connected")
+          connectedAt ??= performance.now();
+        const sessionId = id;
+        if (sessionId === null) {
+          initialState = reduceSessionEvent(initialState, event);
+          return;
+        }
+        if (event.type === "status" && event.status === "disconnected") {
+          setNavigation((state) => {
+            const ended = state.sessions.find(
+              (session) => session.id === sessionId,
+            );
+            const remaining = state.sessions.filter(
+              (session) => session.id !== sessionId,
+            );
+            return {
+              ...state,
+              sessions: remaining,
+              screen:
+                state.screen === sessionId
+                  ? remaining.length
+                    ? "sessions"
+                    : "connect"
+                  : state.screen,
+              error:
+                state.screen === sessionId || state.screen === "sessions"
+                  ? (ended?.state.error ?? state.error)
+                  : state.error,
+            };
+          });
+          return;
+        }
+        updateSession(sessionId, (session) => ({
+          ...session,
+          connectedAt,
+          state: reduceSessionEvent(session.state, event),
+        }));
+      };
+      const destination = "profile" in request ? request.profile : request;
+      const sessionId =
+        "profile" in request
+          ? await invoke<number>("session_connect_profile", {
+              profileId: request.profile.id,
+              secret: request.secret,
+              grid,
+              events,
+            })
+          : await invoke<number>("session_connect", {
+              options: { ...request, ...grid },
+              events,
+            });
+      if (initialState.status === "disconnected") {
+        setNavigation((state) => ({ ...state, error: initialState.error }));
+        return;
+      }
+      const session: LiveSession = {
+        id: sessionId,
+        host: destination.host,
+        port: destination.port,
+        username: destination.username,
+        state: initialState,
+        connectedAt,
+        viewMode: defaultView,
+      };
+      id = sessionId;
+      const openOnConnect = attempt.openOnConnect;
+      setNavigation((state) => ({
+        ...state,
+        sessions: [...state.sessions, session],
+        screen: openOnConnect ? sessionId : state.screen,
+      }));
+    } catch (error) {
+      setNavigation((state) => ({ ...state, error: String(error) }));
+    } finally {
+      connectionAttempt.current = null;
+      setConnecting(false);
+    }
+  };
+
+  const disconnect = (sessionId: number): void => {
+    void invoke("session_disconnect", { sessionId }).catch((error) =>
+      setNavigation((state) => ({ ...state, error: String(error) })),
+    );
+  };
+
+  return {
+    screen,
+    sessions,
+    error,
+    current,
+    connecting,
+    hasActiveSession,
+    openSessions,
+    navigate,
+    updateSession,
+    connect,
+    disconnect,
+    minimize,
+  };
+}

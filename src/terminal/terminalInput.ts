@@ -101,6 +101,16 @@ export function makeKeyInput(
   };
 }
 
+export function isPlainEnter({ code, modifiers }: KeyInput): boolean {
+  return (
+    code.kind === "enter" &&
+    !modifiers.shift &&
+    !modifiers.control &&
+    !modifiers.alt &&
+    !modifiers.meta
+  );
+}
+
 export function makeCharacterInput(
   character: string,
   modifiers: Partial<KeyModifiers> = {},

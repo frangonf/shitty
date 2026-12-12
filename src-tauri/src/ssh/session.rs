@@ -423,6 +423,7 @@ async fn run_connected(
     send_status(events, SessionStatus::Connected).await?;
 
     let mut exit_status = None;
+    let mut pending = None;
     loop {
         tokio::select! {
             changed = cancel.changed() => {
@@ -430,10 +431,10 @@ async fn run_connected(
                     break;
                 }
             }
-            message = channel.wait() => {
+            message = channel.wait(), if pending.is_none() => {
                 match message {
                     Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        terminal.feed(data).await.map_err(display_error)?;
+                        pending = Some(data);
                     }
                     Some(ChannelMsg::ExitStatus { exit_status: status }) => {
                         exit_status = Some(status);
@@ -443,8 +444,8 @@ async fn run_connected(
                     _ => {}
                 }
             }
-            event = terminal.next_event() => {
-                let Some(event) = event else { break };
+            event = terminal.next_event_or_feed(&mut pending) => {
+                let Some(event) = event.map_err(display_error)? else { continue };
                 match event {
                     TerminalEvent::FrameReady => send_event(events, SessionEvent::FrameReady).await?,
                     TerminalEvent::ShittyUiRevision => send_event(events, SessionEvent::UiRevision).await?,

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { splitCommandAtCursor } from "./semanticSnapshot";
 
 export type ComposerPhase = "idle" | "editing" | "running";
@@ -29,6 +30,26 @@ export function ComposerBar({
   onRun,
   onStop,
 }: ComposerBarProps) {
+  const caret = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const cursor = caret.current;
+    const line = cursor?.parentElement;
+    if (!cursor || !line) return;
+    const reveal = () => {
+      const bounds = line.getBoundingClientRect();
+      const position = cursor.getBoundingClientRect();
+      if (position.right > bounds.right)
+        line.scrollLeft += position.right - bounds.right;
+      else if (position.left < bounds.left)
+        line.scrollLeft -= bounds.left - position.left;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(line);
+    return () => observer.disconnect();
+  }, [phase, command, cursorOffset]);
+
   if (phase === "running") {
     return (
       <div
@@ -89,14 +110,17 @@ export function ComposerBar({
             ❯
           </span>
           {phase === "editing" ? (
-            <code className="terminal-font min-w-0 flex-1 truncate text-sm text-zinc-100">
-              <span data-composer-before-cursor>{beforeCursor}</span>
+            <code className="terminal-font min-w-0 flex-1 overflow-hidden text-sm whitespace-pre text-zinc-100">
+              <span data-composer-before-cursor>
+                {beforeCursor.replaceAll("\n", "↵")}
+              </span>
               <span
+                ref={caret}
                 aria-hidden="true"
                 className="inline-block h-[1.05em] w-0.5 translate-y-[0.15em] bg-amber-300 motion-safe:animate-pulse"
               />
               <span className="text-zinc-500">
-                {afterCursor}
+                {afterCursor.replaceAll("\n", "↵")}
                 {command === "" ? "type to run…" : ""}
               </span>
             </code>
