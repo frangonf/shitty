@@ -33,11 +33,17 @@ export function ResultActions({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {open ? "Less" : "More"}
+        {open
+          ? "Close details"
+          : share && copy
+            ? "Lines & sharing"
+            : share
+              ? "Sharing"
+              : "Lines & links"}
       </button>
       {open && (
         <section
-          aria-label="Result actions"
+          aria-label="Result details"
           className="grid w-full min-w-0 gap-2 py-2 text-sm text-zinc-300"
         >
           {copy && item.output.length > 0 && (

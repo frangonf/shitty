@@ -19,7 +19,7 @@ export function readAnchor(node: HTMLElement): Anchor | null {
   const visible = line && line.getBoundingClientRect().top <= top ? line : null;
   return {
     id: Number(item.dataset.feedItem),
-    line: visible ? low : null,
+    line: visible ? Number(visible.dataset.outputLine) : null,
     offset: (visible ?? item).getBoundingClientRect().top - top,
   };
 }

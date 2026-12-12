@@ -81,6 +81,26 @@ lines and 1,048,576 UTF-16 code units of output. Across the view allow
 and directories each allow 65,536 units. Producers may truncate earlier
 and must indicate truncated commands or output.
 
+## Choose the live view
+
+The [headless selector](../src/shittyui/core/liveSurface.ts) combines a
+validated feed with the terminal modes from the same attachment. Ordinary
+VT bytes go to the host's terminal emulator. Feed events remain semantic.
+
+| Evidence in ShittyUI mode                                             | Presentation                                                                                              |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Alternate screen or mouse tracking active                             | Full HTML grid with the host's terminal input routing, even if an old prompt is still visible in the feed |
+| Active integration with exactly one live editing command at the tail  | Shell-owned prompt and conversation, including a multiline editing buffer                                 |
+| Active integration with one running tail on the primary screen        | Full HTML grid in that command's card                                                                     |
+| Missing, stale, ambiguous or unavailable integration, or no live tail | Full HTML grid as soon as a decoded screen is available                                                   |
+
+Keep the current screen rigid, including blank cells and rows above a hidden
+or moving cursor. The host can replace a screen at any redraw. Resize the PTY
+and let the program repaint. Keep completed logical output available for reflow.
+Pass a null feed during recovery. A screen switch changes presentation only.
+Use a process event or the integrated shell lifecycle to end a command.
+Never infer that from a keystroke, the program's name or displayed text.
+
 ## Check another implementation
 
 Validate each data structure against the JSON Schemas. Apply the semantic

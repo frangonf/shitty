@@ -14,7 +14,10 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
   isTauri: vi.fn(() => true),
 }));
-vi.mock("./terminal/TerminalView", () => ({ TerminalView: () => null }));
+vi.mock("./terminal/TerminalView", () => ({
+  TerminalView: ({ htmlGrid }: { htmlGrid?: object }) =>
+    htmlGrid ? <div data-html-screen /> : null,
+}));
 vi.mock("./terminal/ConversationFeed", () => ({
   ConversationFeed: () => null,
 }));
@@ -671,7 +674,7 @@ it("waits for authentication before accepting input or timing out the integratio
   );
 });
 
-it("routes modified Enter through the workspace and reflects shell fallback", async () => {
+it("routes modified Enter and keeps a live HTML screen if the shell feed disappears", async () => {
   vi.useFakeTimers();
   vi.spyOn(snapshots, "decodeSnapshot").mockReturnValue(
     snapshots.demoSnapshot(),
@@ -754,9 +757,16 @@ it("routes modified Enter through the workspace and reflects shell fallback", as
   };
   act(() => events.onmessage({ type: "shittyUiAvailable", available: false }));
   expect(host.querySelector('header [aria-pressed="true"]')?.textContent).toBe(
-    "Terminal",
+    "ShittyUI",
   );
+  expect(host.querySelector("[data-html-screen]")).not.toBeNull();
   expect(host.querySelector('[aria-label="Command composer"]')).toBeNull();
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>('header [aria-pressed="false"]')!
+      .click(),
+  );
+  expect(host.querySelector("[data-html-screen]")).toBeNull();
 });
 
 it("keeps the web preview independent of native IPC", async () => {

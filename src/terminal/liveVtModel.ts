@@ -106,7 +106,7 @@ function visualCells(snapshot: Snapshot, row: number): VisualCell[] {
   return cells;
 }
 
-function groupedRuns(cells: VisualCell[]): LiveVtRun[] {
+export function groupedRuns(cells: readonly LiveVtRun[]): LiveVtRun[] {
   const runs: LiveVtRun[] = [];
   for (const cell of cells) {
     const previous = runs.at(-1);

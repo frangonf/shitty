@@ -57,6 +57,7 @@ import {
 import { resolveTerminalViewport } from "./terminal/viewportLayout";
 import {
   isCommandItem,
+  liveSurface,
   runningCommandOwnsTerminal,
   type CommandItem,
   type ShittyUiSnapshot,
@@ -383,6 +384,10 @@ function TerminalWorkspace({
   onHostKeyDecision,
 }: TerminalWorkspaceProps) {
   const viewMode = liveSession?.viewMode ?? defaultView;
+  const legacyLiveLayout = useMemo(
+    () => getRendererFlag("legacyLiveLayout"),
+    [],
+  );
 
   const sessionId = liveSession?.id ?? null;
   const [preview, setPreview] = useState(false);
@@ -487,15 +492,22 @@ function TerminalWorkspace({
   }, [integrationActive, connectedAt]);
   const integrationTimedOut = !integrationActive && integrationWaitElapsed;
 
-  const modeDisabled = !presentsShittyUiFeed(
+  const feedAvailable = presentsShittyUiFeed(
     "blocks",
     alternateScreen,
     !!host.readFeed && !feedFailed && uiSnapshot?.integration !== "unavailable",
     integrationTimedOut,
   );
-  const feedPresented = viewMode === "blocks" && !modeDisabled;
-  const presentedViewMode = feedPresented ? "blocks" : "terminal";
-  const appendOnlyInput = runningCommandOwnsTerminal(uiSnapshot);
+  const surface = liveSurface(feedAvailable ? uiSnapshot : null, snapshot);
+  const modeDisabled = !feedAvailable && (legacyLiveLayout || !snapshot);
+  const showingShittyUi = viewMode === "blocks" && !modeDisabled;
+  const feedPresented =
+    showingShittyUi &&
+    feedAvailable &&
+    (legacyLiveLayout || surface !== "grid");
+  const htmlScreen = showingShittyUi && !feedPresented;
+  const presentedViewMode = showingShittyUi ? "blocks" : "terminal";
+  const appendOnlyInput = htmlScreen || runningCommandOwnsTerminal(uiSnapshot);
   const {
     terminalInput,
     feed,
@@ -833,15 +845,15 @@ function TerminalWorkspace({
                 aria-label={
                   modeDisabled
                     ? "Terminal"
-                    : feedPresented
+                    : showingShittyUi
                       ? "ShittyUI, switch to Terminal"
                       : "Terminal, switch to ShittyUI"
                 }
                 onClick={() =>
-                  setViewMode(feedPresented ? "terminal" : "blocks")
+                  setViewMode(showingShittyUi ? "terminal" : "blocks")
                 }
               >
-                {feedPresented ? "ShittyUI" : "Terminal"}
+                {showingShittyUi ? "ShittyUI" : "Terminal"}
               </button>
               <div className="hidden sm:block">
                 <TerminalModeToggle
@@ -869,6 +881,7 @@ function TerminalWorkspace({
       <div className="relative flex min-h-0 flex-1 flex-col overflow-clip group-has-[[data-saved-servers]]:hidden">
         <TerminalView
           snapshot={snapshot}
+          htmlGrid={htmlScreen ? gridDimensions : null}
           inactive={hasSession && (!inputReady || feedPresented)}
           eInk={eInk}
           onGridSize={onGridSize}
@@ -906,7 +919,7 @@ function TerminalWorkspace({
               ref={feed}
               snapshot={uiSnapshot}
               eInk={eInk}
-              liveVtFrame={liveVtFrame}
+              liveVtFrame={feedPresented ? liveVtFrame : null}
               cellWidth={gridDimensions.cellWidth}
               cellHeight={gridDimensions.cellHeight}
               rendererMetrics={rendererMetrics}

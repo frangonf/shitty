@@ -254,7 +254,7 @@ describe("live VT HTML surface", () => {
     expect(onFocusInput).not.toHaveBeenCalled();
   });
 
-  it("refuses to render alternate-screen state as HTML", () => {
+  it("leaves alternate screens to the full grid outside the command card", () => {
     const snapshot = loadPiSnapshot();
     Object.defineProperty(snapshot, "altScreen", { value: true });
 

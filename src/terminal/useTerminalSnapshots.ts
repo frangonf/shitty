@@ -66,6 +66,8 @@ export function useTerminalSnapshots(
         if (!decoded) {
           if (!history.snapshot || retrying)
             throw new Error("Missing or stale feed history");
+          // Keep the retained history, but hide any stale composer until resync.
+          setFeedFailed(true);
           feed.request();
           return;
         }

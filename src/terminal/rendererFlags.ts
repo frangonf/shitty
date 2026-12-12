@@ -26,6 +26,10 @@ export const RENDERER_FLAGS = {
     queryParam: "legacyCursorlessGrid",
     localStorageKey: "shitty:renderer:legacyCursorlessGrid",
   },
+  legacyLiveLayout: {
+    queryParam: "legacyLiveLayout",
+    localStorageKey: "shitty:renderer:legacyLiveLayout",
+  },
   eInk: {
     localStorageKey: "shitty:renderer:eInk",
   },
