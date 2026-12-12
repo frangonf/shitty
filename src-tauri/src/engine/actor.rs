@@ -411,7 +411,7 @@ fn run(
                     }
                 }
                 if notify_frame(
-                    engine.render_hold_started().is_none() && frame_waiters.is_empty(),
+                    engine.frame_available() && frame_waiters.is_empty(),
                     &events,
                     &mut frame_notified,
                 )
@@ -547,7 +547,7 @@ fn run(
                 break;
             }
         }
-        if engine.render_hold_started().is_none()
+        if engine.frame_available()
             && let Some(last_waiter) = frame_waiters.pop()
         {
             let result = engine
