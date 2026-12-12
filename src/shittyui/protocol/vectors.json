@@ -1,0 +1,296 @@
+{
+  "offers": [
+    [
+      true,
+      {
+        "versions": [1, 2],
+        "features": ["updates", "copy", "unknown"]
+      }
+    ],
+    [
+      true,
+      {
+        "versions": [2],
+        "features": []
+      }
+    ],
+    [
+      false,
+      {
+        "versions": [1, 1],
+        "features": []
+      }
+    ],
+    [
+      false,
+      {
+        "versions": [1],
+        "features": ["copy", "copy"]
+      }
+    ],
+    [
+      false,
+      {
+        "versions": [1],
+        "features": [],
+        "admin": true
+      }
+    ]
+  ],
+  "valid": [
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "snapshot",
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": [
+          {
+            "kind": "shellOutput",
+            "id": 9,
+            "output": ["welcome"],
+            "outputTruncated": false
+          }
+        ]
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "end",
+      "revision": 0,
+      "reason": "disconnected"
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "snapshot",
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": [
+          {
+            "kind": "command",
+            "phase": "completed",
+            "id": 1,
+            "cursorOffset": null,
+            "workingDirectory": "~/projects/world-clock",
+            "commandTruncated": true,
+            "outputTruncated": true,
+            "command": "git status --short",
+            "output": [" M src/clock.ts", " M test/clock.test.ts"],
+            "exitStatus": null,
+            "durationMs": 42
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "execute",
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": []
+      }
+    },
+    {
+      "session": " ",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "snapshot",
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": []
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 2,
+      "type": "snapshot",
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": []
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "snapshot",
+      "feed": {
+        "version": 2,
+        "revision": 1,
+        "integration": "active",
+        "items": [],
+        "retained": [1, 1]
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "update",
+      "baseRevision": 0,
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": []
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "snapshot",
+      "feed": {
+        "version": 3,
+        "revision": 0,
+        "integration": "active",
+        "items": []
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "snapshot",
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": [
+          {
+            "kind": "shellOutput",
+            "id": 0,
+            "output": ["welcome"],
+            "outputTruncated": false
+          }
+        ]
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "end",
+      "revision": 4,
+      "reason": "confirmed"
+    }
+  ],
+  "runtimeInvalid": [
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "snapshot",
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": [
+          {
+            "kind": "shellOutput",
+            "id": 9,
+            "output": ["welcome"],
+            "outputTruncated": false
+          },
+          {
+            "kind": "shellOutput",
+            "id": 9,
+            "output": ["welcome"],
+            "outputTruncated": false
+          }
+        ]
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "snapshot",
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": [
+          {
+            "kind": "command",
+            "phase": "running",
+            "id": 2,
+            "cursorOffset": null,
+            "workingDirectory": "~/projects/world-clock",
+            "commandTruncated": false,
+            "outputTruncated": false,
+            "command": "pnpm test",
+            "output": ["Running test/clock.test.ts …"],
+            "exitStatus": null
+          },
+          {
+            "kind": "shellOutput",
+            "id": 9,
+            "output": ["welcome"],
+            "outputTruncated": false
+          }
+        ]
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "snapshot",
+      "feed": {
+        "version": 2,
+        "revision": 0,
+        "integration": "active",
+        "items": [
+          {
+            "kind": "command",
+            "phase": "completed",
+            "id": 1,
+            "cursorOffset": 1,
+            "workingDirectory": "~/projects/world-clock",
+            "commandTruncated": false,
+            "outputTruncated": false,
+            "command": "git status --short",
+            "output": [" M src/clock.ts", " M test/clock.test.ts"],
+            "exitStatus": 0,
+            "durationMs": 42
+          }
+        ]
+      }
+    },
+    {
+      "session": "world-clock",
+      "epoch": "run-1",
+      "version": 1,
+      "type": "update",
+      "baseRevision": 1,
+      "feed": {
+        "version": 2,
+        "revision": 1,
+        "integration": "active",
+        "items": [],
+        "retained": [1, 1]
+      }
+    }
+  ]
+}
