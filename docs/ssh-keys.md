@@ -149,3 +149,18 @@ Use **Copy public key** or **Share** to transfer the public OpenSSH line.
 Older imports can lack this metadata. A key referenced by a saved server
 must be removed from that profile before deletion. Local deletion does not
 revoke remote access. Physical acceptance remains pending.
+
+## Installing from a password connection
+
+On Android, unlock Saved servers, connect with a password, then choose
+**Settings → Install public key**. Check the user, host and fingerprint.
+Confirming sends the public line on a separate SSH channel. The server
+needs a POSIX-compatible login shell, standard Unix utilities and a writable
+home. This updates the owner's permissions on `.ssh` and `authorized_keys`
+to 700 and 600. Installation refuses symlinks, shared files and foreign owners.
+It preserves prior entries and skips keys already present with restrictions.
+
+A second SSH connection checks the same host key and attempts key login.
+A failure can leave a public key installed. Review the server before retrying.
+No profile changes automatically. Once verified, edit the saved profile to
+select the key. Keep independent recovery access.

@@ -884,6 +884,18 @@ function TerminalWorkspace({
           session={
             liveSession
               ? {
+                  install:
+                    inputReady &&
+                    liveSession.passwordLogin &&
+                    /Android/i.test(navigator.userAgent)
+                      ? {
+                          sessionId: liveSession.id,
+                          destination:
+                            liveSession.username +
+                            "@" +
+                            sessionHeaderLabel(liveSession),
+                        }
+                      : undefined,
                   status: session.status,
                   host: sessionHeaderLabel(liveSession),
                   mode: presentedViewMode,

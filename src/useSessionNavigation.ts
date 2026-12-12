@@ -19,6 +19,7 @@ export interface LiveSession {
   host: string;
   port: number;
   username: string;
+  passwordLogin: boolean;
   connectedAt: number | null;
   memory: FeedMemory;
   unread: boolean;
@@ -167,6 +168,7 @@ export function useSessionNavigation(defaultView: TerminalViewMode) {
         host: destination.host,
         port: destination.port,
         username: destination.username,
+        passwordLogin: destination.authentication.type === "password",
         state: initialState,
         memory: new FeedMemory(),
         unread: false,

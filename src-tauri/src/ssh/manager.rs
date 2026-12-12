@@ -25,6 +25,7 @@ const MAX_SCROLL_DELTA: u32 = 10_000;
 #[derive(Debug, Clone)]
 struct SessionEntry {
     terminal: TerminalHandle,
+    connected: Arc<std::sync::OnceLock<super::session::ConnectedHost>>,
     cancel: watch::Sender<bool>,
     host_key_decision: Arc<tokio::sync::Mutex<Option<oneshot::Sender<bool>>>>,
 }
@@ -124,10 +125,12 @@ impl SessionManager {
         let (cancel, cancel_receiver) = watch::channel(false);
         let host_key_decision = Arc::new(tokio::sync::Mutex::new(None));
         let session_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let connected = Arc::new(std::sync::OnceLock::new());
         self.sessions.lock().await.insert(
             session_id,
             SessionEntry {
                 terminal: terminal_handle,
+                connected: connected.clone(),
                 cancel,
                 host_key_decision: Arc::clone(&host_key_decision),
             },
@@ -147,14 +150,28 @@ impl SessionManager {
                 broker,
                 session_events,
                 cancel_receiver,
-                integration_token,
-                authentication,
+                super::session::Launch {
+                    token: integration_token,
+                    authentication,
+                    connected,
+                },
             )
             .await;
             prompt_task.abort();
             sessions.lock().await.remove(&session_id);
         });
         Ok((session_id, event_receiver))
+    }
+
+    pub(crate) async fn connected(
+        &self,
+        id: u64,
+    ) -> Result<Arc<std::sync::OnceLock<super::session::ConnectedHost>>, String> {
+        let entry = self.entry(id).await.map_err(|_| "Connection ended.")?;
+        if *entry.cancel.borrow() || entry.connected.get().is_none() {
+            return Err("Session unavailable.".into());
+        }
+        Ok(entry.connected)
     }
 
     pub async fn frame(&self, session_id: u64) -> Result<Vec<u8>, ManagerError> {

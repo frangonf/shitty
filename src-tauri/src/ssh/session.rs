@@ -210,7 +210,8 @@ impl std::fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
-struct ClientHandler {
+pub(crate) struct ClientHandler {
+    observed: Arc<std::sync::OnceLock<String>>,
     host: String,
     port: u16,
     broker: HostKeyBroker,
@@ -226,11 +227,38 @@ impl client::Handler for ClientHandler {
         let public_key = server_key.public_key();
         let algorithm = public_key.algorithm().to_string();
         let fingerprint = public_key.fingerprint(Default::default()).to_string();
+        let _ = self.observed.set(fingerprint.clone());
         Ok(self
             .broker
             .verify(&self.host, self.port, &algorithm, &fingerprint)
             .await)
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct ConnectedHost {
+    pub client: std::sync::Weak<client::Handle<ClientHandler>>,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub fingerprint: String,
+    pub password_login: bool,
+}
+
+impl ConnectedHost {
+    pub async fn channel(&self) -> Result<russh::Channel<client::Msg>, String> {
+        let client = self.client.upgrade().ok_or("Connection ended.")?;
+        tokio::time::timeout(Duration::from_secs(12), client.channel_open_session())
+            .await
+            .map_err(|_| "Channel open timed out.")?
+            .map_err(|_| "Could not open a channel.".into())
+    }
+}
+
+pub(crate) struct Launch {
+    pub token: String,
+    pub authentication: Option<DeferredAuthentication>,
+    pub connected: Arc<std::sync::OnceLock<ConnectedHost>>,
 }
 
 pub(crate) async fn run_session(
@@ -239,8 +267,7 @@ pub(crate) async fn run_session(
     broker: HostKeyBroker,
     events: mpsc::Sender<SessionEvent>,
     mut cancel: watch::Receiver<bool>,
-    integration_token: String,
-    authentication: Option<DeferredAuthentication>,
+    launch: Launch,
 ) -> Result<(), SessionError> {
     let result = run_connected(
         &mut options,
@@ -248,8 +275,7 @@ pub(crate) async fn run_session(
         broker,
         &events,
         &mut cancel,
-        &integration_token,
-        authentication,
+        launch,
     )
     .await;
     if let Err(error) = &result {
@@ -274,8 +300,7 @@ async fn run_connected(
     broker: HostKeyBroker,
     events: &mpsc::Sender<SessionEvent>,
     cancel: &mut watch::Receiver<bool>,
-    integration_token: &str,
-    authentication: Option<DeferredAuthentication>,
+    launch: Launch,
 ) -> Result<(), SessionError> {
     options.validate()?;
     send_status(events, SessionStatus::Connecting).await?;
@@ -285,7 +310,9 @@ async fn run_connected(
         nodelay: true,
         ..<_>::default()
     };
+    let observed = Arc::new(std::sync::OnceLock::new());
     let handler = ClientHandler {
+        observed: observed.clone(),
         host: options.host.clone(),
         port: options.port,
         broker,
@@ -309,7 +336,7 @@ async fn run_connected(
 
     send_status(events, SessionStatus::Authenticating).await?;
     // Resolve device credentials only after the host key has been accepted.
-    if let Some(authentication) = authentication {
+    if let Some(authentication) = launch.authentication {
         options.authentication = tokio::select! {
             result = authentication => result.map_err(SessionError::new)?,
             _ = cancellation(cancel) => return Err(SessionError::new("SSH authentication cancelled")),
@@ -353,6 +380,7 @@ async fn run_connected(
         } => result?,
         _ = cancellation(cancel) => return Err(SessionError::new("SSH authentication cancelled")),
     };
+    let password_login = matches!(options.authentication, Authentication::Password { .. });
     options.authentication.zeroize();
     if !authentication.success() {
         return Err(SessionError::new("SSH authentication failed"));
@@ -401,10 +429,7 @@ async fn run_connected(
         .map_err(display_error)?;
     if launch_zsh {
         channel
-            .exec(
-                shell_start_wants_reply(),
-                zsh_launch_command(integration_token),
-            )
+            .exec(shell_start_wants_reply(), zsh_launch_command(&launch.token))
             .await
             .map_err(display_error)?;
     } else {
@@ -420,6 +445,18 @@ async fn run_connected(
         },
     )
     .await?;
+    let client = Arc::new(client);
+    let _ = launch.connected.set(ConnectedHost {
+        client: Arc::downgrade(&client),
+        host: options.host.clone(),
+        port: options.port,
+        username: options.username.clone(),
+        fingerprint: observed
+            .get()
+            .cloned()
+            .ok_or_else(|| SessionError::new("Missing verified host key"))?,
+        password_login,
+    });
     send_status(events, SessionStatus::Connected).await?;
 
     let mut exit_status = None;
