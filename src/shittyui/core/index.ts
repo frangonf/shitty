@@ -5,4 +5,5 @@ export * from "./outputReferences";
 export * from "./events";
 export * from "./replay";
 export * from "./recording";
+export * from "./taskFeed";
 export * from "./liveSurface";

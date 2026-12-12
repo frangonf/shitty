@@ -101,6 +101,25 @@ Pass a null feed during recovery. A screen switch changes presentation only.
 Use a process event or the integrated shell lifecycle to end a command.
 Never infer that from a keystroke, the program's name or displayed text.
 
+## Adapt an explicit task
+
+`mise run build:shittyui` writes a private ESM module and license into
+`target/shittyui/`. The embedding host supplies React and installs the
+exported `readerStyles` inside the reader's shadow root. For one serial
+queue of host-owned tasks, use a fresh `TaskFeed` per session and epoch.
+
+1. Call `start(command, directory)` when the host launches a task. Keep
+   the last item's ID and render the returned snapshot.
+2. Call `finish(id, result)` exactly once with the host's captured output,
+   duration and exit or signal. Use `{ error }` for a launch failure.
+3. Render the new snapshot. The adapter retains up to 32 jobs, 400 lines per
+   job and 65,536 UTF-16 units per stream. It marks discarded output. Separate
+   stderr follows stdout and cannot establish interleaving. For a merged PTY
+   pass its logical output as stdout and leave stderr empty.
+
+Keep terminal frames on the grid path. A job name alone cannot authorize
+command reuse. This adapter does not launch commands or survive a host restart.
+
 ## Check another implementation
 
 Validate each data structure against the JSON Schemas. Apply the semantic

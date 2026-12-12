@@ -355,6 +355,10 @@ mise run test:rust
 description = "Build the React frontend"
 run = "pnpm build:web"
 
+[tasks."build:shittyui"]
+description = "Build the private ShittyUI embedding module with React supplied by its host"
+run = "node scripts/build-shittyui.ts"
+
 [tasks."build:rust"]
 description = "Build the Rust/Tauri desktop binary"
 run = "cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked"

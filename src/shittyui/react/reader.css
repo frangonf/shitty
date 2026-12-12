@@ -1,0 +1,21 @@
+@import "tailwindcss" source(none);
+@import "./theme.css";
+@source "./ShittyUi.tsx";
+@source "./History.tsx";
+@source "./ResultActions.tsx";
+
+:host {
+  display: block;
+  position: relative;
+  min-height: 0;
+  isolation: isolate;
+}
+
+[data-shittyui] {
+  --tw-border-style: solid;
+  background-color: var(--color-zinc-950);
+}
+
+button:enabled {
+  cursor: pointer;
+}
