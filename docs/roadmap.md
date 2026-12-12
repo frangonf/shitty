@@ -2,6 +2,13 @@
 
 **Updated:** 2026-12-12
 
+## December review
+
+Follow the [review plan](review.md). Ordinary SSH starts the account shell
+in Terminal. The conversation, its view controls and zsh startup below are
+an opt-in experiment. Use [the independent reader](shittyui-extraction.md)
+first. Treat the ShittyUI sections as design goals and preview behavior.
+
 ## Development sequence
 
 Physical acceptance is postponed. Track implementation, automated verification
@@ -16,7 +23,7 @@ for review against their immediate parents.
 6. Offer a separate structured Pi workspace. Generic terminal rendering stays independent.
 7. Run the existing physical acceptance journeys together and record results.
 
-The product hypothesis is **ShittyUI**: a mobile VT-to-UI translation layer.
+The separate presentation hypothesis is **ShittyUI**: a mobile VT-to-UI translation layer.
 Reliable touch and Gboard input combine with reflowable linear output and live
 HTML terminal regions that keep coordinates for cursor-addressed state even when
 the cursor is hidden, so primary-screen shell work and interactive
@@ -40,8 +47,8 @@ remaining proving slice:
    - tap-to-focus Gboard with drag/tap separation;
    - Ghostty-owned touch and wheel scrollback;
    - rigid alternate-screen applications.
-2. **Zsh-first shell semantics**
-   - a guarded MVP policy that launches integrated zsh from the first prompt
+2. **Opt-in zsh integration**
+   - a preview build that launches integrated zsh from the first prompt
      when available, regardless of the configured login shell, with untouched
      login-shell fallback;
    - byte-transparent OSC 133 observation scoped to the session integration
@@ -50,7 +57,7 @@ remaining proving slice:
      session-tagged markers;
    - the existing Bash integration retained but inactive until shell selection
      or automatic configuration becomes an explicit product feature.
-3. **ShittyUI conversation workspace**
+3. **ShittyUI conversation workspace in preview builds**
    - bounded editing, running, completed and shell-output state extracted in
      Rust through Ghostty grid references and semantic selection;
    - one full-height, reflowable React conversation with a shell-owned composer
@@ -60,14 +67,14 @@ remaining proving slice:
    - rigid Canvas presentation retained only for Terminal mode,
      alternate-screen applications and compatibility fallback.
 4. **Mobile presentation controls**
-   - explicit ShittyUI/Terminal selection with a header-only swipe shortcut
+   - in preview builds, explicit ShittyUI/Terminal selection with a header-only swipe shortcut
      and scrollable key-row settings;
    - a connected top bar that defaults visible in portrait and hidden in
      landscape, with separate persisted orientation preferences;
    - automatic rigid terminal presentation for alternate-screen applications;
    - Android edge-to-edge layout with a native [status bar and keyboard policy](learnings/android-ime.md);
-   - Terminal as the initial view, with a saved **Default view** preference.
-5. **Live primary-screen VT blocks and final MVP proof**
+   - Terminal by default. Only preview builds expose **Default view**.
+5. **Live primary-screen VT blocks in the optional preview**
    - render a running primary-screen application as a live HTML surface inside
      its stable ShittyUI block, keeping coordinates for cursor-addressed state
      and reflowing a cursor-hidden frame one line per terminal row;

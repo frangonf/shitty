@@ -1,5 +1,7 @@
 # Try ShittyUI outside the SSH client
 
+See the [test matrix](review.md) for the default SSH build and optional integrations.
+
 Start with `mise run install` in this checkout, then run `mise run dev:reader`.
 Open [the example](http://127.0.0.1:1422/) on the same machine. For a remote
 checkout, forward that port over SSH. The preview listens on loopback.

@@ -2,7 +2,9 @@
 
 ![shitty app icon](src-tauri/icons/128x128.png)
 
-A hybrid SSH terminal: Rust core, Warp-style blocks, webbish UI
+A mobile SSH terminal with a Rust core and a React frontend.
+See the [review plan](docs/review.md) for the frozen test build, optional
+ShittyUI reader and pending device checks.
 
 > [!WARNING]
 > Full vibe-coded slop with high-level supervision and human QA, made to explore tauri mobile dev, libghostty and vt shenanigans. Provided as-is, not for production, breaking changes, shitty-experiment.
