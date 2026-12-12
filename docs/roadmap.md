@@ -140,6 +140,38 @@ failure stops recovery. A quick connection or manually entered credential
 requires connecting again. No outgoing keystrokes are replayed. The app
 does not store a terminal transcript or an automatic startup connection.
 
+## Mosh roaming (experimental)
+
+Expand **Session · ordinary SSH**, enable **Mosh roaming** and connect
+with either a quick login or a saved server. SSH remains the default.
+The remote login needs [mosh-server](https://mosh.org/) on its non-interactive
+PATH, a UTF-8 locale and UDP ports 60000–61000 reachable on the same host.
+
+The app verifies the SSH host and authenticates as usual. Rust runs
+`mosh-server new`, reads the one-time key and port from that channel, closes
+SSH and starts encrypted UDP to the same IP address using
+[mosh-rs](https://docs.rs/mosh-rs/). The key stays in the native process.
+The app waits for an authenticated screen update before showing a live
+session. If startup fails, check the server and firewall or choose SSH.
+
+Mosh keeps the live shell across short outages and client network changes.
+After five seconds without replies or acknowledgements, the app pauses new
+typing and shows a waiting message. Input already submitted can still arrive
+on recovery. Send at most 16 KiB per paste. The client ends the connection
+if outstanding input exceeds 64 KiB. **Disconnect** requests server shutdown.
+After process death, use a named zmx session for work that needs reattachment.
+
+Mosh synchronizes the visible screen. It uses Terminal with local prediction
+disabled. Color and input modes depend on the protocol's intermediate VT
+screen. Use SSH for ShittyUI, zmx attachment, Pi or installing public keys.
+
+Run the optional stock server tests on a machine with `mosh-server` installed
+and a UTF-8 locale. They use loopback and a disposable shell.
+
+```sh
+mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib stock_mosh -- --ignored
+```
+
 ## Pi over SSH
 
 Open **Settings → Pi coding agent**, optionally choose a remote project
@@ -187,5 +219,5 @@ restores the session count.
   process death. Verify that only the explicitly named workspace ends.
 - Try both Pi modes, including a real model turn, a question, a diff, Stop,
   session switching and background status. Check notification denial too.
-
-The stack uses SSH transport. Mosh roaming remains a separate investigation.
+- Switch a live Mosh session between Wi-Fi and mobile data, verify recovery
+  and input after rotation, then disconnect. Also try a UDP-blocked network.

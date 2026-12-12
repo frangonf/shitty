@@ -17,12 +17,15 @@ import {
 } from "./sessionState";
 import type { TerminalViewMode } from "./terminal/terminalViewMode";
 
+export type Transport = "ssh" | "mosh";
+
 export type ConnectionRequest = (
   ConnectOptions | { profile: SavedServer; secret: string | null }
-) & { workspace?: string };
+) & { workspace?: string; transport?: Transport };
 
 export interface LiveSession {
   workspace: string | null;
+  transport: Transport;
   id: number;
   host: string;
   port: number;
@@ -117,7 +120,8 @@ export function useSessionNavigation(
   ): Promise<void> => {
     if (!isTauri() || connectionAttempt.current) return;
     setRetry(null);
-    const workspace = request.workspace || null;
+    const transport = request.transport ?? "ssh";
+    const workspace = transport === "ssh" ? request.workspace || null : null;
     const profile =
       "profile" in request && request.secret === null ? request.profile : null;
     const attempt = { openOnConnect: true };
@@ -211,6 +215,7 @@ export function useSessionNavigation(
         "profile" in request
           ? await invoke<number>("session_connect_profile", {
               workspace,
+              transport,
               profileId: request.profile.id,
               secret: request.secret,
               grid,
@@ -218,6 +223,7 @@ export function useSessionNavigation(
             })
           : await invoke<number>("session_connect", {
               workspace,
+              transport,
               options: { ...request, ...grid },
               events,
             });
@@ -229,6 +235,7 @@ export function useSessionNavigation(
       const session: LiveSession = {
         id: sessionId,
         workspace,
+        transport,
         host: destination.host,
         port: destination.port,
         username: destination.username,
@@ -237,7 +244,7 @@ export function useSessionNavigation(
         memory: new FeedMemory(),
         unread: false,
         connectedAt,
-        viewMode: defaultView,
+        viewMode: transport === "mosh" ? "terminal" : defaultView,
       };
       id = sessionId;
       const openOnConnect = attempt.openOnConnect;

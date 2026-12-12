@@ -1,9 +1,10 @@
 //! Exercise the real SSH client, channel routing and key verification without
-//! running commands, touching a user account or contacting an external host.
+//! touching a user account or contacting an external host. Only the opt-in
+//! Mosh test launches an external process on loopback.
 use super::*;
 use crate::ssh::{
     known_hosts::KnownHosts,
-    session::{Authentication, ConnectOptions, SessionEvent, SessionStatus},
+    session::{Authentication, ConnectOptions, SessionEvent, SessionStatus, Transport},
 };
 use russh::{
     Channel, ChannelId, Pty,
@@ -17,6 +18,7 @@ fn fixture(seed: u8) -> PrivateKey {
 }
 
 struct Peer {
+    bootstrap: Option<Vec<u8>>,
     expected: PublicKey,
     installed: Arc<AtomicBool>,
     terminal: Option<ChannelId>,
@@ -77,6 +79,16 @@ impl server::Handler for Peer {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if let Some(output) = self.bootstrap.take() {
+            assert!(self.terminal.is_none());
+            assert_eq!(data, b"exec mosh-server new -s -c 256 -l LANG=C.UTF-8");
+            session.channel_success(channel)?;
+            for part in output.chunks(7) {
+                session.data(channel, part.to_vec())?;
+            }
+            session.exit_status_request(channel, 0)?;
+            return session.close(channel);
+        }
         if Some(channel) == self.terminal {
             assert_eq!(data, b"exec zmx attach dev");
             return session.channel_success(channel);
@@ -136,6 +148,7 @@ async fn exercise_channels(key: PrivateKey) {
                 ..Default::default()
             };
             let peer = Peer {
+                bootstrap: None,
                 expected: expected.clone(),
                 installed: installed.clone(),
                 terminal: None,
@@ -149,41 +162,11 @@ async fn exercise_channels(key: PrivateKey) {
         }
     });
     let manager = SessionManager::new(KnownHosts::default(), None);
-    let options = ConnectOptions {
-        host: "127.0.0.1".into(),
-        port,
-        username: "fixture".into(),
-        authentication: Authentication::Password {
-            password: "test-only".into(),
-        },
-        cols: 80,
-        rows: 24,
-        cell_width: 8,
-        cell_height: 16,
-    };
     let (id, mut events) = manager
-        .connect_workspace(options, None, Some("dev".into()))
+        .connect_workspace(options(port), None, Some("dev".into()), Transport::Ssh)
         .await
         .unwrap();
-    loop {
-        match events.recv().await.unwrap() {
-            SessionEvent::HostKeyPrompt { fingerprint, .. } => {
-                assert_eq!(
-                    fingerprint,
-                    fixture(42)
-                        .public_key()
-                        .fingerprint(Default::default())
-                        .to_string()
-                );
-                manager.decide_host_key(id, true).await.unwrap();
-            }
-            SessionEvent::Status {
-                status: SessionStatus::Connected,
-            } => break,
-            SessionEvent::Error { message } => panic!("{message}"),
-            _ => {}
-        }
-    }
+    await_connected(&manager, id, &mut events).await;
     let info = manager.connected(id).await.unwrap();
     let host = info.get().unwrap();
     assert!(host.password_login);
@@ -207,4 +190,207 @@ async fn exercise_channels(key: PrivateKey) {
         }
     }
     panic!("missing disconnection event")
+}
+
+fn options(port: u16) -> ConnectOptions {
+    ConnectOptions {
+        host: "127.0.0.1".into(),
+        port,
+        username: "fixture".into(),
+        authentication: Authentication::Password {
+            password: "test-only".into(),
+        },
+        cols: 80,
+        rows: 24,
+        cell_width: 8,
+        cell_height: 16,
+    }
+}
+
+async fn await_connected(
+    manager: &SessionManager,
+    id: u64,
+    events: &mut tokio::sync::mpsc::Receiver<SessionEvent>,
+) {
+    let mut verified = false;
+    loop {
+        match events.recv().await.unwrap() {
+            SessionEvent::HostKeyPrompt { fingerprint, .. } => {
+                assert_eq!(
+                    fingerprint,
+                    fixture(42)
+                        .public_key()
+                        .fingerprint(Default::default())
+                        .to_string()
+                );
+                verified = true;
+                manager.decide_host_key(id, true).await.unwrap();
+            }
+            SessionEvent::Status {
+                status: SessionStatus::Connected,
+            } => break,
+            SessionEvent::Error { message } => panic!("{message}"),
+            _ => {}
+        }
+    }
+
+    assert!(verified);
+}
+#[tokio::test]
+async fn refuses_mosh_with_a_workspace_before_connecting() {
+    let manager = SessionManager::new(KnownHosts::default(), None);
+    let error = manager
+        .connect_workspace(options(22), None, Some("demo".into()), Transport::Mosh)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("zmx"));
+}
+
+// A loopback relay lets the test interrupt UDP in both directions while
+// leaving the server process, session key and remote shell untouched.
+async fn relay_mosh(stdout: &mut [u8], paused: Arc<AtomicBool>) {
+    use std::net::{Ipv4Addr, SocketAddrV4};
+    use tokio::net::UdpSocket;
+    let marker = b"MOSH CONNECT ";
+    let offset = stdout
+        .windows(marker.len())
+        .position(|s| s == marker)
+        .unwrap()
+        + marker.len();
+    let port = &mut stdout[offset..offset + 5];
+    let server = SocketAddrV4::new(
+        Ipv4Addr::LOCALHOST,
+        std::str::from_utf8(port).unwrap().parse().unwrap(),
+    );
+    for candidate in (60000..=61000).rev() {
+        let Ok(socket) = UdpSocket::bind((Ipv4Addr::LOCALHOST, candidate)).await else {
+            continue;
+        };
+        port.copy_from_slice(candidate.to_string().as_bytes());
+        tokio::spawn(async move {
+            let mut datagram = [0; 4096];
+            let mut client = None;
+            while let Ok((size, source)) = socket.recv_from(&mut datagram).await {
+                if paused.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let target = if source == std::net::SocketAddr::V4(server) {
+                    let Some(addr) = client else { continue };
+                    addr
+                } else {
+                    client = Some(source);
+                    server.into()
+                };
+                socket.send_to(&datagram[..size], target).await.unwrap();
+            }
+        });
+        return;
+    }
+    panic!("no available UDP test port")
+}
+
+#[tokio::test]
+#[ignore = "requires stock mosh-server on PATH and a UTF-8 locale"]
+async fn stock_mosh_through_verified_ssh_and_ghostty() {
+    use crate::engine::snapshot::Snapshot;
+    use std::process::{Command, Stdio};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let paused = Arc::new(AtomicBool::new(false));
+    let relay_paused = paused.clone();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let config = server::Config {
+            keys: vec![fixture(42)],
+            ..Default::default()
+        };
+        let mut output = Command::new("mosh-server")
+            .args([
+                "new",
+                "-s",
+                "-c",
+                "256",
+                "-l",
+                "LANG=C.UTF-8",
+                "--",
+                "/bin/sh",
+                "-c",
+                r#"echo READY; read -r line; echo "reply-$line"; read -r more"#,
+            ])
+            .env("SSH_CONNECTION", "127.0.0.1 55555 127.0.0.1 22")
+            .env("LANG", "C.UTF-8")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        relay_mosh(&mut output.stdout, relay_paused).await;
+        let peer = Peer {
+            bootstrap: Some(output.stdout),
+            expected: fixture(31).public_key().clone(),
+            installed: Arc::new(AtomicBool::new(false)),
+            terminal: None,
+            agent: None,
+        };
+        let session = server::run_stream(Arc::new(config), stream, peer)
+            .await
+            .unwrap();
+        let _ = session.await;
+    });
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let manager = SessionManager::new(KnownHosts::default(), None);
+        let (id, mut events) = manager
+            .connect_workspace(options(port), None, None, Transport::Mosh)
+            .await
+            .unwrap();
+        await_connected(&manager, id, &mut events).await;
+        server.await.unwrap();
+        assert!(manager.connected(id).await.is_err());
+        assert!(manager.paste(id, "x".repeat(16385)).await.is_err());
+        let mut interrupted = false;
+        let mut recovered = false;
+        loop {
+            match events.recv().await.unwrap() {
+                SessionEvent::FrameReady => {
+                    let frame = Snapshot::decode(&manager.frame(id).await.unwrap()).unwrap();
+                    let text: String = frame
+                        .cells
+                        .iter()
+                        .filter_map(|cell| char::from_u32(cell.cp))
+                        .collect();
+                    assert!(!text.contains("MOSH CONNECT"));
+                    if !interrupted && text.contains("READY") {
+                        paused.store(true, Ordering::SeqCst);
+                        interrupted = true;
+                    } else if recovered && text.contains("reply-app") {
+                        break;
+                    }
+                }
+                SessionEvent::MoshRoaming { waiting: true } => {
+                    assert!(paused.swap(false, Ordering::SeqCst));
+                }
+                SessionEvent::MoshRoaming { waiting: false } => {
+                    assert!(interrupted);
+                    recovered = true;
+                    manager.text(id, "app\r".into()).await.unwrap();
+                }
+                SessionEvent::Error { message } => panic!("{message}"),
+                _ => {}
+            }
+        }
+        manager.disconnect(id).await.unwrap();
+        while let Some(event) = events.recv().await {
+            if matches!(
+                event,
+                SessionEvent::Status {
+                    status: SessionStatus::Disconnected
+                }
+            ) {
+                return;
+            }
+        }
+        panic!("no disconnect");
+    })
+    .await
+    .expect("Mosh integration deadline");
 }

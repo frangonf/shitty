@@ -11,6 +11,16 @@ use crate::engine::actor::{TerminalActor, TerminalEvent};
 use crate::engine::snapshot::MAX_DIM;
 use crate::ssh::known_hosts::HostKeyBroker;
 
+mod mosh;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Transport {
+    #[default]
+    Ssh,
+    Mosh,
+}
+
 const MAX_HOST_BYTES: usize = 1024;
 const MAX_USERNAME_BYTES: usize = 256;
 const MAX_PASSWORD_BYTES: usize = 64 * 1024;
@@ -165,6 +175,9 @@ pub enum SessionEvent {
     Status {
         status: SessionStatus,
     },
+    MoshRoaming {
+        waiting: bool,
+    },
     FrameReady,
     UiRevision,
     ShittyUiAvailable {
@@ -258,6 +271,7 @@ impl ConnectedHost {
 }
 
 pub(crate) struct Launch {
+    pub transport: Transport,
     pub workspace: Option<String>,
     pub token: String,
     pub authentication: Option<DeferredAuthentication>,
@@ -330,6 +344,7 @@ async fn run_connected(
             .map_err(display_error)?,
         _ = cancellation(cancel) => return Err(SessionError::new("SSH connection cancelled")),
     };
+    let peer = stream.peer_addr().map_err(display_error)?.ip();
     let mut client = tokio::select! {
         result = client::connect_stream(Arc::new(config), stream, handler) => {
             result.map_err(display_error)?
@@ -387,6 +402,10 @@ async fn run_connected(
     options.authentication.zeroize();
     if !authentication.success() {
         return Err(SessionError::new("SSH authentication failed"));
+    }
+
+    if launch.transport == Transport::Mosh {
+        return mosh::run(client, peer, options, terminal, events, cancel).await;
     }
 
     let zsh_available = if LAUNCH_ZSH_FOR_SHITTY_UI && launch.workspace.is_none() {
@@ -505,8 +524,6 @@ async fn run_connected(
             event = terminal.next_event_or_feed(&mut pending) => {
                 let Some(event) = event.map_err(display_error)? else { continue };
                 match event {
-                    TerminalEvent::FrameReady => send_event(events, SessionEvent::FrameReady).await?,
-                    TerminalEvent::ShittyUiRevision => send_event(events, SessionEvent::UiRevision).await?,
                     TerminalEvent::TransportWrite(bytes) => {
                         channel.data(bytes.as_slice()).await.map_err(display_error)?;
                     }
@@ -518,17 +535,7 @@ async fn run_connected(
                             pixel_height,
                         ).await.map_err(display_error)?;
                     }
-                    TerminalEvent::Bell => send_event(events, SessionEvent::Bell).await?,
-                    TerminalEvent::Title(title) => send_event(events, SessionEvent::Title { title }).await?,
-                    TerminalEvent::WorkingDirectory(path) => {
-                        send_event(events, SessionEvent::WorkingDirectory { path }).await?;
-                    }
-                    TerminalEvent::LongCommandFinished => {
-                        send_event(events, SessionEvent::LongCommandFinished).await?;
-                    }
-                    TerminalEvent::ClipboardDenied => {
-                        send_event(events, SessionEvent::ClipboardDenied).await?;
-                    }
+                    event => forward_event(events, event).await?,
                 }
             }
         }
@@ -546,6 +553,31 @@ async fn run_connected(
     let _ = client
         .disconnect(Disconnect::ByApplication, "", "English")
         .await;
+    Ok(())
+}
+
+async fn forward_event(
+    events: &mpsc::Sender<SessionEvent>,
+    event: TerminalEvent,
+) -> Result<(), SessionError> {
+    match event {
+        TerminalEvent::FrameReady => send_event(events, SessionEvent::FrameReady).await?,
+        TerminalEvent::ShittyUiRevision => send_event(events, SessionEvent::UiRevision).await?,
+        TerminalEvent::Bell => send_event(events, SessionEvent::Bell).await?,
+        TerminalEvent::Title(title) => send_event(events, SessionEvent::Title { title }).await?,
+        TerminalEvent::WorkingDirectory(path) => {
+            send_event(events, SessionEvent::WorkingDirectory { path }).await?;
+        }
+        TerminalEvent::LongCommandFinished => {
+            send_event(events, SessionEvent::LongCommandFinished).await?;
+        }
+        TerminalEvent::ClipboardDenied => {
+            send_event(events, SessionEvent::ClipboardDenied).await?;
+        }
+        TerminalEvent::TransportWrite(_) | TerminalEvent::WindowChange { .. } => {
+            unreachable!("transport handles I/O")
+        }
+    }
     Ok(())
 }
 

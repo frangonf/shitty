@@ -183,9 +183,41 @@ it("opts into E-ink from Settings and remembers the choice on restart", async ()
   expect(documentUsesEInk()).toBe(false);
 });
 
-it.each([false, true])(
-  "connects by profile ID without a saved secret (persistent %s)",
-  async (persistent) => {
+function chooseMosh() {
+  const choice = host.querySelector<HTMLInputElement>(
+    "details input[type=checkbox]",
+  )!;
+  act(() => choice.click());
+  expect(host.querySelector('[aria-label="Remote workspace"]')).toBeNull();
+}
+it("keeps Mosh in Terminal, hides SSH-only tools and pauses input during roaming", async () => {
+  chooseMosh();
+  await connect();
+  const args = vi
+    .mocked(invoke)
+    .mock.calls.find(([cmd]) => cmd === "session_connect")![1] as {
+    events: { onmessage: (e: SessionEvent) => void };
+  };
+  expect(args).toMatchObject({ transport: "mosh", workspace: null });
+  expect(host.querySelector("header")?.textContent).toContain("Mosh");
+  act(() =>
+    args.events.onmessage({ type: "shittyUiAvailable", available: false }),
+  );
+  const input = () =>
+    host.querySelector<HTMLTextAreaElement>('[aria-label="Terminal input"]')!;
+  act(() => args.events.onmessage({ type: "moshRoaming", waiting: true }));
+  expect(host.textContent).toContain("Waiting for Mosh");
+  expect(input().disabled).toBe(true);
+  act(() => args.events.onmessage({ type: "moshRoaming", waiting: false }));
+  expect(input().disabled).toBe(false);
+  act(() => settings().click());
+  expect(host.textContent).not.toContain("Start remote Pi");
+  expect(host.textContent).toContain("Disconnect");
+});
+it.each(["ssh", "zmx", "mosh"])(
+  "connects by profile ID without a saved secret (%s)",
+  async (mode) => {
+    const persistent = mode === "zmx";
     const fallback = vi.mocked(invoke).getMockImplementation()!;
     const profiles = [
       {
@@ -222,6 +254,7 @@ it.each([false, true])(
         button.getAttribute("aria-label") === "Connect to Home workstation",
     );
     expect(savedServer).toBeDefined();
+    if (mode === "mosh") chooseMosh();
     if (persistent) {
       vi.useFakeTimers();
       const field = host.querySelector<HTMLInputElement>(
@@ -245,6 +278,7 @@ it.each([false, true])(
     ).toMatchObject({
       profileId: profiles[0]!.id,
       workspace: persistent ? "dev" : null,
+      transport: mode === "mosh" ? "mosh" : "ssh",
       secret: null,
     });
     expect(invoke).not.toHaveBeenCalledWith(
