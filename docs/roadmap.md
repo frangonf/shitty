@@ -1,11 +1,20 @@
 # Product roadmap
 
-**Updated:** 2026-11-24
+**Updated:** 2026-12-12
 
-shitty is not trying to differentiate itself through another SSH connection
-stack. The secure `russh` session implemented in M1 is sufficient to support
-product work. Changes are limited to regressions, security fixes and the narrow
-saved-server/key-management exception below.
+## Development sequence
+
+Physical acceptance is postponed. Track implementation, automated verification
+and device acceptance separately for each delivery. Keep dependent PRs open
+for review against their immediate parents.
+
+1. Exercise multi-frame VT replay, measure serialization and enforce per-frame scheduling.
+2. Use measured costs to guide history updates and rendering work.
+3. Build ShittyUI 2.0 with reading anchors, search, pins and shell-owned editing.
+4. Complete native key generation, management and confirmed provisioning.
+5. Offer optional remote persistence and reconnect alongside ordinary SSH.
+6. Offer a separate structured Pi workspace. Generic terminal rendering stays independent.
+7. Run the existing physical acceptance journeys together and record results.
 
 The product hypothesis is **ShittyUI**: a mobile VT-to-UI translation layer.
 Reliable touch and Gboard input combine with reflowable linear output and live
@@ -87,21 +96,12 @@ Open and switch between independent connections from **Sessions** while the app
 runs. Android can minimize the app and show an active-session notification.
 Connections end when the app process exits.
 
-## Deferred
+## Scope
 
-Beyond that exception, do not expand SSH connection features, authentication
-methods or transport integration until the ShittyUI mobile experience is proven.
-The existing SSH path receives correctness and security fixes.
-
-Broader SSH product work resumes with the later transport phase, alongside mosh.
-That phase may include reconnection behavior, persistent zmx session UX,
-additional credential integrations and transport selection.
-Native agent semantics, Kitty images and broader Android
-keyboard compatibility are also post-MVP. zmx remains documented as the local
-PTY and VT-probing tool used during Pi research, not an MVP product dependency.
-The MVP renders regular-mode Pi generically from decoded VT state inside one
-running block; parsing Pi JSON/RPC into native message and tool objects is not
-required.
+The new delivery sequence brings persistence and structured agent work forward.
+The original MVP checklist continues to describe the generic terminal path.
+Keep optional features explicit. Never infer agent events from terminal text.
+Kitty images and additional shells remain outside the stack.
 
 ## Scroll ownership
 

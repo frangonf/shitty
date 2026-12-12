@@ -1,5 +1,6 @@
+import { framePull } from "./framePull";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { SessionUiState } from "../sessionState";
 import {
   decodeShittyUiSnapshot,
@@ -24,23 +25,58 @@ export function useTerminalSnapshots(
   const [liveVtFrame, setLiveVtFrame] = useState<LiveVtFrame | null>(null);
   const needsModels =
     requestLiveFrame && runningCommandOwnsTerminal(uiSnapshot);
-  const wantModels = useRef(false);
-  const activeWorkspace = useRef(false);
   const uiSnapshotRef = useRef<ShittyUiSnapshot | null>(null);
-  const wantedFrame = useRef(0);
   const pulledFrame = useRef(0);
-  const framePulling = useRef(false);
-  const wantedUiRevision = useRef(0);
-  const pulledUiRevision = useRef(0);
-  const uiPulling = useRef(false);
+  const gridPull = useRef<ReturnType<typeof framePull> | null>(null);
+  const feedPull = useRef<ReturnType<typeof framePull> | null>(null);
   const [rendererMetrics] = useState(() => new RendererMetrics());
+  const receiveFrame = useEffectEvent(
+    (bytes: ArrayBuffer, revision: number) => {
+      const skipped = skippedFrameCount(pulledFrame.current, revision);
+      if (skipped) rendererMetrics.frameSkipped(skipped);
+      const decoded = rendererMetrics.measure("decode", () =>
+        decodeSnapshot(bytes),
+      );
+      rendererMetrics.frameReceived(decoded.sequence);
+      setLiveVtFrame(
+        needsModels && !decoded.altScreen
+          ? deriveFrame(decoded, rendererMetrics)
+          : null,
+      );
+      setSnapshot(decoded);
+      pulledFrame.current = revision;
+    },
+  );
+  const currentRevision = useEffectEvent(() => session.frameRevision);
   useEffect(() => {
-    activeWorkspace.current = true;
+    if (sessionId === null) return;
+    let active = true;
+    const fail = (reason: unknown) => setActionError(String(reason));
+    const grid = framePull(async () => {
+      const revision = currentRevision();
+      const bytes = await invoke<ArrayBuffer>("session_frame", { sessionId });
+      if (active) receiveFrame(bytes, revision);
+    }, fail);
+    const feed = framePull(async () => {
+      const value = await invoke<unknown>("session_ui_snapshot", { sessionId });
+      if (!active) return;
+      const decoded = decodeShittyUiSnapshot(value);
+      uiSnapshotRef.current = decoded;
+      setUiSnapshot(decoded);
+    }, fail);
+    gridPull.current = grid;
+    feedPull.current = feed;
     return () => {
-      activeWorkspace.current = false;
+      active = false;
+      grid.close();
+      feed.close();
     };
-  }, []);
-
+  }, [sessionId, setActionError]);
+  useEffect(
+    () => gridPull.current?.request(),
+    [session.frameRevision, needsModels, sessionId],
+  );
+  useEffect(() => feedPull.current?.request(), [session.uiRevision, sessionId]);
   useEffect(() => {
     if (sessionId !== null) return;
     let active = true;
@@ -56,93 +92,6 @@ export function useTerminalSnapshots(
       active = false;
     };
   }, [sessionId]);
-  useEffect(() => {
-    // A view change can require a live frame even when the PTY is idle.
-    wantModels.current = needsModels;
-    wantedFrame.current = session.frameRevision;
-    if (sessionId === null || framePulling.current) return;
-    requestAnimationFrame(() => {
-      if (!activeWorkspace.current || framePulling.current) return;
-      framePulling.current = true;
-      const pull = async (): Promise<void> => {
-        do {
-          const revision = wantedFrame.current;
-          try {
-            const bytes = await invoke<ArrayBuffer>("session_frame", {
-              sessionId,
-            });
-            if (!activeWorkspace.current) return;
-            const skipped = skippedFrameCount(pulledFrame.current, revision);
-            if (skipped > 0) rendererMetrics.frameSkipped(skipped);
-            const decoded = rendererMetrics.measure("decode", () =>
-              decodeSnapshot(bytes),
-            );
-            rendererMetrics.frameReceived(decoded.sequence);
-            setLiveVtFrame(
-              wantModels.current && !decoded.altScreen
-                ? deriveFrame(decoded, rendererMetrics)
-                : null,
-            );
-            setSnapshot(decoded);
-            pulledFrame.current = revision;
-          } catch (error) {
-            if (activeWorkspace.current) {
-              setActionError(String(error));
-            }
-            return;
-          }
-        } while (
-          pulledFrame.current < wantedFrame.current &&
-          activeWorkspace.current
-        );
-      };
-      void pull().finally(() => {
-        framePulling.current = false;
-      });
-    });
-  }, [
-    needsModels,
-    rendererMetrics,
-    session.frameRevision,
-    sessionId,
-    setActionError,
-  ]);
-
-  useEffect(() => {
-    wantedUiRevision.current = session.uiRevision;
-    if (sessionId === null || uiPulling.current) return;
-    requestAnimationFrame(() => {
-      if (!activeWorkspace.current || uiPulling.current) return;
-      uiPulling.current = true;
-      const pull = async (): Promise<void> => {
-        do {
-          const revision = wantedUiRevision.current;
-          try {
-            const value = await invoke<unknown>("session_ui_snapshot", {
-              sessionId,
-            });
-            if (!activeWorkspace.current) return;
-            const decoded = decodeShittyUiSnapshot(value);
-            uiSnapshotRef.current = decoded;
-            setUiSnapshot(decoded);
-            pulledUiRevision.current = revision;
-          } catch (error) {
-            if (activeWorkspace.current) {
-              setActionError(String(error));
-            }
-            return;
-          }
-        } while (
-          pulledUiRevision.current < wantedUiRevision.current &&
-          activeWorkspace.current
-        );
-      };
-      void pull().finally(() => {
-        uiPulling.current = false;
-      });
-    });
-  }, [session.uiRevision, sessionId, setActionError]);
-
   return {
     snapshot,
     uiSnapshot,
