@@ -1,4 +1,4 @@
-import type { FeedItem } from "./semanticSnapshot";
+import type { FeedItem } from "./semanticSnapshot.js";
 
 export type ReadingMode = "following" | "inspecting" | "selecting";
 export interface Anchor {

@@ -1,4 +1,4 @@
-import { liveEditingItem, type ShittyUiSnapshot } from "../shittyui/core";
+import { liveEditingItem, type ShittyUiSnapshot } from "@shittyui/core";
 import { makeKeyInput, type KeyInput } from "./terminalInput";
 
 /**

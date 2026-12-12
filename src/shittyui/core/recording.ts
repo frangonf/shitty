@@ -3,9 +3,9 @@ import {
   FeedProtocolError,
   type FeedEvent,
   type FeedAgreement,
-} from "./events";
-import { FeedReader, MAX_RECORDING_EVENTS } from "./replay";
-import type { ShittyUiSnapshot } from "./semanticSnapshot";
+} from "./events.js";
+import { FeedReader, MAX_RECORDING_EVENTS } from "./replay.js";
+import type { ShittyUiSnapshot } from "./semanticSnapshot.js";
 
 export const MAX_RECORDING_LENGTH = 262144;
 

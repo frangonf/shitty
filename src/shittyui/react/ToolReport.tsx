@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ToolResult } from "../core";
+import type { ToolResult } from "@shittyui/core";
 import { JobReader } from "./JobReader";
 
 export function ToolReport({

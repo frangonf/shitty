@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { it, expect, vi } from "vitest";
 import { ShittyUi } from "./index";
-import { decodeShittyUiSnapshot } from "../core";
+import { decodeShittyUiSnapshot } from "@shittyui/core";
 import commands from "../fixtures/commands.json?raw";
 
 vi.mock("@tauri-apps/api/core", () => {

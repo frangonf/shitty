@@ -1,7 +1,11 @@
 // @vitest-environment node
 import Ajv from "ajv";
 import { describe, it, expect } from "vitest";
-import { decodeFeedEvent, decodeFeedOffer, FeedProtocolError } from "../core";
+import {
+  decodeFeedEvent,
+  decodeFeedOffer,
+  FeedProtocolError,
+} from "@shittyui/core";
 import eventSchema from "./event.schema.json?raw";
 import offerSchema from "./offer.schema.json?raw";
 import examples from "./vectors.json?raw";

@@ -1,5 +1,5 @@
 import type { IMarker, ITerminalAddon, Terminal } from "@xterm/xterm";
-import { TaskFeed, type FeedIdentity, type TaskResult } from "../core";
+import { TaskFeed, type FeedIdentity, type TaskResult } from "@shittyui/core";
 
 /** One addon per terminal attachment. The host supplies command boundaries and results. */
 export class TaskMarkers implements ITerminalAddon {

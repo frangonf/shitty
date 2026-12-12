@@ -1,4 +1,4 @@
-import type { TaskResult } from "../core";
+import type { TaskResult } from "@shittyui/core";
 import { projectScreen, screenText, type Screen } from "./screen";
 
 export type Key = {

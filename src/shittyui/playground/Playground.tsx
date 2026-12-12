@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ShittyUi } from "../react";
-import { MAX_RECORDING_LENGTH, parseRecording } from "../core";
+import { MAX_RECORDING_LENGTH, parseRecording } from "@shittyui/core";
 import example from "../protocol/recording.json?raw";
 import { inspect, observer } from "./inspection";
 

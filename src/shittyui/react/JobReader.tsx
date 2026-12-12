@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { jobLines, matchingLines, type JobOutput } from "../core";
+import { jobLines, matchingLines, type JobOutput } from "@shittyui/core";
 
 const pageSize = 100;
 

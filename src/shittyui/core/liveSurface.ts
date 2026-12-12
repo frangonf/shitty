@@ -1,4 +1,4 @@
-import type { ShittyUiSnapshot } from "./semanticSnapshot";
+import type { ShittyUiSnapshot } from "./semanticSnapshot.js";
 
 /**
  * The host supplies the latest validated feed and terminal modes for the same

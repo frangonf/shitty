@@ -1,4 +1,4 @@
-import { pairTool, type ToolStarted, type ToolResult } from "./shittyui/core";
+import { pairTool, type ToolStarted, type ToolResult } from "@shittyui/core";
 export type AgentEvent =
   | { kind: "text" | "user" | "error" | "closed"; text: string }
   | { kind: "running" | "idle" }

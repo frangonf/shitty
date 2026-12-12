@@ -5,12 +5,12 @@ import {
   type FeedIdentity,
   type FeedAgreement,
   type FeedEvent,
-} from "./events";
+} from "./events.js";
 import {
   historyCursor,
   mergeSemanticUpdate,
   type ShittyUiSnapshot,
-} from "./semanticSnapshot";
+} from "./semanticSnapshot.js";
 
 /** Native and embedded readers share the same frozen-history cursor and full refresh rule. */
 export class FeedHistory {

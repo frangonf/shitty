@@ -63,7 +63,7 @@ import {
   runningCommandOwnsTerminal,
   type CommandItem,
   type ShittyUiSnapshot,
-} from "./shittyui/core";
+} from "@shittyui/core";
 import {
   useSessionNavigation,
   type ConnectionRequest,

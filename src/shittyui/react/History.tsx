@@ -1,6 +1,6 @@
 import { useState, useMemo, useDeferredValue } from "react";
-import { historyMatches, type HistoryFilter } from "../core";
-import type { FeedItem } from "../core";
+import { historyMatches, type HistoryFilter } from "@shittyui/core";
+import type { FeedItem } from "@shittyui/core";
 
 export function History({
   initialFilter = "all",
