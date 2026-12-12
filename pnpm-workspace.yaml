@@ -1,5 +1,6 @@
 packages:
   - .
+  - src/shittyui/react
   - src/shittyui/core
 
 minimumReleaseAge: 1440

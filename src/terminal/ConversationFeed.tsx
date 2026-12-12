@@ -4,7 +4,7 @@ import {
   type ShittyUiHandle,
   type ShittyUiProps,
   type RunningSurface,
-} from "../shittyui/react";
+} from "@shittyui/react";
 import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
 import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
 import { ReflowedVtSurface } from "./ReflowedVtSurface";

@@ -126,6 +126,10 @@ export class Ci {
         "/app/src/shittyui/core/package.json",
         source.file("src/shittyui/core/package.json"),
       )
+      .withFile(
+        "/app/src/shittyui/react/package.json",
+        source.file("src/shittyui/react/package.json"),
+      )
       .withFile("/app/pnpm-lock.yaml", source.file("pnpm-lock.yaml"))
       .withFile("/app/pnpm-workspace.yaml", source.file("pnpm-workspace.yaml"))
       .withExec(["mise", "trust", "/app/mise.toml"])

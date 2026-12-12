@@ -40,6 +40,64 @@ assert.throws(()=>decodeShittyUiSnapshot({...commands,version:9876}));
 `;
     writeFileSync(join(cwd, "proof.mjs"), proof);
     execFileSync(process.execPath, ["proof.mjs"], { cwd, stdio: "inherit" });
+    const reader = resolve(
+      "target/shittyui-pack/shittyui-react-" + version + ".tgz",
+    );
+    const peers = [
+      "react",
+      "react-dom",
+      "@types/react",
+      "@types/react-dom",
+    ].map((name) => name + "@link:" + resolve("node_modules", name));
+    execFileSync(
+      "pnpm",
+      ["add", "--offline", "--ignore-scripts", reader, ...peers],
+      { cwd, stdio: "inherit" },
+    );
+    const reactProof = `
+import assert from "node:assert/strict";
+import {createElement as h} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
+import {ShittyUi,JobReader,ToolReport} from "@shittyui/react";
+import {readerStyles} from "@shittyui/react/styles";
+import {decodeShittyUiSnapshot} from "@shittyui/core";
+import commands from "@shittyui/core/fixtures/commands.json" with {type:"json"};
+const snapshot=decodeShittyUiSnapshot(commands);
+const html=renderToStaticMarkup(h("div",{},h(ShittyUi,{snapshot,theme:"light"}),h(ShittyUi,{snapshot,theme:"dark"})));
+assert.ok(html.includes('data-shittyui="light"')&&html.includes('data-shittyui="dark"'));
+assert.ok(html.includes("pnpm test"));
+assert.equal(typeof JobReader,"function");
+assert.equal(typeof ToolReport,"function");
+assert.ok(readerStyles.includes("data-shittyui")&&readerStyles.includes(".remote-jobs"));
+assert.ok(!readerStyles.includes("@source"));
+`;
+    writeFileSync(join(cwd, "reader.mjs"), reactProof);
+    execFileSync(process.execPath, ["reader.mjs"], { cwd, stdio: "inherit" });
+    writeFileSync(
+      join(cwd, "reader.tsx"),
+      `
+import { ShittyUi, type ShittyUiProps } from "@shittyui/react";
+import { readerStyles } from "@shittyui/react/styles";
+import type { ShittyUiSnapshot } from "@shittyui/core";
+export const Reader = (props: ShittyUiProps & {snapshot:ShittyUiSnapshot}) =>
+  <><style>{readerStyles}</style><ShittyUi {...props}/></>;
+`,
+    );
+    execFileSync(
+      "tsc",
+      [
+        "--noEmit",
+        "--strict",
+        "--target",
+        "es2022",
+        "--module",
+        "nodenext",
+        "--jsx",
+        "react-jsx",
+        "reader.tsx",
+      ],
+      { cwd, stdio: "inherit" },
+    );
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

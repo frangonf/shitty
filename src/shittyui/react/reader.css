@@ -4,6 +4,8 @@
 @source "./ShittyUi.tsx";
 @source "./History.tsx";
 @source "./ResultActions.tsx";
+@source "./JobReader.tsx";
+@source "./ToolReport.tsx";
 
 :host {
   display: block;
