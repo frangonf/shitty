@@ -150,14 +150,15 @@ does not store a terminal transcript or an automatic startup connection.
 ## Embedded NetBird on Android (experimental)
 
 [Join a NetBird network](netbird.md) from the connection screen and select
-**Use NetBird** per host. The app can reach an authorized peer by its
-overlay IPv4 address over SSH and Mosh. The first implementation keeps
-one identity in memory and uses the SDK's Android relay path.
+**Use NetBird** per host. Pick a peer by name or enter its overlay IPv4
+for SSH and Mosh. Android can remember one enrolled identity with device
+authentication and restore it on demand. The SDK uses its Android relay path.
 
 Physical acceptance remains open. Test a real setup key on a phone,
 switch between Wi-Fi and cellular during Mosh, and check reconnection
-after backgrounding. Evaluate device-backed identity storage, peer discovery
-and direct peer connections separately.
+after backgrounding. Verify an enrolled device can reconnect after process
+death and a revoked device cannot. Direct peer connections and SSO remain
+future work.
 
 ## Mosh roaming (experimental)
 

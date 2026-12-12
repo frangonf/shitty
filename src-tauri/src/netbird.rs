@@ -1,5 +1,6 @@
 //! An explicit scheme keeps saved profiles, bookmarks and known-host pins
 //! scoped to the peer route. Never resolve a NetBird address through system DNS.
+use crate::key_store::KeyStore;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -96,6 +97,110 @@ impl MoshRoute {
     }
 }
 
+// Only one lifecycle operation at a time, including the device prompt.
+static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+fn begin_change() -> Result<tokio::sync::MutexGuard<'static, ()>, String> {
+    CHANGING
+        .try_lock()
+        .map_err(|_| "NetBird is busy. Try again shortly.".into())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct PeerEntry {
+    pub name: String,
+    pub ip: Ipv4Addr,
+    pub status: String,
+}
+
+#[tauri::command]
+pub(crate) async fn netbird_peers() -> Result<Vec<PeerEntry>, String> {
+    #[cfg(any(target_os = "android", all(test, netbird_lab)))]
+    return tokio::task::spawn_blocking(native::peers)
+        .await
+        .map_err(|_| "Could not list peers.")?;
+    #[cfg(not(any(target_os = "android", all(test, netbird_lab))))]
+    Err("NetBird is unavailable.".into())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct VaultStatus {
+    available: bool,
+    saved: bool,
+}
+
+#[tauri::command]
+pub(crate) async fn netbird_vault_status(
+    store: tauri::State<'_, KeyStore>,
+) -> Result<VaultStatus, String> {
+    store.call("netbirdStatus", ()).await
+}
+
+#[tauri::command]
+pub(crate) async fn netbird_save(store: tauri::State<'_, KeyStore>) -> Result<(), String> {
+    let _guard = begin_change()?;
+    #[cfg(any(target_os = "android", all(test, netbird_lab)))]
+    {
+        #[derive(serde::Serialize)]
+        struct Save<'a> {
+            identity: &'a str,
+        }
+        let identity = tokio::task::spawn_blocking(native::identity)
+            .await
+            .map_err(|_| "Could not save NetBird.")??;
+        store
+            .call(
+                "netbirdSave",
+                Save {
+                    identity: &identity,
+                },
+            )
+            .await
+            .map_err(|_| "Identity not saved. You can try again while connected.".into())
+    }
+    #[cfg(not(any(target_os = "android", all(test, netbird_lab))))]
+    {
+        let _ = store;
+        Err("NetBird is unavailable.".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn netbird_reconnect(store: tauri::State<'_, KeyStore>) -> Result<(), String> {
+    let _guard = begin_change()?;
+    #[cfg(any(target_os = "android", all(test, netbird_lab)))]
+    {
+        if native::current() != 0 {
+            return Err("Already joined.".into());
+        }
+        // No command returns the unlocked identity to the WebView.
+        #[derive(serde::Deserialize, zeroize::ZeroizeOnDrop)]
+        struct Saved {
+            identity: String,
+        }
+        let saved: Saved = store
+            .call("netbirdUnlock", ())
+            .await
+            .map_err(|_| "Could not unlock this identity. Check the device screen lock.")?;
+        tokio::task::spawn_blocking(move || native::restore(&saved.identity))
+            .await
+            .map_err(|_| "Could not reconnect to NetBird.")?
+    }
+    #[cfg(not(any(target_os = "android", all(test, netbird_lab))))]
+    {
+        let _ = store;
+        Err("NetBird is unavailable.".into())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn netbird_forget(store: tauri::State<'_, KeyStore>) -> Result<(), String> {
+    let _guard = begin_change()?;
+    if netbird_status() != Some(false) {
+        return Err("Disconnect NetBird before forgetting this identity.".into());
+    }
+    store.call("netbirdForget", ()).await
+}
+
 #[tauri::command]
 pub(crate) fn netbird_status() -> Option<bool> {
     #[cfg(any(target_os = "android", all(test, netbird_lab)))]
@@ -107,6 +212,7 @@ pub(crate) fn netbird_status() -> Option<bool> {
 #[tauri::command]
 pub(crate) async fn netbird_join(management_url: String, setup_key: String) -> Result<(), String> {
     let key = zeroize::Zeroizing::new(setup_key);
+    let _guard = begin_change()?;
     if management_url.len() > 2048 || key.trim().is_empty() || key.len() > 1024 {
         return Err("Enter a management URL and setup key.".into());
     }
@@ -120,12 +226,26 @@ pub(crate) async fn netbird_join(management_url: String, setup_key: String) -> R
 
 #[tauri::command]
 pub(crate) async fn netbird_leave() -> Result<(), String> {
+    let _guard = begin_change()?;
     #[cfg(any(target_os = "android", all(test, netbird_lab)))]
     return tokio::task::spawn_blocking(native::leave)
         .await
         .map_err(|_| "Could not stop NetBird.")?;
     #[cfg(not(any(target_os = "android", all(test, netbird_lab))))]
     Err("NetBird is unavailable.".into())
+}
+
+#[cfg(all(test, netbird_lab))]
+pub(crate) async fn exercise_restore() {
+    let enrolled = native::current();
+    let identity = native::identity().unwrap();
+    assert!(!identity.contains("00000000-0000-4000-8000-000000000001"));
+    netbird_leave().await.unwrap();
+    assert!(netbird_peers().await.is_err());
+    native::restore(&identity).unwrap();
+    assert_ne!(native::current(), enrolled);
+    let restored = native::identity().unwrap();
+    assert!(*identity == *restored);
 }
 
 #[cfg(test)]

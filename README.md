@@ -35,8 +35,8 @@ You can switch between live SSH sessions, toggle **E-ink mode** or choose a
 [save server profiles on Android or server bookmarks on desktop and Android](docs/ssh-keys.md).
 ShittyUI supports history search, pins and result actions. Android also
 supports generating and installing public keys. You can
-[join NetBird inside the Android app](docs/netbird.md) and route individual
-SSH and Mosh connections to peers by IPv4. Choose a named zmx session for
+[join NetBird inside the Android app](docs/netbird.md), remember the device
+and select peers by name for SSH and Mosh. Choose a named zmx session for
 remote persistence, enable **Mosh roaming** for network changes during
 a live session, or open **Settings → Pi coding agent** over SSH for a separate
 structured Pi conversation. See the [roadmap](docs/roadmap.md) for remote
