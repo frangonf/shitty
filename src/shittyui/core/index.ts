@@ -2,3 +2,4 @@
 export * from "./semanticSnapshot";
 export * from "./feedMemory";
 export * from "./outputReferences";
+export * from "./events";
