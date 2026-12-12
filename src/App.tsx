@@ -237,6 +237,10 @@ function App() {
                       {number ? `${number} · ` : ""}
                       {session.state.title ? `${address} · ` : ""}
                       {status}
+                      {session.transport === "mosh" &&
+                        (session.state.moshWaiting
+                          ? " · Mosh waiting"
+                          : " · Mosh")}
                       {session.workspace ? " · " + session.workspace : ""}
                       {session.unread ? " · New output" : ""}
                     </span>
@@ -380,6 +384,8 @@ function TerminalWorkspace({
   const connectedAt = liveSession?.connectedAt;
   const session = liveSession?.state ?? initialSessionState;
   const [workspace, setWorkspace] = useState("");
+  const [mosh, setMosh] = useState(false);
+  const target = mosh ? { transport: "mosh" as const } : { workspace };
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [integrationWaitElapsed, setIntegrationWaitElapsed] = useState(false);
   const [layoutOrientation, setLayoutOrientation] = useState(
@@ -430,7 +436,8 @@ function TerminalWorkspace({
     );
   const hasSession = sessionId !== null;
   const connected = session.status === "connected";
-  const inputReady = connected && !session.hostKeyPrompt;
+  const inputReady =
+    connected && !session.hostKeyPrompt && !session.moshWaiting;
   const alternateScreen = snapshot?.altScreen === true;
   const selectedHeaderVisible = isHeaderVisible(
     layoutOrientation,
@@ -768,7 +775,9 @@ function TerminalWorkspace({
                   {sessionHeaderLabel(liveSession)}
                 </span>
                 <span className="block truncate text-xs font-normal text-zinc-400">
-                  {liveSession.username} · {session.status}
+                  {liveSession.username} ·{" "}
+                  {liveSession.transport === "mosh" && "Mosh · "}
+                  {session.status}
                 </span>
               </h1>
             ) : (
@@ -840,6 +849,14 @@ function TerminalWorkspace({
           onMouse={sendMouse}
           onScroll={scrollTerminal}
         />
+        {session.moshWaiting && (
+          <p
+            role="status"
+            className="absolute inset-x-0 top-0 z-10 bg-amber-950 p-2 text-center text-sm text-amber-100"
+          >
+            Waiting for Mosh server… Input paused.
+          </p>
+        )}
         {hasSession && !connected && (
           <p
             role="status"
@@ -932,32 +949,52 @@ function TerminalWorkspace({
         <>
           <details className="shrink-0 border-t border-zinc-800 px-3 py-1 text-sm">
             <summary className="py-2">
-              {workspace
-                ? "Persistent · " + workspace
-                : "Session · ordinary SSH"}
+              {mosh
+                ? "Session · Mosh"
+                : workspace
+                  ? "Persistent · " + workspace
+                  : "Session · ordinary SSH"}
             </summary>
-            <input
-              aria-label="Remote workspace"
-              placeholder="Optional zmx workspace name"
-              className="min-h-11 w-full rounded border border-zinc-700 px-3"
-              value={workspace}
-              maxLength={48}
-              onChange={(event) => setWorkspace(event.target.value)}
-            />
-            <p className="py-2 text-xs text-zinc-400">
-              Use the same name to reattach after closing the app. Requires
-              remote zmx. Uses Terminal. Saved logins can reconnect after
-              connection loss. Clear for ordinary SSH.
-            </p>
+            <label className="flex min-h-11 items-center gap-2">
+              <input
+                type="checkbox"
+                checked={mosh}
+                disabled={connecting}
+                onChange={(event) => setMosh(event.target.checked)}
+              />
+              Mosh roaming (experimental)
+            </label>
+            {mosh ? (
+              <p className="py-2 text-xs text-zinc-400">
+                Requires mosh-server and UDP ports 60000–61000. Terminal only.
+                Keeps a live session across network changes until the app exits.
+              </p>
+            ) : (
+              <>
+                <input
+                  aria-label="Remote workspace"
+                  placeholder="Optional zmx workspace name"
+                  className="min-h-11 w-full rounded border border-zinc-700 px-3"
+                  value={workspace}
+                  maxLength={48}
+                  onChange={(event) => setWorkspace(event.target.value)}
+                />
+                <p className="py-2 text-xs text-zinc-400">
+                  Use the same name to reattach after closing the app. Requires
+                  remote zmx. Uses Terminal. Saved logins can reconnect after
+                  connection loss. Clear for ordinary SSH.
+                </p>
+              </>
+            )}
           </details>
           <SavedServers
             takeStartupUnlock={takeStartupUnlock}
             disabled={settingsOpen || connecting}
             onConnect={(options) =>
-              onConnect({ ...options, workspace }, grid.current)
+              onConnect({ ...options, ...target }, grid.current)
             }
             onConnectProfile={(profile, secret) =>
-              onConnect({ profile, secret, workspace }, grid.current)
+              onConnect({ profile, secret, ...target }, grid.current)
             }
           />
         </>
@@ -974,14 +1011,16 @@ function TerminalWorkspace({
           session={
             liveSession
               ? {
-                  agent: inputReady
-                    ? {
-                        active: !!agent && agent.phase !== "closed",
-                        open: openAgent,
-                      }
-                    : undefined,
+                  agent:
+                    inputReady && liveSession.transport === "ssh"
+                      ? {
+                          active: !!agent && agent.phase !== "closed",
+                          open: openAgent,
+                        }
+                      : undefined,
                   install:
                     inputReady &&
+                    liveSession.transport === "ssh" &&
                     liveSession.passwordLogin &&
                     /Android/i.test(navigator.userAgent)
                       ? {

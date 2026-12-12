@@ -11,6 +11,7 @@ export interface HostKeyPrompt {
 
 export type SessionEvent =
   | { type: "status"; status: SessionStatus }
+  | { type: "moshRoaming"; waiting: boolean }
   | { type: "frameReady" }
   | { type: "uiRevision" }
   | { type: "shittyUiAvailable"; available: boolean }
@@ -24,6 +25,7 @@ export type SessionEvent =
 
 export interface SessionUiState {
   status: SessionStatus;
+  moshWaiting: boolean;
   frameRevision: number;
   uiRevision: number;
   title: string;
@@ -39,6 +41,7 @@ export interface SessionUiState {
 
 export const initialSessionState: SessionUiState = {
   status: "disconnected",
+  moshWaiting: false,
   frameRevision: 0,
   uiRevision: 0,
   title: "",
@@ -67,6 +70,8 @@ export function reduceSessionEvent(
         hostKeyPrompt:
           event.status === "connecting" ? null : state.hostKeyPrompt,
       };
+    case "moshRoaming":
+      return { ...state, moshWaiting: event.waiting };
     case "frameReady":
       return { ...state, frameRevision: state.frameRevision + 1 };
     case "uiRevision":

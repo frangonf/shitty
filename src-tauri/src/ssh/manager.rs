@@ -12,7 +12,7 @@ use crate::engine::snapshot::MAX_DIM;
 use crate::ssh::known_hosts::{HostKeyBroker, HostKeyPrompt, KnownHosts};
 use crate::ssh::session::{
     Authentication, ConnectOptions, DeferredAuthentication, SavedKeyUnlock, SessionError,
-    SessionEvent, run_session,
+    SessionEvent, Transport, run_session,
 };
 
 const SESSION_EVENT_CAPACITY: usize = 64;
@@ -24,10 +24,20 @@ const MAX_SCROLL_DELTA: u32 = 10_000;
 
 #[derive(Debug, Clone)]
 struct SessionEntry {
+    transport: Transport,
     terminal: TerminalHandle,
     connected: Arc<std::sync::OnceLock<super::session::ConnectedHost>>,
     cancel: watch::Sender<bool>,
     host_key_decision: Arc<tokio::sync::Mutex<Option<oneshot::Sender<bool>>>>,
+}
+
+impl SessionEntry {
+    fn check_input(&self, text: &str) -> Result<(), ManagerError> {
+        if self.transport == Transport::Mosh && text.len() > 16 * 1024 {
+            return Err(ManagerError::new("Send at most 16 KiB at a time in Mosh."));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,13 +93,15 @@ impl SessionManager {
         options: ConnectOptions,
         unlock: Option<SavedKeyUnlock>,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
-        self.connect_workspace(options, unlock, None).await
+        self.connect_workspace(options, unlock, None, Transport::Ssh)
+            .await
     }
     pub(crate) async fn connect_workspace(
         &self,
         mut options: ConnectOptions,
         unlock: Option<SavedKeyUnlock>,
         workspace: Option<String>,
+        transport: Transport,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
         let authentication = if matches!(options.authentication, Authentication::SavedKey { .. }) {
@@ -104,7 +116,7 @@ impl SessionManager {
         } else {
             None
         };
-        self.connect_deferred(options, authentication, workspace)
+        self.connect_deferred(options, authentication, workspace, transport)
             .await
     }
 
@@ -113,8 +125,12 @@ impl SessionManager {
         options: ConnectOptions,
         authentication: Option<DeferredAuthentication>,
         workspace: Option<String>,
+        transport: Transport,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
+        if transport == Transport::Mosh && workspace.is_some() {
+            return Err(ManagerError::new("Choose either Mosh or a zmx workspace."));
+        }
         if workspace
             .as_deref()
             .is_some_and(|name| !valid_workspace(name))
@@ -147,6 +163,7 @@ impl SessionManager {
         self.sessions.lock().await.insert(
             session_id,
             SessionEntry {
+                transport,
                 terminal: terminal_handle,
                 connected: connected.clone(),
                 cancel,
@@ -169,6 +186,7 @@ impl SessionManager {
                 session_events,
                 cancel_receiver,
                 super::session::Launch {
+                    transport,
                     workspace,
                     token: integration_token,
                     authentication,
@@ -237,24 +255,18 @@ impl SessionManager {
         if text.len() > MAX_TEXT_BYTES {
             return Err(ManagerError::new("text input is too large"));
         }
-        self.entry(session_id)
-            .await?
-            .terminal
-            .text(text)
-            .await
-            .map_err(Into::into)
+        let entry = self.entry(session_id).await?;
+        entry.check_input(&text)?;
+        entry.terminal.text(text).await.map_err(Into::into)
     }
 
     pub async fn paste(&self, session_id: u64, text: String) -> Result<(), ManagerError> {
         if text.len() > MAX_PASTE_BYTES {
             return Err(ManagerError::new("paste is too large"));
         }
-        self.entry(session_id)
-            .await?
-            .terminal
-            .paste(text)
-            .await
-            .map_err(Into::into)
+        let entry = self.entry(session_id).await?;
+        entry.check_input(&text)?;
+        entry.terminal.paste(text).await.map_err(Into::into)
     }
 
     pub async fn reuse_command(

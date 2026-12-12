@@ -66,6 +66,7 @@ fn demo_snapshot() -> tauri::ipc::Response {
 #[tauri::command]
 async fn session_connect(
     workspace: Option<String>,
+    transport: Option<crate::ssh::session::Transport>,
     options: ConnectOptions,
     events: tauri::ipc::Channel<SessionEvent>,
     manager: tauri::State<'_, SessionManager>,
@@ -82,7 +83,12 @@ async fn session_connect(
         })
     });
     let (session_id, receiver) = manager
-        .connect_workspace(options, Some(unlock), workspace)
+        .connect_workspace(
+            options,
+            Some(unlock),
+            workspace,
+            transport.unwrap_or_default(),
+        )
         .await
         .map_err(|error| error.to_string())?;
     forward_session_events(app, session_id, receiver, events);
