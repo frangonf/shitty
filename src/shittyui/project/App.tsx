@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { jobFragment, readJobLocation } from "./location";
 import { JobReader, type JobOutput } from "../embed";
 import { copyTextToClipboard } from "../../terminal/clipboard";
 import {
@@ -17,7 +18,15 @@ function status(job: Job) {
       : "Exit " + job.exitCode;
 }
 
-function Result({ workspace, job }: { workspace: Workspace; job: Job }) {
+function Result({
+  workspace,
+  job,
+  line,
+}: {
+  workspace: Workspace;
+  job: Job;
+  line: number | undefined;
+}) {
   const [output, setOutput] = useState<JobOutput | null>();
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
@@ -69,10 +78,73 @@ function Result({ workspace, job }: { workspace: Workspace; job: Job }) {
       ) : output === null ? (
         <p>This output is no longer retained.</p>
       ) : output ? (
-        <JobReader output={output} copy={copyTextToClipboard} />
+        <JobReader
+          output={output}
+          copy={copyTextToClipboard}
+          initialLine={line}
+          lineLink={(n) =>
+            location.origin + "/" + jobFragment({ id: job.id, line: n })
+          }
+        />
       ) : (
         <p role="status">Reading output…</p>
       )}
+    </>
+  );
+}
+
+function Session({
+  workspace,
+  session,
+}: {
+  workspace: Workspace;
+  session: Overview["sessions"][number];
+}) {
+  const [mode, setMode] = useState<"watch" | "request" | "control" | "error">(
+    "watch",
+  );
+  if (mode === "error")
+    return (
+      <p role="alert">
+        Terminal disconnected or busy.{" "}
+        <button onClick={() => setMode("watch")}>Watch again</button>
+      </p>
+    );
+  const watch = mode === "watch";
+  return (
+    <>
+      <div className="heading">
+        <h2>{session.name}</h2>
+        <span>
+          {watch
+            ? "Watching"
+            : mode === "request"
+              ? "Requesting control…"
+              : "Controlling"}
+        </span>
+        {watch ? (
+          <button
+            disabled={session.attached}
+            onClick={() => setMode("request")}
+          >
+            {session.attached ? "In use elsewhere" : "Take control"}
+          </button>
+        ) : (
+          <button onClick={() => setMode("watch")}>Release control</button>
+        )}
+      </div>
+      <div className="screen">
+        <PottyPanel
+          workspace={workspace}
+          sessionId={session.id}
+          observe={watch}
+          onEvent={(e) => {
+            if (e.type === "error" || e.type === "exit") setMode("error");
+            if (e.type === "ready" && !watch)
+              setMode(e.readOnly ? "watch" : "control");
+          }}
+        />
+      </div>
     </>
   );
 }
@@ -87,10 +159,10 @@ function Project({
   leave: () => void;
 }) {
   const [info, update] = useState(initial);
-  const [id, select] = useState<string | null>(null);
+  const [target, clearTarget] = useState(() => readJobLocation(location.hash));
+  const [id, select] = useState<string | null>(target?.id ?? null);
   const [filter, failures] = useState(false);
   const [offline, markOffline] = useState(false);
-  const [terminalError, report] = useState(false);
   useEffect(() => {
     let active = true;
     let timer: number;
@@ -115,9 +187,12 @@ function Project({
   const history = info.history ?? [];
   const jobs = history.filter((j) => !filter || j.signal || j.exitCode);
   const job = history.find((j) => j.id === id);
-  const session = info.sessions.find((s) => s.id === id);
+  const session = !target && info.sessions.find((s) => s.id === id);
   function open(next: string | null) {
-    report(false);
+    if (target) {
+      clearTarget(null);
+      window.history.replaceState(null, "", location.pathname);
+    }
     select(next);
   }
   return (
@@ -174,32 +249,14 @@ function Project({
             ← All sessions and jobs
           </button>
           {job ? (
-            <Result key={job.id} job={job} workspace={workspace} />
+            <Result
+              key={job.id}
+              job={job}
+              workspace={workspace}
+              line={target?.line}
+            />
           ) : session ? (
-            <>
-              <div className="heading">
-                <h2>{session.name}</h2>
-                <span>Watching</span>
-              </div>
-              {terminalError ? (
-                <p role="alert">
-                  Viewer disconnected.{" "}
-                  <button onClick={() => report(false)}>Reconnect</button>
-                </p>
-              ) : (
-                <div className="screen">
-                  <PottyPanel
-                    key={session.id}
-                    workspace={workspace}
-                    sessionId={session.id}
-                    observe
-                    onEvent={(e) => {
-                      if (e.type === "error" || e.type === "exit") report(true);
-                    }}
-                  />
-                </div>
-              )}
-            </>
+            <Session key={session.id} workspace={workspace} session={session} />
           ) : (
             <p className="empty">
               {id
@@ -244,6 +301,7 @@ export function App() {
       <Project
         {...connection}
         leave={() => {
+          window.history.replaceState(null, "", location.pathname);
           connect(null);
           void connection.workspace.dispose().catch(() => {});
         }}
@@ -260,7 +318,11 @@ export function App() {
       >
         <span className="brand">❯_</span>
         <h1>Open a Potty project</h1>
-        <p>Watch a terminal or inspect captured job output in ShittyUI.</p>
+        <p>
+          {readJobLocation(location.hash)
+            ? "Connect to the original project to open the linked output line."
+            : "Watch a terminal or inspect captured job output in ShittyUI."}
+        </p>
         <label htmlFor="private-link">Private loopback link</label>
         <input
           id="private-link"

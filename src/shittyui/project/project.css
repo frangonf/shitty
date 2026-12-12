@@ -253,3 +253,20 @@ article .heading {
     align-self: start;
   }
 }
+.job-line [aria-hidden="true"] {
+  vertical-align: middle;
+}
+.job-line .link {
+  margin-left: auto;
+  text-align: center;
+  min-width: 36px;
+}
+.job-line .link:hover,
+.job-line .link:focus-visible {
+  color: var(--mint);
+}
+.job-line[data-target="true"] {
+  background: #183830;
+  box-shadow: inset 3px 0 var(--mint);
+  color: #abfada;
+}
