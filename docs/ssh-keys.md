@@ -136,3 +136,16 @@ Physical Motorola/Gboard file-picker interaction, fingerprint authentication,
 lock invalidation and an actual saved-key SSH connection still need acceptance
 on the phone. Automated native tests use synthetic key text; Rust tests validate
 a generated, public test-only encrypted Ed25519 fixture.
+
+## Device-generated keys
+
+Open **Keys** and unlock the Android vault. Choose a unique name and
+**Generate Ed25519 key**. Rust generates a fresh seed and sends the private
+key directly to native storage. This is a software SSH key protected by the
+vault. There is no export, sync or additional passphrase. Keep another way
+into the server before deleting the installation or its vault.
+
+Use **Copy public key** or **Share** to transfer the public OpenSSH line.
+Older imports can lack this metadata. A key referenced by a saved server
+must be removed from that profile before deletion. Local deletion does not
+revoke remote access. Physical acceptance remains pending.

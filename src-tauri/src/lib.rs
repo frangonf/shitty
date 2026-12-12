@@ -271,6 +271,14 @@ async fn session_disconnect(
 }
 
 #[tauri::command]
+async fn key_share(id: String, store: tauri::State<'_, key_store::KeyStore>) -> Result<(), String> {
+    key_store::validate_id(&id)?;
+    store
+        .call("sharePublicKey", serde_json::json!({"id":id}))
+        .await
+}
+
+#[tauri::command]
 async fn key_store_list(
     store: tauri::State<'_, key_store::KeyStore>,
 ) -> Result<key_store::KeyListing, String> {
@@ -320,6 +328,9 @@ pub fn run() {
             server_profiles::server_profile_save,
             server_profiles::server_profile_delete,
             server_profiles::session_connect_profile,
+            key_store::key_generate,
+            key_store::key_rename,
+            key_share,
             key_store_list,
             key_store_save,
             key_store_delete,

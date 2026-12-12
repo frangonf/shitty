@@ -20,6 +20,7 @@ pub struct VaultStatus {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct VaultKey {
+    public_key: Option<String>,
     id: String,
     name: String,
     fingerprint: String,

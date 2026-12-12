@@ -57,6 +57,7 @@ pub struct PreparedKey {
     name: String,
     private_key: String,
     pub(crate) fingerprint: String,
+    pub(crate) public_key: String,
     needs_passphrase: bool,
 }
 
@@ -199,7 +200,9 @@ pub fn prepare_key(mut request: SaveKeyRequest) -> Result<PreparedKey, String> {
     }
     let key = russh::keys::decode_secret_key(&request.private_key, request.passphrase.as_deref())
         .map_err(|_| "Invalid private key or incorrect passphrase.".to_owned())?;
+    use russh::keys::PublicKeyBase64;
     Ok(PreparedKey {
+        public_key: format!("{} {}", key.algorithm(), key.public_key_base64()),
         name: request.name.trim().to_owned(),
         needs_passphrase: request
             .passphrase
@@ -208,4 +211,77 @@ pub fn prepare_key(mut request: SaveKeyRequest) -> Result<PreparedKey, String> {
         private_key: std::mem::take(&mut request.private_key),
         fingerprint: key.public_key().fingerprint(Default::default()).to_string(),
     })
+}
+
+fn generate_ed25519(name: String) -> Result<PreparedKey, String> {
+    use russh::keys::ssh_key::{LineEnding, PrivateKey, private::Ed25519Keypair};
+    let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut *seed).map_err(|_| "Device randomness unavailable.")?;
+    let key = PrivateKey::from(Ed25519Keypair::from_seed(&seed));
+    let pem = key
+        .to_openssh(LineEnding::LF)
+        .map_err(|_| "Could not encode SSH key.")?;
+    prepare_key(SaveKeyRequest {
+        name,
+        private_key: pem.to_string(),
+        passphrase: None,
+    })
+}
+
+#[tauri::command]
+pub async fn key_generate(
+    name: String,
+    store: tauri::State<'_, KeyStore>,
+) -> Result<crate::server_profiles::VaultStatus, String> {
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct Grant {
+        token: String,
+    }
+    #[derive(serde::Serialize)]
+    struct Write {
+        grant: Grant,
+        key: PreparedKey,
+    }
+    let grant: Grant = store.call("keyGrant", ()).await?;
+    let key = tauri::async_runtime::spawn_blocking(move || generate_ed25519(name))
+        .await
+        .map_err(|_| "Key generation failed.")??;
+    store.call("generateKey", Write { grant, key }).await
+}
+
+#[tauri::command]
+pub async fn key_rename(
+    id: String,
+    name: String,
+    store: tauri::State<'_, KeyStore>,
+) -> Result<crate::server_profiles::VaultStatus, String> {
+    validate_id(&id)?;
+    let name = name.trim();
+    if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
+        return Err("Choose a key name of 1–100 bytes.".into());
+    }
+    store
+        .call("renameKey", serde_json::json!({"id":id,"name":name}))
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn generation_matches_public_metadata_and_uses_fresh_randomness() {
+        let a = generate_ed25519("device".into()).unwrap();
+        let b = generate_ed25519("device".into()).unwrap();
+        assert_ne!(a.fingerprint, b.fingerprint);
+        let public = russh::keys::PublicKey::from_openssh(&a.public_key).unwrap();
+        let key = russh::keys::decode_secret_key(&a.private_key, None).unwrap();
+        assert_eq!(&public, key.public_key());
+        assert_eq!(
+            public.fingerprint(russh::keys::HashAlg::Sha256).to_string(),
+            a.fingerprint
+        );
+        assert!(a.public_key.starts_with("ssh-ed25519 "));
+        assert!(!a.needs_passphrase);
+        assert!(generate_ed25519("  ".into()).is_err());
+    }
 }
