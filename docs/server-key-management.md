@@ -1,7 +1,9 @@
 # Saved servers and key management
 
 **Status:** Saved servers, saved credentials and key migration implemented.
-Key generation and remote key installation remain planned.
+The open stack adds Ed25519 generation and confirmed installation with a
+separate login check. Profile switching stays manual. Device proof is pending.
+See the [current user flow](ssh-keys.md).
 
 This is the single plan for saved servers, key generation and their connection
 UX. It brings this small slice forward from the later transport milestone.
@@ -41,7 +43,7 @@ On startup, show **Unlock saved servers** and start the system prompt once
 when a vault exists and the activity is ready. Cancellation leaves a stable
 locked screen with **Unlock** and **Quick connect**, not a prompt loop. An
 empty installation opens the existing connection form with **Add server**,
-**Server bookmarks**, and planned **Keys** entry points; do not ask for authentication just to open an empty app.
+**Server bookmarks**, and **Keys** entry points; do not ask for authentication just to open an empty app.
 
 A successful unlock authorizes access to the whole vault for this app run, not
 one key or one destination. The prompt must say **Unlock saved servers**, not
@@ -119,7 +121,7 @@ the server accepts the key. Public-key copy remains available for manual setup.
 
 The disconnected home screen presents **Saved servers** with **Add server**,
 **Server bookmarks**, **Quick connect**, **Lock** (and **Credential saved.
-Forget credential** when editing a saved secret), plus planned **Keys**
+Forget credential** when editing a saved secret), plus **Keys**
 actions. Keep a plain list, not folders,
 tags, favorites or a dashboard. Each row shows name, `user@host:port` and its
 authentication method. Tapping the row connects; a separate accessible control

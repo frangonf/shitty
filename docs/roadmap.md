@@ -87,8 +87,9 @@ Android supports private-key import and [Saved servers](ssh-keys.md), with one
 device-authenticated vault unlock and optional saved passwords or key
 passphrases. Legacy saved keys migrate into the vault when used in a saved profile.
 
-The [key management plan](server-key-management.md) covers the remaining work:
-Rust-generated Ed25519 keys, public-key management and confirmed remote installation.
+The stack implements Rust-generated Ed25519 keys, public-key management
+and confirmed remote installation. See the [key management plan](server-key-management.md)
+for remaining hardware and server checks.
 
 ## Live SSH sessions
 
@@ -156,3 +157,35 @@ connection, including when the terminal is attached to zmx. It keeps up to
 results and diffs, and limits each RPC record to 4 MiB. Verify an actual
 coding turn, extension questions, backgrounding and reconnect on the target
 device before release. Regular Pi in a PTY remains a separate acceptance path.
+
+## Working with results
+
+Use **History** in ShittyUI to search commands and output, filter failures
+and pin retained commands. Pins and reading positions belong to the live
+session and expire with its bounded history. **Edit** reuses a single-line
+command at the shell prompt. The duration beside the exit status measures
+time between shell markers reaching the client, so buffering can affect it.
+
+Use **More** on a completed result to copy a logical line, link or path.
+Detected values are copy-only. Android can share a result up to 128 KiB.
+Review the command and output before sharing. **Settings → Extra keys**
+adds selectable shortcuts to the terminal key row.
+
+While the Android activity is in the background, the existing service
+notification can show the latest completed command lasting at least ten
+seconds, a settled Pi turn or a pending extension question. It contains no
+command text, host, user, output or question details. Returning to the app
+restores the session count.
+
+## Combined acceptance still pending
+
+- Check touch input, Gboard, rotation, alternate-screen return, search anchors,
+  copy and the share chooser on hardware.
+- Test vault lock and migration, key generation and confirmed installation
+  against a disposable SSH account. Keep password recovery available.
+- Interrupt connectivity, cancel a retry, detach and manually reattach after
+  process death. Verify that only the explicitly named workspace ends.
+- Try both Pi modes, including a real model turn, a question, a diff, Stop,
+  session switching and background status. Check notification denial too.
+
+The stack uses SSH transport. Mosh roaming remains a separate investigation.

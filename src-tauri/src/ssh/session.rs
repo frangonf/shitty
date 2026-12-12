@@ -185,6 +185,7 @@ pub enum SessionEvent {
         path: String,
     },
     ClipboardDenied,
+    LongCommandFinished,
     ExitStatus {
         status: u32,
     },
@@ -521,6 +522,9 @@ async fn run_connected(
                     TerminalEvent::Title(title) => send_event(events, SessionEvent::Title { title }).await?,
                     TerminalEvent::WorkingDirectory(path) => {
                         send_event(events, SessionEvent::WorkingDirectory { path }).await?;
+                    }
+                    TerminalEvent::LongCommandFinished => {
+                        send_event(events, SessionEvent::LongCommandFinished).await?;
                     }
                     TerminalEvent::ClipboardDenied => {
                         send_event(events, SessionEvent::ClipboardDenied).await?;

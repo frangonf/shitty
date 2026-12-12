@@ -33,7 +33,11 @@ grid.
 You can switch between live SSH sessions, toggle **E-ink mode** or choose a
 **Default view** in **Settings**, and
 [save server profiles on Android or server bookmarks on desktop and Android](docs/ssh-keys.md).
-See the [roadmap](docs/roadmap.md) for MVP acceptance and deferred transport work.
+ShittyUI supports history search, pins and result actions. Android also
+supports generating and installing public keys. Choose a named zmx session
+for remote persistence or open **Settings → Pi coding agent** for a separate
+structured Pi conversation. See the [roadmap](docs/roadmap.md) for remote
+requirements, recovery behavior and pending device acceptance.
 
 ## Run locally
 

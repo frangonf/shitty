@@ -1,5 +1,8 @@
 //! Dedicated SSH exec channel. No PTY, terminal bytes or shell injection.
-use crate::ssh::manager::SessionManager;
+use crate::{
+    session_indicator::{self, Notice},
+    ssh::manager::SessionManager,
+};
 use russh::ChannelMsg;
 use serde_json::{Value, json};
 use std::{
@@ -166,7 +169,34 @@ fn command(directory: &str) -> Result<String, String> {
     Ok(format!("cd '{relative}{directory}' && {PI}"))
 }
 
+#[derive(Default)]
+struct Activity {
+    running: bool,
+    waiting: bool,
+}
+impl Activity {
+    fn observe(&mut self, kind: &str) -> Option<Notice> {
+        match kind {
+            "running" => {
+                self.running = true;
+                self.waiting = false;
+                None
+            }
+            "question" if !self.waiting => {
+                self.waiting = true;
+                Some(Notice::Question)
+            }
+            "idle" => {
+                self.waiting = false;
+                std::mem::take(&mut self.running).then_some(Notice::Agent)
+            }
+            _ => None,
+        }
+    }
+}
+
 async fn drive(
+    report: impl Fn(Notice),
     command: String,
     channel: &mut russh::Channel<russh::client::Msg>,
     mut actions: mpsc::Receiver<Action>,
@@ -177,6 +207,7 @@ async fn drive(
         .await
         .map_err(|_| "Cannot start Pi.")?;
     let mut ready = false;
+    let mut activity = Activity::default();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let mut lines = Lines::default();
     loop {
@@ -185,6 +216,9 @@ async fn drive(
                 return Err("Pi did not report its state in time.".into())
             }
             action = actions.recv() => {
+                if matches!(action, Some(Action::Answer { .. } | Action::Cancel { .. } | Action::Confirm { .. })) {
+                    activity.waiting = false;
+                }
                 let Some(value) = action.and_then(Action::wire) else { return Ok(()) };
                 let mut bytes = value.to_string().into_bytes();
                 bytes.push(b'\n');
@@ -199,6 +233,9 @@ async fn drive(
                 }
                 Some(ChannelMsg::Data { data }) => lines.feed(&data, |value| {
                     if value["kind"] == "idle" { ready = true }
+                    if let Some(notice) = activity.observe(value["kind"].as_str().unwrap_or_default()) {
+                        report(notice);
+                    }
                     events.send(value).map_err(|_| "Agent view closed.".into())
                 })?,
                 Some(ChannelMsg::Failure | ChannelMsg::ExitSignal { .. }) => return Err("Pi RPC failed.".into()),
@@ -216,6 +253,7 @@ async fn drive(
 pub async fn agent_open(
     session_id: u64,
     directory: String,
+    app: tauri::AppHandle,
     events: tauri::ipc::Channel<Value>,
     manager: tauri::State<'_, SessionManager>,
     agents: tauri::State<'_, Agents>,
@@ -233,7 +271,14 @@ pub async fn agent_open(
         sessions.insert(session_id, tx);
     }
     tokio::spawn(async move {
-        let result = drive(command, &mut channel, rx, &events).await;
+        let result = drive(
+            |notice| session_indicator::report(&app, session_id, notice),
+            command,
+            &mut channel,
+            rx,
+            &events,
+        )
+        .await;
         let _ = tokio::time::timeout(Duration::from_secs(2), channel.close()).await;
         if let Ok(mut sessions) = agents.0.lock() {
             sessions.remove(&session_id);
@@ -269,6 +314,16 @@ mod tests {
             vec![json!({"kind":"text","text":"界"}), json!({"kind":"idle"})]
         );
         assert!(lines.feed(b"invalid\n", |_| Ok(())).is_err());
+    }
+    #[test]
+    fn reports_only_new_questions_and_completed_runs() {
+        let mut activity = Activity::default();
+        assert_eq!(activity.observe("idle"), None);
+        assert_eq!(activity.observe("running"), None);
+        assert_eq!(activity.observe("question"), Some(Notice::Question));
+        assert_eq!(activity.observe("question"), None);
+        assert_eq!(activity.observe("idle"), Some(Notice::Agent));
+        assert_eq!(activity.observe("idle"), None);
     }
     #[test]
     fn project_directory_is_one_literal_argument() {
