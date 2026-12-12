@@ -183,7 +183,76 @@ screen transport, process ownership and privileged actions separate. Reuse
 existing shell and agent protocols where possible. Publish examples and
 invalid fixtures before committing to a stable version.
 
-## First external experiment
+## Run Potty and ShittyUI together
+
+The [optional browser workspace](../src/shittyui/potty/App.tsx) starts one
+Unkernel Linux guest and a persistent interactive shell per tab. It uses
+Potty's session SDK, PTY provider and Ghostty adapter. The demo has no host
+terminal, file mounts, account credentials or guest network provider.
+**Reloading discards the guest, files and history.**
+
+Use an existing, built Potty checkout at `../potty` or set `POTTY_ROOT`.
+The optional build reads private SDK files that may move as Potty evolves.
+No sibling checkout is needed for the normal app build. Keep the experiment
+local pending a distribution review.
+
+1. Run `mise run dev:potty` on a trusted network. It serves the static build
+   on port 5190 on all IPv4 interfaces. Use a JSPI-capable browser.
+2. Run `cd /tmp`, then `pwd`. Try `name=world`, then `echo "hello $name"`.
+   Press Enter to submit or Shift+Enter to add a line. Up and Down recall
+   commands and restore the draft. The return arrow on a result stages a
+   command for editing without running it. Use **Restore draft** or Escape
+   to recover your previous text. Running the recalled command restores
+   the draft automatically.
+3. Run `seq 1 100`. Expand the middle of the output, or open **…** to
+   filter it and copy just the matching lines. Pin useful results there.
+   **History** or Ctrl+R searches commands and captured text. Enter opens
+   the first match. A failed-command count opens failures directly.
+4. Run `top`. Watch it redraw in HTML and press **q** to quit. While a
+   program runs, **Terminal** opens Potty's own renderer on the same PTY.
+   Switch back to **ShittyUI** to continue. Try `sh -i` to use a traditional
+   nested shell and `exit` to return to the outer prompt.
+5. Set `CHROME` to a Chromium executable and run `mise run test:potty`
+   to repeat the integration tests with Potty's Playwright dependency
+   and a temporary loopback server.
+
+### Shell and screen boundaries
+
+The [guest adapter](../src/shittyui/potty/runtime.mjs) supplies a private
+prompt record with a per-shell nonce, exit code and directory. Each
+submission travels as data to a private, short-lived guest script sourced
+in the current shell. This preserves the directory, variables and previous
+exit status across submissions. The guest reserves `PS1`. Its prompt
+records are local display metadata and grant no privileges. The native
+zsh integration remains independent.
+
+The reader keeps up to 32 jobs. The host retains up to 64 Ki UTF-16 units
+and 400 logical lines of ordinary output, including simple colorized text.
+The PTY combines stdout and stderr. Background writes can interleave with
+a foreground command. Cursor-addressed output stays a grid. **Final screen**
+exposes the visible primary rows at exit. Previous repaints, alternate-screen
+content and scrollback are excluded from that copy and from text search.
+
+Tap the grid to focus input. Mouse reporting uses the negotiated VT encoding.
+Hold Shift for local selection. **80 cols** keeps tables wide on narrow
+devices. Pan horizontally or turn it off to request a narrower PTY. Some
+tools hide columns at smaller sizes. Inline images, graphics protocols and
+exact font fidelity remain outside the demo's scope.
+
+**Ctrl+C** sends an interrupt through the PTY. **End shell** closes the
+whole shell and discards its variables. After shell exit the next submission
+starts a fresh shell in the same guest. Guest files remain until reload.
+
+`mise run build:shittyui` produces the private React embedding module at
+`target/shittyui/index.mjs`. Its host supplies React and installs the
+exported `readerStyles` inside the reader's shadow root. It also exports
+`liveSurface` and `TerminalGrid` for hosts with decoded terminal frames.
+See the [presentation rule](shitty-ui-protocol.md#choose-the-live-view).
+The optional
+Potty build consumes that module and writes to `target/potty`, separate
+from the application bundle in `dist`.
+
+## Further external experiments
 
 1. **Potty owns execution.** Its project manager already runs local PTYs,
    supports watchers and one controller, and tracks job exits. Its current
