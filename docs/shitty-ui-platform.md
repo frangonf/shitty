@@ -252,14 +252,42 @@ The optional
 Potty build consumes that module and writes to `target/potty`, separate
 from the application bundle in `dist`.
 
+## Inspect a host project
+
+The project build uses only the packaged React panel and session SDK in the
+browser. It requires the [Potty transcript SDK](https://github.com/frangonf/potty/pull/46)
+and its matching project manager. Build the SDK with `pnpm build:sdk` inside
+Potty's development shell. Set `POTTY_ROOT` to that checkout if it differs
+from `../potty`. The app and disposable LAN guest build independently.
+
+1. In a disposable project start `potty serve --clean`. This still runs
+   with the permissions of your account.
+2. In the same project run `potty web --clean --allow-tasks --app-origin http://127.0.0.1:5191`.
+   Keep the private gateway link off the command line and out of shared
+   logs. It grants shell access and access to retained job output.
+3. In a third terminal in that project run
+   `potty run --clean --capture --name check -- /bin/sh -c 'seq 1 2000; echo failed; exit 7'`.
+4. Run `mise run dev:project` in shitty. Open [the loopback reader](http://127.0.0.1:5191/)
+   and paste the link in the masked field. Select **Failed only**, open
+   **check** and filter for `failed`. Only the selected job requests text.
+   Each page renders up to 100 lines. Filtering searches all retained lines.
+5. For automation set `CHROME` to the Chromium executable and run
+   `mise run test:project`. The test uses a new disposable foreground
+   manager with a clean environment and a temporary loopback gateway.
+
+The reader never treats a job name as executable input. Potty merges PTY
+streams and retains up to 65,536 UTF-16 units for each opted-in plain text
+result in its last 32 jobs. Any terminal controls beyond tabs and ordinary
+line endings, including color escapes, suppress the copy. A live session
+opens as an observer. The host owns session lifetime and the original grid.
+Reload the reader and supply the link again to reconnect. The app does not
+store it in the URL or browser storage. Stop the gateway to revoke the link.
+
 ## Further external experiments
 
 1. **Potty owns execution.** Its project manager already runs local PTYs,
-   supports watchers and one controller, and tracks job exits. Its current
-   screen snapshots and job summaries alone cannot reconstruct a complete
-   transcript. Start with an explicitly launched, bounded test job whose
-   owner supplies command metadata, captured output and exit state. When
-   only a screen exists, present the screen.
+   supports watchers and one controller, and tracks job exits. The project reader uses explicit job output when available. Extend
+   this to integrated shells only with trustworthy command lifecycle events.
 2. **ShittyUI owns inspection.** Feed the same fixture from Rust and Potty
    into a framework-free reader and the React conversation. Assert matching
    identities, output, exit, truncation and recovery after a missing update.

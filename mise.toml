@@ -374,6 +374,21 @@ description = "Check Potty and ShittyUI in a disposable browser guest"
 depends = ["build:potty"]
 run = "node src/shittyui/potty/smoke.mjs"
 
+[tasks."build:project"]
+description = "Build the optional project reader against the private Potty session and React packages"
+depends = ["build:shittyui"]
+run = "node scripts/build-project.ts"
+
+[tasks."dev:project"]
+description = "Serve the host-connected project reader on loopback only"
+depends = ["build:project"]
+run = "pnpm exec vite preview --outDir target/project --host 127.0.0.1 --port 5191 --strictPort"
+
+[tasks."test:project"]
+description = "Exercise the reader against a clean foreground Potty project"
+depends = ["build:project"]
+run = "node src/shittyui/project/smoke.mjs"
+
 [tasks."build:rust"]
 description = "Build the Rust/Tauri desktop binary"
 run = "cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked"
