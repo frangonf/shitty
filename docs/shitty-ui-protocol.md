@@ -1,0 +1,92 @@
+# ShittyUI experimental feed
+
+Use this JSON contract to display one shell's primary-screen command history
+in a host that already owns the session. A producer can send full snapshots
+only. A consumer can implement a read-only viewer without a PTY, a grid,
+React or a network connection. The app still pulls its existing Rust semantic
+payload directly. The envelope here is an experimental host boundary.
+
+Start with the [recording](../src/shittyui/protocol/recording.json). Each
+array element is a separate event. The example begins at an editing prompt,
+runs a failing test, inspects a diff, retries and ends. The final feed should
+equal [the Rust fixture](../src/shittyui/fixtures/commands.json).
+
+## Negotiate once per attachment
+
+Exchange an [offer](../src/shittyui/protocol/offer.schema.json) before
+streaming, for example `{"versions":[1],"features":["updates","copy"]}`.
+The reader supports envelope version 1. Stop if versions do not overlap.
+Empty features mean read-only snapshots and end events. Ignore unknown
+features. Reject duplicate values and unknown envelope or offer fields.
+An offer contains up to 16 positive safe integer versions and 32 feature
+identifiers. The host chooses the intersection with its local policy.
+
+| Feature                | Agreed behavior                                                           |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `updates`              | Allow retained history deltas. Keep full refresh available.               |
+| `copy`                 | Offer a local clipboard action on user request.                           |
+| `share`                | Offer a host sharing action after review.                                 |
+| `input`                | The host can focus its own shell input.                                   |
+| `reuse`, `completions` | Require input. Offer insertion into the active prompt without submitting. |
+
+A peer cannot grant privileges. Enforce authorization at the host, including
+when handling an intent. Feed events never request execution, grant control,
+carry credentials or replace a terminal screen. Render text literally.
+Treat output, titles, directories and links as untrusted. Keep recordings
+local unless the user has reviewed them for secrets. Bound bytes before
+parsing and apply backpressure in the host.
+
+## Deliver events in order
+
+Every [event](../src/shittyui/protocol/event.schema.json) carries `version`,
+`session`, `epoch` and `type`. The identity components, session
+and epoch, are opaque host-assigned identifiers. Identifiers use 1–128 ASCII
+letters, digits, dots, underscores or hyphens. Bind the reader to both IDs
+before delivery. A different producer, replacement shell or reset revision
+sequence requires a fresh epoch and fresh state.
+
+1. Begin with a `snapshot`. Its `feed` is complete and has no `retained`.
+   Revisions are nonnegative safe integers, including zero.
+2. An `update` needs the current revision as `baseRevision` and a higher
+   `feed.revision`. Intermediate revisions may be coalesced. Keep exactly
+   the inclusive `feed.retained` range of frozen items by first and last ID
+   in presentation order. The last must match the reader's last frozen ID.
+   Discard the previous live tail, append the supplied items and reject
+   collisions. Send a snapshot if no range survives.
+3. Ignore duplicate or older revisions. A missing base, invalid range or
+   end ahead of the reader requires a fresh full snapshot. Retain the last
+   good view, refuse further deltas and request a full refresh through the
+   host. Accept an equal or newer full revision during recovery. Reject
+   foreign events and malformed messages without advancing state.
+4. An `end` records the final known `revision` with reason `exited` or
+   `disconnected`. Seal this epoch only at the reader's revision. Preserve
+   any unfinished command and unknown exit status. Replaying a recording
+   never sends input or triggers host actions.
+
+## Interpret semantic payloads
+
+Feed version 2 is independent of the envelope. Integration can be `pending`,
+`active` or `unavailable`. Keep the ordinary grid for unsupported shells
+and alternate screens. A command has a phase, text, logical output lines,
+truncation flags and nullable working directory, cursor offset and exit
+status. Optional duration is in milliseconds. Unknown exit is null. A
+non-null cursor is a Unicode code point offset within an editing command.
+Shell output is frozen text outside a command. Ignore unknown payload fields.
+
+IDs are positive safe integers unique within the history. Preserve display
+order even when IDs decrease. A snapshot holds at most 200 frozen results
+plus one editing or running command at the end. Each item has at most 2,000
+lines and 1,048,576 UTF-16 code units of output. Across the view allow
+14,000 lines and 10,485,760 output units including live output. Commands
+and directories each allow 65,536 units. Producers may truncate earlier
+and must indicate truncated commands or output.
+
+## Check another implementation
+
+Validate each data structure against the JSON Schemas. Apply the semantic
+rules above as a separate step, including UTF-16 limits where schema length
+counts Unicode code points. The [vectors](../src/shittyui/protocol/vectors.json)
+contain offer pairs of expected validity and data, valid events, structurally
+invalid events and `runtimeInvalid` events that pass schema checks but fail
+the decoder. Verify the recording in order, then drop the first update to
+test recovery. Schema validation alone cannot verify ordering or state.

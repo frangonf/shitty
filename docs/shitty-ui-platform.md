@@ -71,6 +71,9 @@ Neither OSC 7501 nor ACP support has been added in this change.
 
 ## What developers can use today
 
+- Try the [experimental feed protocol](shitty-ui-protocol.md) using the
+  recording, schemas and positive and negative test vectors.
+
 - Run `mise run dev:web` and choose **Preview ShittyUI**. The browser renders
   sample results with the actual conversation, search, pin, copy and collapse
   behavior. It has no shell or native sharing capability.
