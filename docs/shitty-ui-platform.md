@@ -302,11 +302,44 @@ requests a new attachment from Potty. **Release control** switches back to
 watching. Returning after an error also starts with an observer. The smoke
 test checks both paths in separate Chromium contexts on the same machine.
 
+## Pair an existing xterm.js host with ShittyUI
+
+Run `mise run dev:web` and open [the xterm.js example](http://127.0.0.1:1420/xterm.html).
+The example uses a real xterm.js terminal with three simulated jobs. Select
+a job, then clear scrollback. The terminal loses the marker while the result
+remains readable. The fixture is for development only. Neither xterm.js nor
+a live shell ships in the private library.
+
+The [add-on](../src/shittyui/xterm/TaskMarkers.ts) uses xterm.js
+[markers and line navigation](https://xtermjs.org/docs/api/terminal/classes/terminal/).
+Load one instance per terminal attachment. The host chooses the session
+and epoch. Wait for preceding terminal writes to complete before starting
+a task so the cursor is on the intended line.
+
+```ts
+const markers = new TaskMarkers({ session, epoch });
+terminal.loadAddon(markers);
+const running = markers.start(command, directory);
+const id = running.items.at(-1)!.id;
+render(running);
+const completed = markers.finish(id, result);
+render(completed);
+```
+
+The host supplies a serial task lifecycle and captured text. Call
+`markers.reveal(id)` from a user action to jump to the original row.
+An alternate buffer, a trimmed marker or a disposed attachment returns
+false. Keep the saved result visible in those cases. The add-on never reads
+screen contents, parses VT bytes, takes input or runs a command. Dispose it
+with the terminal. The test exercises a second emulator within this repo.
+An independent developer still needs to try the integration.
+
 ## Further external experiments
 
 1. **Potty owns execution.** Its project manager already runs local PTYs,
-   supports watchers and one controller, and tracks job exits. The project reader uses explicit job output when available. Extend
-   this to integrated shells only with trustworthy command lifecycle events.
+   supports watchers and one controller, and tracks job exits. The
+   project reader uses explicit job output when available. Extend this to
+   integrated shells only with trustworthy command lifecycle events.
 2. **ShittyUI owns inspection.** Feed the same fixture from Rust and Potty
    into a framework-free reader and the React conversation. Assert matching
    identities, output, exit, truncation and recovery after a missing update.
