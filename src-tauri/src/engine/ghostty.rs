@@ -58,6 +58,7 @@ pub enum EngineEffect {
     Title(String),
     WorkingDirectory(String),
     ClipboardDenied,
+    LongCommandFinished,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -646,6 +647,9 @@ impl GhosttyEngine {
         } else {
             Vec::new()
         };
+        if duration_ms.is_some_and(|ms| ms >= 10_000) && exit_status.is_some() {
+            self.effects.push(EngineEffect::LongCommandFinished);
+        }
         self.blocks.push_completed(CommandBlock {
             id: active.id,
             phase: Phase::Completed,

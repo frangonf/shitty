@@ -105,6 +105,10 @@ fn forward_session_events(
                     session_indicator::set_active(&app, session_id, active).await;
                 }
             }
+            if matches!(event, SessionEvent::LongCommandFinished) {
+                session_indicator::report(&app, session_id, session_indicator::Notice::Command);
+                continue;
+            }
             if events.send(event).is_err() {
                 break;
             }

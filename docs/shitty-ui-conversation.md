@@ -370,9 +370,10 @@ Lifecycle and live-surface updates use the existing latest-state-wins pattern:
 4. Commands, output, live cells, item count, total bytes and event queues remain
    bounded.
 
-The implementation may initially derive bounded active output and the live
-surface on pull. Incremental damage or output deltas are deferred until
-measurement proves they are needed.
+The client requests immutable history after its last retained ID. An evicted
+cursor requires a full update. Active output and the live surface are still
+derived on pull. The separate [roadmap](roadmap.md) covers named workspaces
+and Pi RPC outside this renderer.
 
 ## Presentation contract
 

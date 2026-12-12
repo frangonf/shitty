@@ -82,15 +82,13 @@ the active block. The remaining combined MVP proof runs
 semantics. Ordinary output reflows, Pi's cursor-hidden frames reflow one line
 per terminal row from the decoded snapshot, and fullscreen Pi remains the
 alternate-screen Canvas fallback. The journey still needs physical validation
-of Gboard input, resize and exact feed restoration after Pi exits. zmx remains
-the documented local VT-probing tool; persistent sessions and reconnect UX
-belong to the later transport milestone with mosh. Saved server profiles and
-key management have a separate, narrowly approved
-[connection-UX plan](server-key-management.md); they do not restore terminal
-sessions or change this workspace contract.
+of Gboard input, resize and exact feed restoration after Pi exits.
 
-Renderer optimization remains measurement-led, and SSH expansion beyond that
-exception stays deferred until physical acceptance proves the ShittyUI MVP.
+The [roadmap](roadmap.md) now includes two optional modes. Named zmx
+workspaces reattach in Terminal. Structured Pi runs on its own SSH channel
+and uses the RPC protocol directly. Neither mode derives application events
+from VT cells. See the [connection plan](server-key-management.md) for keys
+and profiles.
 
 ## Non-goals
 

@@ -32,6 +32,7 @@ pub enum TerminalEvent {
     Title(String),
     WorkingDirectory(String),
     ClipboardDenied,
+    LongCommandFinished,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -589,6 +590,7 @@ fn emit_effects(engine: &GhosttyEngine, events: &mpsc::Sender<TerminalEvent>) {
             EngineEffect::Bell => TerminalEvent::Bell,
             EngineEffect::Title(title) => TerminalEvent::Title(title),
             EngineEffect::WorkingDirectory(path) => TerminalEvent::WorkingDirectory(path),
+            EngineEffect::LongCommandFinished => TerminalEvent::LongCommandFinished,
             EngineEffect::ClipboardDenied => TerminalEvent::ClipboardDenied,
         };
         if events.blocking_send(event).is_err() {

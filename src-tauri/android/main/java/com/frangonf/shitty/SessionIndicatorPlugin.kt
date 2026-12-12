@@ -21,6 +21,13 @@ class SessionIndicatorPlugin(private val activity: Activity) : Plugin(activity) 
     }
 
     @Command
+    fun reportActivity(invoke: Invoke) = withActivity(invoke) { main ->
+        val args = invoke.getArgs()
+        SessionIndicatorService.report(main, args.getLong("sessionId"), args.getString("notice"))
+        invoke.resolve()
+    }
+
+    @Command
     fun shareResult(invoke: Invoke) = withActivity(invoke) { main ->
         val share = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
