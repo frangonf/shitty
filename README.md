@@ -13,8 +13,9 @@ shitty is a desktop and Android SSH terminal built on pinned
 [libghostty-vt](https://github.com/ghostty-org/ghostty), Ghostty's terminal
 emulation library. The Rust core manages SSH, feeds terminal output to Ghostty,
 tracks the shell lifecycle and encodes input. [React](https://react.dev) renders
-versioned snapshots in either the classic **Terminal** grid or **ShittyUI**, a
-conversation-style workspace for commands and results on supported zsh sessions.
+versioned snapshots in the classic **Terminal** grid. Ordinary SSH starts
+the server's login shell. The conversation view and its zsh integration
+are an experimental build option.
 
 Two projects inform the design. [Warp](https://github.com/warpdotdev/warp) is
 the behavioral reference for command blocks and their lifecycle.
@@ -30,8 +31,7 @@ coordinates, and cursor-hidden frames reflow one line per terminal row.
 Alternate-screen apps and sessions without shell integration use the classic
 grid.
 
-You can switch between live SSH sessions, toggle **E-ink mode** or choose a
-**Default view** in **Settings**, and
+You can switch between live SSH sessions, toggle **E-ink mode** in **Settings** and
 [save server profiles on Android or server bookmarks on desktop and Android](docs/ssh-keys.md).
 ShittyUI supports history search, pins and result actions. Android also
 supports generating and installing public keys. You can
@@ -59,7 +59,10 @@ that server is running to replay a session, inspect events or test missing
 updates. It accepts [local JSON recordings](docs/shitty-ui-protocol.md).
 SSH connections and saved credentials require the desktop or Android app.
 
-On narrow screens, tap the current view in the header to switch between
+To exercise the experimental integration, launch a separate build with
+`VITE_SHITTYUI_PREVIEW=1 mise run dev`. This opts into both the view selector
+and the remote zsh bootstrap. Normal builds leave saved preview preferences
+untouched. In preview builds, tap the current view on narrow screens to switch between
 **Terminal** and **ShittyUI**. The header shows **Terminal** during fallback.
 For multiline input in a running app such as Pi, tap **Shift** then **Enter**
 on the key row.

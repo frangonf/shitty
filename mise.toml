@@ -373,6 +373,10 @@ mise run test:rust
 description = "Build the React frontend"
 run = "pnpm build:web"
 
+[tasks."build:playground"]
+description = "Build the standalone recording and xterm examples outside the mobile bundle"
+run = "pnpm exec vite build --mode playground --outDir target/playground"
+
 [tasks."build:shittyui"]
 description = "Build the private ShittyUI embedding module with React supplied by its host"
 run = "node scripts/build-shittyui.ts"

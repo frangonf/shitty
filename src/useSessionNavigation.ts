@@ -1,3 +1,4 @@
+import { SHITTY_UI_PREVIEW } from "./terminal/rendererFlags";
 import { FeedMemory } from "./shittyui/core";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -32,7 +33,7 @@ export interface LiveSession {
   username: string;
   passwordLogin: boolean;
   connectedAt: number | null;
-  memory: FeedMemory;
+  memory: FeedMemory | undefined;
   unread: boolean;
   state: SessionUiState;
   viewMode: TerminalViewMode;
@@ -241,7 +242,7 @@ export function useSessionNavigation(
         username: destination.username,
         passwordLogin: destination.authentication.type === "password",
         state: initialState,
-        memory: new FeedMemory(),
+        memory: SHITTY_UI_PREVIEW ? new FeedMemory() : undefined,
         unread: false,
         connectedAt,
         viewMode: transport === "mosh" ? "terminal" : defaultView,

@@ -55,6 +55,14 @@ export function useTerminalSnapshots(
       const decoded = await source.readFrame(rendererMetrics);
       if (active) receiveFrame(decoded, revision);
     }, fail);
+    gridPull.current = grid;
+    if (!source.readFeed) {
+      feedPull.current = null;
+      return () => {
+        active = false;
+        grid.close();
+      };
+    }
     const history = new FeedHistory(uiSnapshotRef.current);
     const feed = framePull(
       async () => {
@@ -81,7 +89,6 @@ export function useTerminalSnapshots(
         fail(reason);
       },
     );
-    gridPull.current = grid;
     feedPull.current = feed;
     return () => {
       active = false;

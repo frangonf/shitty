@@ -27,10 +27,10 @@ const MAX_PASSWORD_BYTES: usize = 64 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 1024 * 1024;
 const MAX_CELL_PIXELS: u32 = 16 * 1024;
 
-// Zsh is the single ShittyUI shell integration for the MVP. Set this to false
-// to restore untouched login-shell startup. The Bash integration remains
-// available in bootstrap/ for a future user-selectable shell policy.
-const LAUNCH_ZSH_FOR_SHITTY_UI: bool = true;
+// Only explicit preview builds may probe or replace the remote login shell.
+fn preview_enabled(value: Option<&str>) -> bool {
+    value == Some("1")
+}
 const ZSH_PROBE_COMMAND: &str = "zsh --version";
 
 #[derive(Zeroize, ZeroizeOnDrop, serde::Deserialize)]
@@ -408,7 +408,8 @@ async fn run_connected(
         return mosh::run(client, peer, options, terminal, events, cancel).await;
     }
 
-    let zsh_available = if LAUNCH_ZSH_FOR_SHITTY_UI && launch.workspace.is_none() {
+    let preview = preview_enabled(option_env!("VITE_SHITTYUI_PREVIEW"));
+    let zsh_available = if preview && launch.workspace.is_none() {
         tokio::select! {
             available = remote_has_zsh(&client) => available,
             _ = cancellation(cancel) => return Err(SessionError::new("SSH setup cancelled")),
@@ -416,7 +417,7 @@ async fn run_connected(
     } else {
         false
     };
-    let launch_zsh = should_launch_zsh_for_shitty_ui(LAUNCH_ZSH_FOR_SHITTY_UI, zsh_available);
+    let launch_zsh = should_launch_zsh_for_shitty_ui(preview, zsh_available);
     let mut channel = tokio::select! {
         result = client.channel_open_session() => result.map_err(display_error)?,
         _ = cancellation(cancel) => return Err(SessionError::new("SSH setup cancelled")),
@@ -677,6 +678,14 @@ mod tests {
         ZSH_PROBE_COMMAND, shell_start_wants_reply, should_launch_zsh_for_shitty_ui,
         zsh_launch_command,
     };
+
+    #[test]
+    fn ssh_uses_login_shell_unless_the_preview_is_explicit() {
+        for setting in [None, Some(""), Some("0"), Some("true")] {
+            assert!(!super::preview_enabled(setting));
+        }
+        assert!(super::preview_enabled(Some("1")));
+    }
 
     #[test]
     fn zsh_first_policy_is_guarded_and_independent_of_the_login_shell() {

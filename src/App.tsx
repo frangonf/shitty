@@ -1,3 +1,4 @@
+import { SHITTY_UI_PREVIEW } from "./terminal/rendererFlags";
 import { NetBird } from "./NetBird";
 import { demoTerminal, tauriTerminal } from "./tauriTerminal";
 import { copyTextToClipboard } from "./terminal/clipboard";
@@ -123,7 +124,8 @@ function App() {
       // Keep the preference usable for this app run if storage is denied.
     }
   }, [eInk]);
-  const [defaultView, setDefaultView] = useState(() => {
+  const [defaultView, setDefaultView] = useState<TerminalViewMode>(() => {
+    if (!SHITTY_UI_PREVIEW) return "terminal";
     try {
       return parseDefaultView(
         window.localStorage.getItem(DEFAULT_VIEW_STORAGE_KEY),
@@ -133,6 +135,7 @@ function App() {
     }
   });
   useEffect(() => {
+    if (!SHITTY_UI_PREVIEW) return;
     try {
       window.localStorage.setItem(DEFAULT_VIEW_STORAGE_KEY, defaultView);
     } catch {
@@ -395,7 +398,9 @@ function TerminalWorkspace({
   const connectedAt = liveSession?.connectedAt;
   const session = liveSession?.state ?? initialSessionState;
   const withFeed =
-    session.shittyUiAvailable !== false && liveSession?.transport !== "mosh";
+    SHITTY_UI_PREVIEW &&
+    session.shittyUiAvailable !== false &&
+    liveSession?.transport !== "mosh";
   const host = useMemo(
     () =>
       sessionId === null ? demoTerminal : tauriTerminal(sessionId, withFeed),
@@ -481,7 +486,7 @@ function TerminalWorkspace({
       (keyRowVisibility === "with-keyboard" && imeVisible));
   const integrationActive = uiSnapshot?.integration === "active";
   useEffect(() => {
-    if (connectedAt == null || integrationActive) return;
+    if (!withFeed || connectedAt == null || integrationActive) return;
     const timer = window.setTimeout(
       () => setIntegrationWaitElapsed(true),
       Math.max(
@@ -490,7 +495,7 @@ function TerminalWorkspace({
       ),
     );
     return () => window.clearTimeout(timer);
-  }, [integrationActive, connectedAt]);
+  }, [integrationActive, connectedAt, withFeed]);
   const integrationTimedOut = !integrationActive && integrationWaitElapsed;
 
   const feedAvailable = presentsShittyUiFeed(
@@ -500,7 +505,8 @@ function TerminalWorkspace({
     integrationTimedOut,
   );
   const surface = liveSurface(feedAvailable ? uiSnapshot : null, snapshot);
-  const modeDisabled = !feedAvailable && (legacyLiveLayout || !snapshot);
+  const modeDisabled =
+    !SHITTY_UI_PREVIEW || (!feedAvailable && (legacyLiveLayout || !snapshot));
   const showingShittyUi = viewMode === "blocks" && !modeDisabled;
   const feedPresented =
     showingShittyUi &&
@@ -766,7 +772,8 @@ function TerminalWorkspace({
     }
   };
 
-  if (preview) return <ShittyUiPreview onClose={() => setPreview(false)} />;
+  if (SHITTY_UI_PREVIEW && preview)
+    return <ShittyUiPreview onClose={() => setPreview(false)} />;
   const settingsButton = (
     <button
       type="button"
@@ -791,7 +798,11 @@ function TerminalWorkspace({
           {onMinimize && <SessionMinimizeButton onMinimize={onMinimize} />}
           <div
             className="flex min-w-0 flex-1 touch-pan-y items-baseline gap-2 select-none"
-            title="Swipe horizontally to switch terminal presentation"
+            title={
+              SHITTY_UI_PREVIEW
+                ? "Swipe horizontally to switch terminal presentation"
+                : undefined
+            }
             onPointerDown={beginHeaderSwipe}
             onPointerUp={finishHeaderSwipe}
             onPointerCancel={() => {
@@ -821,7 +832,7 @@ function TerminalWorkspace({
               </>
             )}
           </div>
-          {!isTauri() && (
+          {SHITTY_UI_PREVIEW && !isTauri() && (
             <button
               className="min-h-11 rounded border border-amber-700 px-2 text-sm text-amber-300"
               onClick={() => setPreview(true)}
@@ -837,7 +848,7 @@ function TerminalWorkspace({
               Pi · {agent.questions.length ? "Answer" : agent.phase}
             </button>
           )}
-          {connected && (
+          {SHITTY_UI_PREVIEW && connected && (
             <>
               <button
                 type="button"
@@ -908,7 +919,7 @@ function TerminalWorkspace({
               : "Connecting…"}
           </p>
         )}
-        {connected && (
+        {SHITTY_UI_PREVIEW && connected && (
           <div
             className={
               feedPresented ? "absolute inset-0" : "invisible absolute inset-0"
@@ -964,7 +975,7 @@ function TerminalWorkspace({
         </div>
       )}
 
-      {inputReady && feedPresented && (
+      {SHITTY_UI_PREVIEW && inputReady && feedPresented && (
         <ComposerBar
           phase={composerPhase}
           command={composerItem?.command ?? ""}
@@ -1046,6 +1057,7 @@ function TerminalWorkspace({
 
       {settingsOpen && (
         <TerminalSettings
+          presentation={SHITTY_UI_PREVIEW}
           extraKeys={extraKeys}
           onExtraKeys={setExtraKeys}
           defaultView={defaultView}
