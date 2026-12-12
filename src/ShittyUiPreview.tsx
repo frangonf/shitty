@@ -9,11 +9,17 @@ const sample = decodeShittyUiSnapshot(JSON.parse(example));
 export function ShittyUiPreview({ onClose }: { onClose: () => void }) {
   return (
     <main className="fixed inset-0 flex flex-col bg-zinc-950 text-zinc-100">
-      <header className="flex items-center justify-between gap-3 border-b border-zinc-800 px-3 py-2">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
         <div>
           <h1 className="font-semibold">ShittyUI preview</h1>
           <p className="text-xs text-zinc-400">Sample history · Read only</p>
         </div>
+        <a
+          href="/playground.html"
+          className="ml-auto inline-flex min-h-11 items-center px-1 text-sm text-amber-400"
+        >
+          Playground ↗
+        </a>
         <button
           type="button"
           className="min-h-11 rounded border border-zinc-700 px-3 text-sm"

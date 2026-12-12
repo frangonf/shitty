@@ -102,6 +102,22 @@ the same JSON through the real block store. A [Node test](../src/shittyui/core/c
 reads it without a browser or React. The browser preview renders the same
 file. This tests serialization and consumption within one repository.
 
+## Try a recording in a browser
+
+Run `mise run dev:web` and open
+[the standalone playground](http://127.0.0.1:1420/playground.html).
+The built `dist/playground.html` also works from a static HTTP server
+with the generated asset directory. Start with the failed test. Step
+through the diff, the successful retry and the session end. Compare
+**Phone width** with the full reader or switch themes mid-session.
+
+Choose **Drop update** to omit a delta. The inspector shows the incoming
+event while the reader stays on its last good revision. **Recover snapshot**
+uses the complete recording to supply a fresh snapshot. **Edit recording**
+accepts a local JSON array validated by the framework-free core. Search,
+pins and collapse stay local. Copy requires a browser clipboard. This page
+loads no native bridge and cannot submit shell input.
+
 ## Embed the React reader
 
 Import the [renderer](../src/shittyui/react/index.ts) and provide a positioned

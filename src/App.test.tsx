@@ -782,6 +782,7 @@ it("keeps the web preview independent of native IPC", async () => {
   click("Preview ShittyUI");
   expect(host.querySelectorAll("article")).toHaveLength(4);
   expect(host.textContent).toContain("Sample history");
+  expect(host.querySelector('a[href="/playground.html"]')).toBeTruthy();
   expect(host.querySelector("form")).toBeNull();
   click("Close preview");
   expect(host.textContent).toContain("Browser preview");

@@ -10,6 +10,11 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
+  build: {
+    rolldownOptions: {
+      input: { main: "index.html", playground: "playground.html" },
+    },
+  },
   clearScreen: false,
   server: {
     host: host ?? "127.0.0.1",
