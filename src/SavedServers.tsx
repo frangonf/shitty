@@ -74,6 +74,7 @@ export function SavedServers({
   }, []);
 
   useEffect(() => {
+    if (!isTauri()) return;
     const request = ++operation.current;
     void invoke<VaultStatus>("server_vault_status")
       .then(async (status) => {

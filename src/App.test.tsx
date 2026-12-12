@@ -1,16 +1,18 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import App from "./App";
+import * as snapshots from "./terminal/snapshot";
+import * as liveVt from "./terminal/liveVtModel";
 import type { ServerBookmark } from "./ServerBookmarks";
 import type { SessionEvent } from "./sessionState";
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
   invoke: vi.fn(),
-  isTauri: () => true,
+  isTauri: vi.fn(() => true),
 }));
 vi.mock("./terminal/TerminalView", () => ({ TerminalView: () => null }));
 vi.mock("./terminal/ConversationFeed", () => ({
@@ -34,8 +36,17 @@ beforeEach(async () => {
   vi.stubGlobal("innerHeight", 800);
   window.localStorage.clear();
   vi.mocked(invoke).mockReset();
-  vi.mocked(invoke).mockImplementation((command) => {
-    if (command === "session_connect") return Promise.resolve(1);
+  vi.mocked(isTauri).mockReturnValue(true);
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (
+      command === "session_connect" ||
+      command === "session_connect_profile"
+    ) {
+      (
+        args as { events: { onmessage: (event: SessionEvent) => void } }
+      ).events.onmessage({ type: "status", status: "connected" });
+      return Promise.resolve(1);
+    }
     if (command === "key_store_list") {
       return Promise.resolve({ available: false, keys: [] });
     }
@@ -55,6 +66,8 @@ afterEach(() => {
   host.remove();
   window.localStorage.clear();
   delete window.__SHITTY_IME_VISIBLE__;
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -85,6 +98,7 @@ it("minimizes live sessions from the header and the session list", async () => {
   vi.mocked(invoke).mockImplementation((command, args, options) => {
     if (command === "session_connect") {
       events = (args as { events: NonNullable<typeof events> }).events;
+      return Promise.resolve(1);
     }
     return fallback(command, args, options);
   });
@@ -196,7 +210,7 @@ it("unlocks saved servers and connects by profile ID without a saved secret in t
         unlocked: true,
         profiles,
       });
-    if (command === "session_connect_profile") return Promise.resolve(1);
+
     return fallback(command, args, options);
   });
   act(() => root.render(null));
@@ -436,6 +450,7 @@ it("switches two live sessions and disconnects only the selected connection", as
         args as { events: { onmessage: (event: SessionEvent) => void } }
       ).events;
       channels.set(id, channel);
+      channel.onmessage({ type: "status", status: "connected" });
       channel.onmessage({
         type: "title",
         title: id === 1 ? "First shell" : "Second shell",
@@ -518,4 +533,143 @@ it("switches two live sessions and disconnects only the selected connection", as
       .mocked(invoke)
       .mock.calls.filter(([command]) => command === "session_disconnect"),
   ).toEqual([["session_disconnect", { sessionId: 1 }]]);
+});
+
+it("waits for authentication before accepting input or timing out the integration", async () => {
+  vi.useFakeTimers();
+  let events!: { onmessage: (event: SessionEvent) => void };
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "session_connect") {
+      events = (args as { events: typeof events }).events;
+      return Promise.resolve(1);
+    }
+    return fallback(command, args, options);
+  });
+  await connect();
+  const input = host.querySelector<HTMLTextAreaElement>(
+    '[aria-label="Terminal input"]',
+  )!;
+  expect(input.disabled).toBe(true);
+  expect(host.textContent).toContain("Connecting…");
+  act(() => events.onmessage({ type: "status", status: "authenticating" }));
+  expect(host.textContent).toContain("Authenticating…");
+  expect(keyRow()).toBeNull();
+  act(() => {
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  });
+  expect(invoke).not.toHaveBeenCalledWith("session_key", expect.anything());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(12000);
+  });
+  act(() => events.onmessage({ type: "status", status: "connected" }));
+  expect(input.disabled).toBe(false);
+  const blocks = host.querySelector<HTMLButtonElement>(
+    'header [aria-pressed="false"]',
+  )!;
+  act(() => blocks.click());
+  expect(blocks.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(8000);
+  });
+  expect(blocks.disabled).toBe(true);
+  expect(host.querySelector('header [aria-pressed="true"]')?.textContent).toBe(
+    "Terminal",
+  );
+});
+
+it("routes modified Enter through the workspace and reflects shell fallback", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(snapshots, "decodeSnapshot").mockReturnValue(
+    snapshots.demoSnapshot(),
+  );
+  const derive = vi.spyOn(liveVt, "deriveLiveVtModel");
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "session_ui_snapshot")
+      return Promise.resolve({
+        version: 2,
+        revision: 1,
+        integration: "active",
+        items: [
+          {
+            kind: "command",
+            phase: "running",
+            id: 1,
+            command: "pi",
+            cursorOffset: null,
+            output: [],
+          },
+        ],
+      });
+    return fallback(command, args, options);
+  });
+  await connect();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(32);
+  });
+  expect(derive).not.toHaveBeenCalled();
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>('header [aria-pressed="false"]')!
+      .click(),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(32);
+  });
+  expect(derive).toHaveBeenCalled();
+  expect(host.querySelector('[aria-label="Stop command"]')).not.toBeNull();
+  const shift = [...keyRow()!.querySelectorAll("button")].find(
+    (button) => button.textContent === "Shift",
+  )!;
+  const enter = keyRow()!.querySelector<HTMLButtonElement>(
+    '[aria-label="Enter"]',
+  )!;
+  act(() => shift.click());
+  act(() => enter.click());
+  const input = host.querySelector<HTMLTextAreaElement>(
+    '[aria-label="Terminal input"]',
+  )!;
+  act(() => {
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        shiftKey: true,
+      }),
+    );
+  });
+  act(() => enter.click());
+  const keys = vi
+    .mocked(invoke)
+    .mock.calls.filter(([cmd]) => cmd === "session_key")
+    .map(([, args]) => args);
+  expect(keys).toMatchObject(
+    [true, true, false].map((shift) => ({
+      sessionId: 1,
+      input: { code: { kind: "enter" }, modifiers: { shift } },
+    })),
+  );
+  const { events } = vi
+    .mocked(invoke)
+    .mock.calls.find(([cmd]) => cmd === "session_connect")![1] as {
+    events: { onmessage: (event: SessionEvent) => void };
+  };
+  act(() => events.onmessage({ type: "shittyUiAvailable", available: false }));
+  expect(host.querySelector('header [aria-pressed="true"]')?.textContent).toBe(
+    "Terminal",
+  );
+  expect(host.querySelector('[aria-label="Command composer"]')).toBeNull();
+});
+
+it("keeps the web preview independent of native IPC", async () => {
+  act(() => root.render(null));
+  vi.mocked(isTauri).mockReturnValue(false);
+  vi.mocked(invoke).mockClear();
+  await act(() => Promise.resolve(root.render(<App />)));
+  expect(host.textContent).toContain("Browser preview");
+  expect(host.querySelector("fieldset")?.disabled).toBe(true);
+  expect(invoke).not.toHaveBeenCalled();
 });

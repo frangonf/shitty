@@ -46,6 +46,13 @@ mise run install
 ```
 
 Run `mise run dev` to open the desktop app at the SSH connection screen.
+Use `mise run dev:web` for a browser preview with a local demo snapshot.
+SSH connections and saved credentials require the desktop or Android app.
+
+On narrow screens, tap the current view in the header to switch between
+**Terminal** and **ShittyUI**. The header shows **Terminal** during fallback.
+For multiline input in a running app such as Pi, tap **Shift** then **Enter**
+on the key row.
 
 For Android, run `mise run android:init` once before using an emulator or phone.
 

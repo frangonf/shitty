@@ -22,6 +22,7 @@ describe("terminal settings", () => {
         <TerminalSettings
           session={{
             host: "example.com",
+            status: "connected",
             mode: "blocks",
             modeDisabled: false,
             onMode,

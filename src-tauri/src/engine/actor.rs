@@ -218,6 +218,23 @@ impl TerminalActor {
         self.events.recv().await
     }
 
+    /// Keep draining effects while the command queue is full. A completed
+    /// feed returns None. Cancellation leaves the pending chunk untouched.
+    pub(crate) async fn next_event_or_feed(
+        &mut self,
+        pending: &mut Option<Bytes>,
+    ) -> Result<Option<TerminalEvent>, ActorError> {
+        tokio::select! {
+            event = self.events.recv() => event.map(Some)
+                .ok_or_else(|| ActorError::new("terminal event stream closed")),
+            permit = self.handle.commands.reserve(), if pending.is_some() => {
+                let permit = permit.map_err(|_| ActorError::new("terminal actor is closed"))?;
+                permit.send(TerminalCommand::Feed(pending.take().expect("pending feed")));
+                Ok(None)
+            }
+        }
+    }
+
     pub async fn close(mut self) -> Result<(), ActorError> {
         let handle = self.handle.clone();
         let shutdown = handle.shutdown();
@@ -570,5 +587,35 @@ fn emit_effects(engine: &GhosttyEngine, events: &mpsc::Sender<TerminalEvent>) {
         if events.blocking_send(event).is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn saturated_feed_drains_events_without_dropping_input() {
+        let mut actor = TerminalActor::spawn(40, 8, 100).unwrap();
+        let count = EVENT_CAPACITY + COMMAND_CAPACITY + 10;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            // Fill the event queue and block the actor before filling its command queue.
+            actor.feed(Bytes::from(vec![7; count])).await.unwrap();
+            for _ in 0..COMMAND_CAPACITY {
+                actor.feed(Bytes::from_static(b"x")).await.unwrap();
+            }
+            let mut bells = 0;
+            let mut pending = Some(Bytes::from_static(b"\x07"));
+            while pending.is_some() || bells < count + 1 {
+                if actor.next_event_or_feed(&mut pending).await.unwrap()
+                    == Some(TerminalEvent::Bell)
+                {
+                    bells += 1;
+                }
+            }
+            actor.close().await.unwrap();
+        })
+        .await
+        .expect("terminal stopped making progress");
     }
 }
