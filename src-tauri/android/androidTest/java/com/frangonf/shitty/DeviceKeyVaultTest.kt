@@ -12,6 +12,21 @@ import javax.crypto.SecretKeyFactory
 
 @RunWith(AndroidJUnit4::class)
 class DeviceKeyVaultTest {
+    // Tauri also has an activity-aware constructor. Select the non-contextual
+    // overload explicitly and keep Jackson out of the app's public dependencies.
+    private fun testInvoke(
+        command: String,
+        args: String,
+        response: (Long, String) -> Unit,
+    ): app.tauri.plugin.Invoke {
+        val mapper = Class.forName("com.fasterxml.jackson.databind.ObjectMapper")
+        val constructor = app.tauri.plugin.Invoke::class.java.getConstructor(
+            java.lang.Long.TYPE, String::class.java, java.lang.Long.TYPE, java.lang.Long.TYPE,
+            Function2::class.java, String::class.java, mapper,
+        )
+        return constructor.newInstance(1L, command, 1L, 2L, response, args, mapper.getConstructor().newInstance())
+    }
+
     @Test
     fun authenticatedSaveAndUnlockSurviveReopeningAndCacheOnlyForTheAppRun() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -33,10 +48,7 @@ class DeviceKeyVaultTest {
                 val done = java.util.concurrent.CountDownLatch(1)
                 scenario.onActivity { activity ->
                     val response: (Long, String) -> Unit = { callback, data -> result.set(Pair(callback, data)); done.countDown() }
-                    val mapper = Class.forName("com.fasterxml.jackson.databind.ObjectMapper").getConstructor().newInstance()
-                    val invoke = app.tauri.plugin.Invoke::class.java.constructors.single().newInstance(
-                        1L, command, 1L, 2L, response, args, mapper
-                    ) as app.tauri.plugin.Invoke
+                    val invoke = testInvoke(command, args, response)
                     val plugin = existing ?: KeyStorePlugin(activity)
                     if (command == "save") plugin.save(invoke) else plugin.unlock(invoke)
                 }
@@ -105,13 +117,12 @@ class DeviceKeyVaultTest {
         androidx.test.core.app.ActivityScenario.launch(KeyVaultTestActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val plugin = KeyStorePlugin(activity)
-                // Tauri keeps Jackson an implementation dependency; do not add it to our app API.
                 val sendResponse: (Long, String) -> Unit = { callback, data -> result.set(Pair(callback, data)) }
-                val mapper = Class.forName("com.fasterxml.jackson.databind.ObjectMapper").getConstructor().newInstance()
-                val invoke = app.tauri.plugin.Invoke::class.java.constructors.single().newInstance(
-                    1L, "save", 1L, 2L, sendResponse,
-                    """{"name":"Cancelled test","privateKey":"synthetic-private-key","fingerprint":"SHA256:test"}""", mapper
-                ) as app.tauri.plugin.Invoke
+                val invoke = testInvoke(
+                    "save",
+                    """{"name":"Cancelled test","privateKey":"synthetic-private-key","fingerprint":"SHA256:test"}""",
+                    sendResponse,
+                )
                 plugin.save(invoke)
                 plugin.onDestroy(activity)
             }
