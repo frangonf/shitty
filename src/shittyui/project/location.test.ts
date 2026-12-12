@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { jobFragment, readJobLocation } from "./location";
+import { jobFragment, readJobLocation } from "@shittyui/potty";
 
 const id = "e6540e00-0f65-45d8-9d2a-0f0835cb124a";
 it("reopens only a bounded retained line of an opaque job", () => {

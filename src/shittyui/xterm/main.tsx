@@ -4,12 +4,10 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "../project/project.css";
 import "./example.css";
-import {
-  JobReader,
-  TaskMarkers,
-  copyTextToClipboard,
-  type CommandItem,
-} from "../embed";
+import { JobReader } from "@shittyui/react";
+import { TaskMarkers } from "@shittyui/xterm";
+import type { CommandItem } from "@shittyui/core";
+import { copyTextToClipboard } from "../../terminal/clipboard";
 
 const terminal = new Terminal({
   rows: 8,

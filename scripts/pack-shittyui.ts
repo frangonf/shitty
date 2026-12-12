@@ -73,12 +73,18 @@ try {
     core.manifest.exports["./" + asset] = "./" + asset;
   }
   pack(core);
-  const reader = compile("react");
-  reader.manifest.peerDependencies = {
-    ...reader.manifest.peerDependencies,
-    "@shittyui/core": core.manifest.version,
-  };
-  delete reader.manifest.dependencies;
+  function consumer(name: string) {
+    const reader = compile(name);
+    reader.manifest.peerDependencies = {
+      ...reader.manifest.peerDependencies,
+      "@shittyui/core": core.manifest.version,
+    };
+    delete reader.manifest.dependencies;
+    return reader;
+  }
+  pack(consumer("project"));
+  pack(consumer("xterm"));
+  const reader = consumer("react");
   const outputs = await build({
     configFile: false,
     publicDir: false,

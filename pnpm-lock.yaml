@@ -188,9 +188,15 @@ importers:
       '@shittyui/core':
         specifier: workspace:*
         version: link:src/shittyui/core
+      '@shittyui/potty':
+        specifier: workspace:*
+        version: link:src/shittyui/project
       '@shittyui/react':
         specifier: workspace:*
         version: link:src/shittyui/react
+      '@shittyui/xterm':
+        specifier: workspace:*
+        version: link:src/shittyui/xterm
       '@tauri-apps/api':
         specifier: 2.13.0
         version: 2.13.0
@@ -255,6 +261,12 @@ importers:
 
   src/shittyui/core: {}
 
+  src/shittyui/project:
+    dependencies:
+      '@shittyui/core':
+        specifier: workspace:*
+        version: link:../core
+
   src/shittyui/react:
     dependencies:
       '@shittyui/core':
@@ -263,6 +275,15 @@ importers:
       react:
         specifier: ^19.0.0
         version: 19.3.1
+
+  src/shittyui/xterm:
+    dependencies:
+      '@shittyui/core':
+        specifier: workspace:*
+        version: link:../core
+      '@xterm/xterm':
+        specifier: ^6.0.0
+        version: 6.0.0
 
 packages:
 

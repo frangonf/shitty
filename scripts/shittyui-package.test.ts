@@ -48,16 +48,34 @@ assert.throws(()=>decodeShittyUiSnapshot({...commands,version:9876}));
       "react-dom",
       "@types/react",
       "@types/react-dom",
+      "@xterm/xterm",
     ].map((name) => name + "@link:" + resolve("node_modules", name));
     execFileSync(
       "pnpm",
-      ["add", "--offline", "--ignore-scripts", reader, ...peers],
+      [
+        "add",
+        "--offline",
+        "--ignore-scripts",
+        reader,
+        ...["potty", "xterm"].map((name) =>
+          resolve(
+            "target/shittyui-pack/shittyui-" + name + "-" + version + ".tgz",
+          ),
+        ),
+        ...peers,
+      ],
       { cwd, stdio: "inherit" },
     );
     const reactProof = `
 import assert from "node:assert/strict";
 import {createElement as h} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
+import { TaskMarkers } from "@shittyui/xterm";
+import { readJob } from "@shittyui/potty";
+assert.equal(await readJob({}, {captured:false}),null);
+const markers=new TaskMarkers({session:"one",epoch:"one"});
+assert.equal(markers.reveal(1),false);
+markers.dispose();
 import {ShittyUi,JobReader,ToolReport} from "@shittyui/react";
 import {readerStyles} from "@shittyui/react/styles";
 import {decodeShittyUiSnapshot} from "@shittyui/core";
@@ -76,6 +94,8 @@ assert.ok(!readerStyles.includes("@source"));
     writeFileSync(
       join(cwd, "reader.tsx"),
       `
+export { TaskMarkers } from "@shittyui/xterm";
+export { readJob } from "@shittyui/potty";
 import { ShittyUi, type ShittyUiProps } from "@shittyui/react";
 import { readerStyles } from "@shittyui/react/styles";
 import type { ShittyUiSnapshot } from "@shittyui/core";
