@@ -25,6 +25,7 @@ import {
   isShellOutputItem,
   splitCommandAtCursor,
   type CommandItem,
+  type HistoryFilter,
   type ShittyUiSnapshot,
   type ShellOutputItem,
 } from "../core";
@@ -32,6 +33,7 @@ import {
 export interface ShittyUiHandle {
   /** Resume following and reveal the live block without stealing focus. */
   revealLive: () => void;
+  openHistory: (filter?: HistoryFilter) => void;
 }
 
 export type RunningSurface = (
@@ -41,7 +43,14 @@ export interface ShittyUiProps {
   memory?: FeedMemory | undefined;
   snapshot: ShittyUiSnapshot | null;
   theme?: "inherit" | "dark" | "light";
+  externalHistory?: boolean;
+  /** Host-owned launchers can stage a draft without sending any shell input. */
+  onStageCommand?: ((command: string) => void) | undefined;
   renderRunning?: RunningSurface;
+  /** A host may preserve a final grid separately from logical command output. */
+  renderCompleted?: (
+    item: CommandItem,
+  ) => { surface: ReactNode; status?: string } | null;
   subscribeBack?: (close: () => void) => () => void;
   onFocusInput?: () => void;
   onReuseCommand?: ((command: string) => void) | undefined;
@@ -63,7 +72,10 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
       snapshot,
       memory: sessionMemory,
       theme = "inherit",
+      externalHistory,
+      onStageCommand,
       renderRunning,
+      renderCompleted,
       subscribeBack,
       onFocusInput,
       onReuseCommand,
@@ -77,7 +89,8 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
     const content = useRef<HTMLDivElement | null>(null);
     const [localMemory] = useState(() => new FeedMemory());
     const memory = sessionMemory ?? localMemory;
-    const [historyOpen, setHistoryOpen] = useState(false);
+    const [historyOpen, setHistoryOpen] = useState<HistoryFilter | null>(null);
+    const [tools, setTools] = useState<number | null>(null);
     const [pinned, setPinned] = useState(memory.pinned);
     const [following, setFollowing] = useState(memory.mode === "following");
     const followingRef = useRef(following);
@@ -123,6 +136,26 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
         restoreAnchor(container.current, memory.anchor);
     }, [memory, collapsed, pinned, snapshot, following, unread]);
 
+    useLayoutEffect(() => {
+      if (tools === null) return;
+      const node = container.current;
+      const panel = node?.querySelector<HTMLElement>("[data-result-tools]");
+      if (!node || !panel) return;
+      // Reveal the tools and the first match without pushing the command above
+      // the viewport. Keep this explicit scroll as the next reading anchor.
+      const viewport = node.getBoundingClientRect();
+      const area = panel.getBoundingClientRect();
+      const delta = Math.min(
+        area.top - viewport.top - 44,
+        area.bottom + 56 - viewport.bottom,
+      );
+      if (delta > 0) {
+        node.scrollTop += delta;
+        if (!followingRef.current)
+          memory.position("inspecting", readAnchor(node));
+      }
+    }, [tools, memory]);
+
     useEffect(() => {
       const select = () => {
         const selection = document.getSelection();
@@ -141,7 +174,7 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
 
     useEffect(() => {
       if (!historyOpen) return;
-      return subscribeBack?.(() => setHistoryOpen(false));
+      return subscribeBack?.(() => setHistoryOpen(null));
     }, [historyOpen, subscribeBack]);
 
     const gestureRef = useRef(false);
@@ -183,11 +216,23 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
     const revealLive = useCallback(() => {
       setFollowingState(true);
       setUnread(false);
-      setHistoryOpen(false);
+      setTools(null);
+      setHistoryOpen(null);
       scrollToLive();
     }, [scrollToLive, setFollowingState]);
 
-    useImperativeHandle(ref, () => ({ revealLive }), [revealLive]);
+    const openHistory = useCallback(
+      (filter: HistoryFilter = "all") => {
+        setTools(null);
+        setFollowingState(false);
+        setHistoryOpen(filter);
+      },
+      [setFollowingState],
+    );
+    useImperativeHandle(ref, () => ({ revealLive, openHistory }), [
+      revealLive,
+      openHistory,
+    ]);
 
     /**
      * The live end of the feed is a bottom sentinel, not the scroll offsets: a
@@ -349,6 +394,17 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
       [collapsed],
     );
 
+    function togglePin(id: number) {
+      setPinned((current) => {
+        const next = new Set(
+          items
+            .filter((entry) => current.has(entry.id))
+            .map((entry) => entry.id),
+        );
+        if (!next.delete(id)) next.add(id);
+        return next;
+      });
+    }
     const showConnecting = revision === null || integration === "pending";
     return (
       <div
@@ -361,39 +417,30 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
             again.
           </p>
         )}
-        {items.some(
-          (item) => item.kind === "shellOutput" || item.phase === "completed",
-        ) && (
-          <div className="flex shrink-0 justify-end border-b border-zinc-800 px-2">
-            <button
-              className="min-h-9 px-2 text-xs text-zinc-300"
-              onClick={() => {
-                setFollowingState(false);
-                setHistoryOpen(true);
-              }}
-            >
-              Search history
-            </button>
-          </div>
-        )}
+        {!externalHistory &&
+          items.some(
+            (item) => item.kind === "shellOutput" || item.phase === "completed",
+          ) && (
+            <div className="flex shrink-0 justify-end border-b border-zinc-800 px-2">
+              <button
+                className="min-h-9 px-2 text-xs text-zinc-300"
+                onClick={() => openHistory()}
+              >
+                Search history
+              </button>
+            </div>
+          )}
         {historyOpen && (
           <History
+            key={historyOpen}
+            initialFilter={historyOpen}
+            onStage={onStageCommand}
             items={items}
             pinned={pinned}
-            onClose={() => setHistoryOpen(false)}
-            onPin={(id) =>
-              setPinned((current) => {
-                const next = new Set(
-                  items
-                    .filter((entry) => current.has(entry.id))
-                    .map((entry) => entry.id),
-                );
-                if (!next.delete(id)) next.add(id);
-                return next;
-              })
-            }
+            onClose={() => setHistoryOpen(null)}
+            onPin={togglePin}
             onOpen={(id, line) => {
-              setHistoryOpen(false);
+              setHistoryOpen(null);
               setFollowingState(false);
               toggleCollapsed(id, false);
               memory.position("inspecting", {
@@ -406,6 +453,7 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
         )}
         <div
           ref={container}
+          inert={!!historyOpen}
           onScroll={handleScroll}
           onPointerDownCapture={beginGesture}
           onPointerUpCapture={endGesture}
@@ -413,7 +461,7 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-zinc-950 p-2"
           aria-label="ShittyUI conversation"
         >
-          <div ref={content} className="flex min-h-full flex-col gap-3">
+          <div ref={content} className="flex min-h-full flex-col gap-1">
             {showConnecting && (
               <p className="px-2 py-3 text-sm text-zinc-500">
                 Connecting to shell…
@@ -424,13 +472,24 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
                 <CommandCard
                   key={item.id}
                   item={item}
+                  toolsOpen={tools === item.id}
+                  onTools={() => setTools(tools === item.id ? null : item.id)}
+                  pinned={pinned.has(item.id)}
+                  onPin={() => togglePin(item.id)}
+                  preview={
+                    !collapsed.has(item.id) &&
+                    item.phase === "completed" &&
+                    item.output.length > 14
+                  }
+                  hostDraft={!!onStageCommand}
                   collapsed={isCollapsed(item)}
                   copied={copied}
-                  canReuseCommand={canReuseCommand}
+                  canReuseCommand={canReuseCommand || !!onStageCommand}
                   renderRunning={renderRunning}
+                  renderCompleted={renderCompleted}
                   onFocusComposer={onFocusInput ? focusLive : undefined}
                   onEnterInspecting={enterInspecting}
-                  onReuseCommand={onReuseCommand}
+                  onReuseCommand={onStageCommand ?? onReuseCommand}
                   onInsertCompletion={onInsertCompletion}
                   onCopy={
                     onCopy ? (key, text) => void copyItem(key, text) : undefined
@@ -475,10 +534,17 @@ export const ShittyUi = forwardRef<ShittyUiHandle, ShittyUiProps>(
 
 function CommandCard({
   item,
+  toolsOpen,
+  onTools,
+  pinned,
+  onPin,
+  preview,
+  hostDraft,
   collapsed,
   copied,
   canReuseCommand,
   renderRunning,
+  renderCompleted,
   onFocusComposer,
   onEnterInspecting,
   onReuseCommand,
@@ -488,10 +554,17 @@ function CommandCard({
   onToggleCollapsed,
 }: {
   item: CommandItem;
+  toolsOpen: boolean;
+  onTools: () => void;
+  pinned: boolean;
+  onPin: () => void;
+  preview: boolean;
+  hostDraft: boolean;
   collapsed: boolean;
   copied: string | null;
   canReuseCommand: boolean;
   renderRunning: RunningSurface | undefined;
+  renderCompleted: ShittyUiProps["renderCompleted"];
   onFocusComposer: (() => void) | undefined;
   onEnterInspecting: () => void;
   onReuseCommand?: ((command: string) => void) | undefined;
@@ -500,6 +573,15 @@ function CommandCard({
   onShare: ShittyUiProps["onShare"];
   onToggleCollapsed: (id: number, collapsed: boolean) => void;
 }) {
+  const [query, setQuery] = useState("");
+  const filter = toolsOpen ? query.toLowerCase() : "";
+  const matches = useMemo(
+    () =>
+      filter
+        ? item.output.filter((line) => line.toLowerCase().includes(filter))
+        : null,
+    [filter, item.output],
+  );
   if (item.phase === "editing") {
     const { beforeCursor, afterCursor } = splitCommandAtCursor(
       item.command,
@@ -552,86 +634,216 @@ function CommandCard({
     );
   }
 
-  const status =
-    item.phase === "running" ? (
-      <span className="shrink-0 rounded bg-amber-950 px-1.5 py-0.5 text-xs text-amber-300">
-        running
-      </span>
-    ) : (
-      <span
-        className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
-          item.exitStatus === 0
-            ? "bg-emerald-950 text-emerald-300"
-            : item.exitStatus === null
-              ? "bg-zinc-800 text-zinc-300"
-              : "bg-red-950 text-red-300"
-        }`}
-      >
-        {item.exitStatus === null ? "exit unknown" : `exit ${item.exitStatus}`}
-      </span>
-    );
-
-  const copyKey = `command-${item.id}-command`;
-  const outputKey = `command-${item.id}-output`;
-  const resultKey = `command-${item.id}-result`;
+  const finalScreen =
+    item.phase === "completed" ? renderCompleted?.(item) : null;
+  const completed = item.phase === "completed";
+  const failed = item.exitStatus !== null && item.exitStatus !== 0;
   const live = item.phase === "running" ? renderRunning?.(item) : null;
-  const reflowableOutput = live?.output ?? item.output;
-
+  const lines = live?.output ?? item.output;
+  const hasOutput = completed && !finalScreen && lines.length > 0;
+  const toggleLabel = collapsed ? "Expand output" : "Collapse output";
+  const action =
+    "inline-flex size-10 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 focus-visible:outline-2 active:bg-zinc-800";
+  const copyKey = "command-" + item.id + "-command";
+  const outputKey = "command-" + item.id + "-output";
+  const resultKey = "command-" + item.id + "-result";
+  const matchesKey = "command-" + item.id + "-matches";
+  const prompt = (
+    <svg
+      aria-hidden="true"
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    >
+      <path d={hasOutput && !collapsed ? "m3 6 5 5 5-5" : "m6 3 5 5-5 5"} />
+    </svg>
+  );
   return (
     <article
       data-feed-item={item.id}
       aria-label={`Command ${item.command}`}
       data-live-fill={item.phase === "running" ? "" : undefined}
       onPointerDown={onEnterInspecting}
+      onKeyDown={(e) => {
+        if (toolsOpen && e.key === "Escape") {
+          e.stopPropagation();
+          onTools();
+          e.currentTarget
+            .querySelector<HTMLButtonElement>("[data-tools]")
+            ?.focus();
+        }
+      }}
       className={
-        item.phase === "running" && live
+        !completed && live
           ? "-mx-2 -mb-2 flex min-h-0 flex-1 flex-col overflow-hidden"
-          : "overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 shadow-sm"
+          : "relative min-w-0 shrink-0 overflow-hidden rounded-lg border " +
+            (failed ? "border-red-950" : "border-zinc-800")
       }
     >
       <header
         className={
-          item.phase === "running"
-            ? "flex items-center gap-2 px-3 py-1"
-            : "grid gap-1 border-b border-zinc-800 bg-zinc-900/70 px-3 py-2"
+          completed
+            ? "flex items-start gap-1 bg-zinc-900/70 pr-1"
+            : "flex items-center gap-2 px-3 py-1"
         }
       >
-        <div className="flex min-w-0 items-start gap-2">
-          <code className="terminal-font min-w-0 flex-1 text-sm break-words whitespace-pre-wrap text-zinc-100">
-            {item.command || "(command unavailable)"}
-          </code>
-          {item.durationMs !== undefined && (
-            <span className="shrink-0 text-xs text-zinc-400">
-              {item.durationMs < 1000
-                ? item.durationMs + " ms"
-                : (item.durationMs / 1000).toFixed(1) + " s"}
+        {hasOutput ? (
+          <button
+            type="button"
+            className={action + " text-amber-400"}
+            aria-label={toggleLabel}
+            aria-expanded={!collapsed}
+            title={toggleLabel}
+            onClick={() => onToggleCollapsed(item.id, !collapsed)}
+          >
+            {prompt}
+          </button>
+        ) : (
+          completed && (
+            <span className="flex size-10 shrink-0 items-center justify-center text-amber-400">
+              {prompt}
             </span>
+          )
+        )}
+        <code
+          className={
+            "terminal-font min-w-0 flex-1 text-sm text-zinc-100 " +
+            (completed ? "py-2.5 break-words whitespace-pre-wrap" : "truncate")
+          }
+        >
+          {item.command || "(command unavailable)"}
+        </code>
+        {pinned && (
+          <span aria-label="Pinned" className="py-2.5 text-sm text-amber-400">
+            ★
+          </span>
+        )}
+        {item.durationMs !== undefined && (
+          <span
+            className={
+              "shrink-0 self-start py-3 text-xs text-zinc-400 " +
+              (toolsOpen ? "" : "max-sm:sr-only")
+            }
+          >
+            {item.durationMs < 1000
+              ? item.durationMs + " ms"
+              : (item.durationMs / 1000).toFixed(1) + " s"}
+          </span>
+        )}
+        {!completed ? (
+          <span className="rounded bg-amber-950 px-1.5 py-0.5 text-xs text-amber-300">
+            running
+          </span>
+        ) : item.exitStatus === 0 ? (
+          <span
+            className="grid h-10 w-5 shrink-0 place-items-center text-emerald-300"
+            title="exit 0"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              stroke="currentColor"
+              strokeWidth="2"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path d="M2 8l4 4 8-8" />
+            </svg>
+            <span className="sr-only">exit 0</span>
+          </span>
+        ) : (
+          <span
+            className={
+              "mt-2.5 rounded px-1.5 py-0.5 text-xs " +
+              (failed ? "bg-red-950 text-red-300" : "bg-zinc-800 text-zinc-300")
+            }
+          >
+            {item.exitStatus === null
+              ? (finalScreen?.status ?? "exit unknown")
+              : "exit " + item.exitStatus}
+          </span>
+        )}
+        {completed &&
+          onReuseCommand &&
+          canReuseCommand &&
+          !item.commandTruncated &&
+          (hostDraft || isReusableCommand(item.command)) && (
+            <button
+              type="button"
+              aria-label="Edit command at the live prompt"
+              title="Edit command"
+              className={action}
+              onClick={() => onReuseCommand(item.command)}
+            >
+              <svg
+                aria-hidden="true"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+              >
+                <path d="m4 10 5 5m-5-5 5-5M4 10h10a6 6 0 0 1 0 12h-2" />
+              </svg>
+            </button>
           )}
-          {status}
-        </div>
-        {item.workingDirectory && item.phase !== "running" && (
-          <p className="truncate text-xs text-zinc-500">
-            {item.workingDirectory}
-          </p>
+        {completed && (
+          <button
+            type="button"
+            data-tools=""
+            aria-label="Result actions"
+            aria-expanded={toolsOpen}
+            title="Result actions"
+            className={action}
+            onClick={() => {
+              setQuery("");
+              onTools();
+            }}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 18 18"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <circle cx="3" cy="9" r="1.65" />
+              <circle cx="9" cy="9" r="1.65" />
+              <circle cx="15" cy="9" r="1.65" />
+            </svg>
+          </button>
         )}
       </header>
-
-      {item.phase === "completed" && (
-        <div className="flex flex-wrap gap-1 border-b border-zinc-900 px-2 py-1.5">
+      {completed && toolsOpen && (
+        <div
+          data-result-tools=""
+          className="flex flex-wrap items-center gap-1.5 border-y border-zinc-800 bg-zinc-900/50 px-3 py-2"
+        >
+          {item.workingDirectory && (
+            <p className="terminal-font w-full truncate pb-1 text-xs text-zinc-400">
+              {item.workingDirectory}
+            </p>
+          )}
           {onCopy && (
+            <button
+              type="button"
+              className={ACTION_BUTTON}
+              onClick={() => onCopy(copyKey, formatCopyCommand(item.command))}
+            >
+              {copied === copyKey ? "Copied" : "Copy command"}
+            </button>
+          )}
+          {onCopy && hasOutput && (
             <>
-              {" "}
               <button
                 type="button"
                 className={ACTION_BUTTON}
-                onClick={() => onCopy(copyKey, formatCopyCommand(item.command))}
-              >
-                {copied === copyKey ? "Copied" : "Copy command"}
-              </button>
-              <button
-                type="button"
-                className={ACTION_BUTTON}
-                onClick={() => onCopy(outputKey, formatCopyOutput(item.output))}
+                onClick={() => onCopy(outputKey, formatCopyOutput(lines))}
               >
                 {copied === outputKey ? "Copied" : "Copy output"}
               </button>
@@ -639,60 +851,93 @@ function CommandCard({
                 type="button"
                 className={ACTION_BUTTON}
                 onClick={() =>
-                  onCopy(resultKey, formatCopyResult(item.command, item.output))
+                  onCopy(resultKey, formatCopyResult(item.command, lines))
                 }
               >
                 {copied === resultKey ? "Copied" : "Copy result"}
               </button>
             </>
           )}
-          {item.output.length > 0 && (
-            <button
-              type="button"
-              className={ACTION_BUTTON}
-              aria-label={collapsed ? "Expand output" : "Collapse output"}
-              aria-expanded={!collapsed}
-              onClick={() => onToggleCollapsed(item.id, !collapsed)}
-            >
-              {collapsed ? "Expand output" : "Collapse output"}
-            </button>
+          <button
+            type="button"
+            className={ACTION_BUTTON}
+            aria-pressed={pinned}
+            onClick={onPin}
+          >
+            {pinned ? "Unpin" : "Pin result"}
+          </button>
+          {hasOutput && lines.length > 1 && (
+            <div className="flex w-full items-center gap-2 text-xs text-zinc-400">
+              <input
+                type="search"
+                aria-label="Filter output"
+                placeholder="Filter output…"
+                className="min-h-10 min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {matches && (
+                <>
+                  <span role="status">
+                    {matches.length} of {lines.length}
+                  </span>
+                  {onCopy && matches.length > 0 && (
+                    <button
+                      className={ACTION_BUTTON}
+                      onClick={() =>
+                        onCopy(matchesKey, formatCopyOutput(matches))
+                      }
+                    >
+                      {copied === matchesKey ? "Copied" : "Copy matches"}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           )}
-          {onReuseCommand &&
-            canReuseCommand &&
-            !item.commandTruncated &&
-            isReusableCommand(item.command) && (
-              <button
-                type="button"
-                className={ACTION_BUTTON}
-                aria-label="Edit command at the live prompt"
-                onClick={() => onReuseCommand(item.command)}
-              >
-                Edit
-              </button>
-            )}
-          <ResultActions
-            share={onShare}
-            item={item}
-            copy={onCopy}
-            copied={copied}
-          />
+          {!finalScreen && (
+            <ResultActions
+              share={onShare}
+              item={item}
+              copy={onCopy}
+              copied={copied}
+            />
+          )}
         </div>
       )}
-
       {item.commandTruncated && (
         <p className="px-3 py-1 text-xs text-amber-400">Command truncated</p>
       )}
       {item.outputTruncated && <TruncatedOutput />}
-      {reflowableOutput.length > 0 &&
-        (collapsed ? (
+      {!finalScreen &&
+        lines.length > 0 &&
+        (matches ? (
+          matches.length ? (
+            <OutputLines lines={lines} filter={filter} />
+          ) : (
+            <p className="px-3 py-2 text-sm text-zinc-400">No matching lines</p>
+          )
+        ) : collapsed ? (
           <p className="px-3 py-2 text-xs text-zinc-500">
-            {reflowableOutput.length} output lines hidden
+            {lines.length} output lines hidden
           </p>
+        ) : preview ? (
+          <>
+            <OutputLines lines={lines.slice(0, 2)} />
+            <button
+              type="button"
+              onClick={() => onToggleCollapsed(item.id, false)}
+              className="min-h-9 w-full border-y border-zinc-800 px-3 text-left text-xs text-amber-400 hover:bg-zinc-900"
+            >
+              Show {lines.length - 6} more lines
+            </button>
+            <OutputLines lines={lines.slice(-4)} start={lines.length - 4} />
+          </>
         ) : (
-          <OutputLines lines={reflowableOutput} />
+          <OutputLines lines={lines} />
         ))}
-
       {live?.surface}
+      {finalScreen?.surface}
     </article>
   );
 }
@@ -783,19 +1028,29 @@ function CompletionOptions({
   );
 }
 
-const OutputLines = memo(function OutputLines({ lines }: { lines: string[] }) {
+const OutputLines = memo(function OutputLines({
+  lines,
+  start = 0,
+  filter = "",
+}: {
+  lines: string[];
+  start?: number;
+  filter?: string;
+}) {
   return (
     <div className="grid px-3 py-2 text-sm leading-relaxed text-zinc-300">
-      {lines.map((line, index) => (
-        <div
-          // Logical lines are immutable but may repeat, so ordinal is the stable identity.
-          key={index}
-          data-output-line={index}
-          className="terminal-font min-w-0 break-words whitespace-pre-wrap"
-        >
-          {line || "\u00a0"}
-        </div>
-      ))}
+      {lines.map((line, index) =>
+        filter && !line.toLowerCase().includes(filter) ? null : (
+          <div
+            // Logical lines are immutable but may repeat, so ordinal is the stable identity.
+            key={index}
+            data-output-line={start + index}
+            className="terminal-font min-w-0 break-words whitespace-pre-wrap"
+          >
+            {line || "\u00a0"}
+          </div>
+        ),
+      )}
     </div>
   );
 });

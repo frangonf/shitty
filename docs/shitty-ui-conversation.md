@@ -2,7 +2,7 @@
 
 **Status:** Live VT block implemented; combined Motorola/Gboard acceptance pending
 **Date:** 2026-09-16
-**Updated:** 2026-12-06
+**Updated:** 2026-12-12
 **Scope:** Integrated zsh primary-screen sessions on mobile
 
 ## Summary
@@ -20,11 +20,9 @@ byte, interpret terminal state, encode input and derive shell lifecycle. React
 renders bounded lifecycle and decoded VT projections supplied by Rust; it never
 parses escape sequences and never becomes a second shell or TUI editor.
 
-Ordinary linear output becomes reflowable HTML. A running primary-screen
-application may instead expose a live, coordinate-preserving HTML VT surface
-inside its block. Canvas remains the visible presentation for classic Terminal
-mode, alternate-screen applications and compatibility fallback. ShittyUI
-therefore changes presentation, not terminal ownership.
+Completed linear output becomes reflowable HTML. The active shell prompt
+requires explicit editing state. All other decoded screens use an HTML grid
+in ShittyUI. Canvas remains available by selecting classic Terminal mode.
 
 ## Goal
 
@@ -181,17 +179,11 @@ we do not take its full background block implementation.
 
 ### Live primary-screen VT surface
 
-Ordinary newline-driven output remains a sequence of reflowable logical lines.
-When a running application addresses the cursor, erases rows or repeatedly
-updates a bounded primary-screen region, Rust exposes the current decoded cells,
-styles, cursor and geometry for that mutable region. React groups adjacent
-cells into HTML runs and preserves terminal coordinates.
-
-A cursor-hidden primary-screen frame reflows one line per terminal row because
-the application owns the whole screen and no mutable region is defined. The
-coordinate-preserving grouped-run grid returns when the cursor is visible. The
-`legacyCursorlessGrid` renderer flag keeps the old rigid cursorless grid for
-comparison.
+Rust exposes the decoded cells, styles, cursor and geometry. React groups
+adjacent cells into HTML runs and preserves the entire screen, including
+blank rows and cells above the cursor. Moving or hiding the cursor does
+not make earlier rows safe to reflow. The `legacyLiveLayout` renderer flag
+restores the earlier cursor-based presentation for comparison.
 
 This is terminal presentation, not semantic inference. OSC 133 still identifies
 only the outer shell command. The renderer does not need to know whether the
@@ -384,27 +376,21 @@ The content area is one vertically scrollable DOM feed. It renders shell output
 items, completed commands, the running command and the editing composer in
 chronological order. The old 45% height limit is removed.
 
-Ordinary running output uses reflowable logical lines. A cursor-addressed
-primary-screen application uses a live HTML VT surface inside the same running
-block. That surface preserves cell geometry, styles and cursor placement while
-the remote application owns its mutable region. It does not turn overwritten
-frames into feed items.
+The [presentation rule](shitty-ui-protocol.md#choose-the-live-view) keeps
+the whole current primary screen in the running command's card. Completed
+results use logical lines. Overwritten frames never become feed items.
 
-The primary-screen Canvas is not visible and does not receive pointer events.
+The canvas is invisible and inactive while the conversation is presented.
 It remains mounted or has an equivalent measurement surface so the remote PTY
 retains valid rows, columns and pixel dimensions.
 
 ### Terminal and compatibility presentation
 
-The complete Canvas grid is visible when:
-
-- the user selects Terminal;
-- the active screen is alternate;
-- zsh is unavailable;
-- semantic integration is known to have failed.
-
-Temporary alternate-screen presentation does not change the user's selected
-primary-screen mode.
+Terminal mode displays the complete canvas grid. In ShittyUI, alternate
+screens, mouse reporting and sessions without a live protocol item display
+a full HTML grid. The transparent canvas underneath continues to route
+pointer events for that grid. Temporary presentation changes preserve the
+selected mode and the mounted conversation.
 
 ### Pending integration
 
@@ -413,8 +399,8 @@ or connecting item. Startup bytes must remain in Ghostty and be recoverable in
 Terminal. Once integration is confirmed, primary startup output should be
 represented as a shell output item where safely derivable.
 
-If the zsh probe reports unavailable, the presented mode is Terminal while the
-selected ShittyUI preference remains unchanged for future sessions.
+If the zsh probe reports unavailable, preserve the untouched login shell and
+show its full screen in the selected renderer.
 
 ## Composer and input
 
@@ -507,13 +493,21 @@ Completed command and output text uses native DOM selection. Touch gestures in
 the feed must not be claimed by terminal scrolling or summon Gboard unless the
 composer is intentionally activated.
 
-Every completed command provides touch-sized actions for:
+Keep the command, outcome and reuse button together. The leading chevron
+collapses or expands output. Results longer than 14 lines initially show
+the first two and last four lines. Search still covers all retained lines
+and expands the matching result. The **…** button opens actions for just
+one result at a time. From there, pin it, copy the command, output or
+complete result, or filter lines and copy only matches. The copy actions
+for the full result keep their original meaning even while filtered.
 
-- copy command;
-- copy output;
-- copy complete result;
-- collapse or expand output;
-- edit a single-line, untruncated command at the live prompt.
+[Huevish's postmortem](https://github.com/frangonf/huevish/blob/464284b3ad8845f14e47444d8bda2ca853650075/docs/postmortem.md)
+records how inline widgets disrupted cell placement, selection and wrapping.
+Keep these controls outside the live grid. Warp's
+[contextual actions](https://github.com/warpdotdev/warp/blob/36f2de5563d7282759328cc5babd5f8e97c26e73/app/src/terminal/block_list_element.rs)
+and [output filter](https://github.com/warpdotdev/warp/blob/36f2de5563d7282759328cc5babd5f8e97c26e73/app/src/terminal/block_filter.rs)
+informed the interaction. The ShittyUI controls remain reachable by touch
+and keyboard without hover.
 
 Copy formatting is deterministic and tested for Unicode, multiline commands,
 blank lines and truncation markers. Editing a previous command (`clearDraft`)
@@ -570,7 +564,7 @@ background output, clear and alternate-screen exclusion.
 - Replace the split completed-list/Canvas layout in ShittyUI.
 - Render all semantic item phases in one feed.
 - Keep terminal measurement active while Canvas is not presented.
-- Preserve explicit Terminal selection and automatic alternate-screen forcing.
+- Preserve explicit Terminal selection and automatic alternate-screen switching.
 - Preserve feed position across presentation transitions.
 
 ### Phase 4: feed interaction
@@ -591,12 +585,12 @@ background output, clear and alternate-screen exclusion.
 - Keep OSC 133 as the outer shell lifecycle boundary.
 - Project Rust-owned terminal cells, style runs, cursor and geometry into the
   sole active running block without exposing raw VT to React.
-- Reflow newline-driven output while preserving coordinates for mutable rows.
+- Reflow completed output while preserving coordinates for the live grid.
 - Retain only real scrollback and current state, never overwritten frames.
 - Route plain Enter and negotiated modified keys to the running application.
 - Prove regular-mode Pi works without application-specific parsing as specified
   in [Pi regular-mode MVP acceptance](pi-mvp-acceptance.md).
-- Keep fullscreen Pi and all alternate-screen applications on rigid Canvas.
+- Keep fullscreen Pi and all alternate-screen applications on a rigid grid.
 
 ### Phase 6: physical acceptance
 
@@ -617,9 +611,9 @@ On the Motorola with Gboard, verify:
 - exiting regular-mode Pi restores the exact feed position in the same SSH
   session;
 - fullscreen Pi, Neovim and similar alternate-screen programs temporarily show
-  Canvas and restore the current session's feed position afterward;
+  the full grid and restore the current session's feed position afterward;
 - Terminal mode remains a complete fallback;
-- missing zsh starts the untouched login shell in Terminal presentation.
+- missing zsh starts the untouched login shell with the full grid.
 
 ## Completion criteria
 

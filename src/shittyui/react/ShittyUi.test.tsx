@@ -44,15 +44,23 @@ it("isolates themes, reading state and optional actions between viewers", () => 
           .click();
       });
     expect(light.textContent).not.toContain("Copy command");
-    click(light, "More");
+    const showActions = (view: Element) =>
+      act(() =>
+        view
+          .querySelector<HTMLButtonElement>('[aria-label="Result actions"]')!
+          .click(),
+      );
+    showActions(light);
+    click(light, "Sharing");
     expect(light.textContent).toContain("Share result");
     expect(light.textContent).not.toContain("Copy line");
     expect(dark.textContent).not.toContain("Share result");
+    showActions(dark);
     click(dark, "Copy command");
     expect(onCopy).toHaveBeenCalledOnce();
     click(light, "Search history");
     expect(light.querySelector("input[type=search]")).toBeTruthy();
-    expect(dark.querySelector("input[type=search]")).toBeNull();
+    expect(dark.querySelector('[aria-label="Command history"]')).toBeNull();
     expect(document.documentElement.hasAttribute("data-shittyui")).toBe(false);
     expect(onShare).not.toHaveBeenCalled();
   } finally {

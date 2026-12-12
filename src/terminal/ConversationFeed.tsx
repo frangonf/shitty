@@ -47,9 +47,10 @@ export const ConversationFeed = forwardRef<
   },
   ref,
 ) {
+  const legacy = useMemo(() => getRendererFlag("legacyLiveLayout"), []);
   const reflowCursorless = useMemo(
-    () => !getRendererFlag("legacyCursorlessGrid"),
-    [],
+    () => legacy && !getRendererFlag("legacyCursorlessGrid"),
+    [legacy],
   );
   const renderRunning: RunningSurface = (item) => {
     if (!liveVtFrame || liveVtFrame.model.altScreen) return null;
@@ -68,12 +69,16 @@ export const ConversationFeed = forwardRef<
         ),
       };
     }
-    const model = trimLiveVtModelToCursor(liveVtFrame.model);
+    // Neither a hidden cursor nor a prompt-like row identifies immutable text.
+    // A program may repaint any part of the screen on its next frame.
+    const model = legacy ? trimLiveVtModelToCursor(liveVtFrame.model) : full;
     return {
-      output: item.output.slice(
-        0,
-        Math.max(0, item.output.length - populatedLiveRowCount(model)),
-      ),
+      output: legacy
+        ? item.output.slice(
+            0,
+            Math.max(0, item.output.length - populatedLiveRowCount(model)),
+          )
+        : [],
       surface: (
         <LiveVtSurface
           frame={{ ...liveVtFrame, model }}

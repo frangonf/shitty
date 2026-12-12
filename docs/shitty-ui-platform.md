@@ -45,8 +45,8 @@ cleanup. Show the real exit status beside the captured lines. If an agent
 claims success while a linked job failed, retain both facts. If the job ID
 is missing, keep the records separate.
 
-A hidden cursor is a presentation hint in the current renderer. A dashboard
-and a paragraph can both hide it. Treat uncertain layouts as grids. Keep
+A dashboard and a paragraph can both hide the cursor. ShittyUI preserves
+the whole decoded grid in either case. Keep
 the core regression suite focused on repaint, progress lines, nested shells,
 Unicode, resize, alternate screens, truncated output and interrupted streams.
 Avoid per-program prompt patterns or inferring approvals from terminal text.

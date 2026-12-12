@@ -32,8 +32,8 @@ interpret VT, while React renders decoded logical output and live grid regions.
    history; React only presents decoded contracts.
 5. **Geometry follows terminal behavior.** Linear primary-screen output may
    reflow. Live cursor-addressed regions preserve rows and columns until PTY
-   resize lets the application repaint. Alternate-screen applications remain
-   rigid Canvas grids for the MVP.
+   resize lets the application repaint. Alternate-screen applications retain
+   the full grid in both ShittyUI and Terminal.
 6. **Compatibility is explicit.** Terminal presentation and untouched-shell
    startup remain available when ShittyUI integration cannot be established.
 7. **Mobile interaction is primary.** Every interaction must work with touch,
@@ -60,12 +60,10 @@ uses classic Terminal behavior.
 The current implementation provides the full-height conversation workspace.
 Editing, running and completed commands share one chronological DOM feed,
 output streams into the running command and the remote zsh prompt appears as a
-shell-owned composer. A running primary-screen command renders from the
-decoded terminal snapshot: a visible cursor keeps terminal coordinates as
-HTML, and a cursor-hidden frame reflows one line per terminal row. The
-primary-screen Canvas stays measured but hidden in
-integrated ShittyUI and remains the complete Terminal, alternate-screen and
-compatibility presentation.
+shell-owned composer. A running primary-screen command renders the full
+decoded terminal grid in HTML. Alternate screens, mouse tracking and missing
+prompt integration use a standalone HTML grid. The canvas remains measured
+and available by selecting Terminal. See the [presentation rule](shitty-ui-protocol.md#choose-the-live-view).
 
 The interaction layer includes touch selection and copy, collapse, safe command
 reuse, multiline composition, explicit Tab-completion choices and native zsh
@@ -79,9 +77,8 @@ acceptance checklist are specified in
 The fixture-backed generic live primary-screen VT surface is implemented inside
 the active block. The remaining combined MVP proof runs
 [regular-mode Pi inside ShittyUI](pi-mvp-acceptance.md) without Pi-specific
-semantics. Ordinary output reflows, Pi's cursor-hidden frames reflow one line
-per terminal row from the decoded snapshot, and fullscreen Pi remains the
-alternate-screen Canvas fallback. The journey still needs physical validation
+semantics. Completed output reflows. Both cursor-hidden and fullscreen frames
+retain their original rows and columns. The journey still needs physical validation
 of Gboard input, resize and exact feed restoration after Pi exits.
 
 The [roadmap](roadmap.md) now includes two optional modes. Named zmx

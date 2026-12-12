@@ -63,7 +63,9 @@ export function historyMatches(
           id: item.id,
           title,
           line,
-          preview: line >= 0 ? item.output[line] : undefined,
+          exitStatus: item.kind === "command" ? item.exitStatus : null,
+          canStage: item.kind === "command" && !item.commandTruncated,
+          preview: line >= 0 ? item.output[line] : item.output.at(-1),
         },
       ];
     })

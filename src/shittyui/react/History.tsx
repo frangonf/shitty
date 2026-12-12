@@ -3,20 +3,24 @@ import { historyMatches, type HistoryFilter } from "../core";
 import type { FeedItem } from "../core";
 
 export function History({
+  initialFilter = "all",
   items,
   pinned,
   onOpen,
+  onStage,
   onClose,
   onPin,
 }: {
+  initialFilter?: HistoryFilter;
   items: FeedItem[];
   pinned: ReadonlySet<number>;
   onOpen: (id: number, line: number) => void;
+  onStage?: ((command: string) => void) | undefined;
   onClose: () => void;
   onPin: (id: number) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<HistoryFilter>("all");
+  const [filter, setFilter] = useState<HistoryFilter>(initialFilter);
   const needle = useDeferredValue(query);
   const hits = useMemo(
     () => historyMatches(items, needle, filter, pinned),
@@ -34,6 +38,7 @@ export function History({
         </button>
       </div>
       <input
+        autoFocus
         type="search"
         className="min-h-11 rounded-lg border border-zinc-700 bg-zinc-900 px-3"
         aria-label="Search commands and output"
@@ -42,6 +47,13 @@ export function History({
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
+          if (
+            event.key === "Enter" &&
+            hits[0] &&
+            needle === query &&
+            !event.nativeEvent.isComposing
+          )
+            onOpen(hits[0].id, hits[0].line);
         }}
       />
       <div className="flex gap-2">
@@ -65,11 +77,18 @@ export function History({
           <div key={hit.id} className="flex items-center gap-2 py-1">
             <button
               type="button"
-              className="min-h-12 min-w-0 flex-1 text-left"
+              className="min-h-14 min-w-0 flex-1 text-left"
               onClick={() => onOpen(hit.id, hit.line)}
             >
-              <span className="terminal-font block truncate text-sm">
-                {hit.title}
+              <span className="flex items-center gap-2 text-sm">
+                <span className="terminal-font min-w-0 flex-1 truncate">
+                  {hit.title}
+                </span>
+                {!!hit.exitStatus && (
+                  <span className="shrink-0 rounded bg-red-950 px-1.5 py-0.5 text-xs text-red-300">
+                    exit {hit.exitStatus}
+                  </span>
+                )}
               </span>
               {hit.preview && (
                 <span className="block truncate text-xs text-zinc-400">
@@ -77,6 +96,18 @@ export function History({
                 </span>
               )}
             </button>
+            {onStage && hit.canStage && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onStage(hit.title);
+                }}
+                className="min-h-11 rounded px-2 text-sm text-amber-400 hover:bg-zinc-800"
+              >
+                Edit
+              </button>
+            )}
             <button
               type="button"
               className="size-11 text-xl text-amber-400"

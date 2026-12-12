@@ -160,9 +160,6 @@ export function LiveVtSurface({
 
   if (model.altScreen) return null;
 
-  const palette = terminalPalette(model.defaultFg, model.defaultBg, eInk);
-  const foreground = palette.foreground(DEFAULT_COLOR);
-  const background = palette.background(DEFAULT_COLOR);
   return (
     <div
       ref={observeCommit}
@@ -172,64 +169,98 @@ export function LiveVtSurface({
       onPointerCancel={cancelTap}
       onClick={endTap}
     >
-      <div
-        role="grid"
-        aria-label="Live primary-screen terminal"
-        aria-colcount={model.cols}
-        aria-rowcount={model.rows.length}
-        className="relative w-max select-text"
-        style={{
-          display: "grid",
-          gridTemplateColumns: `repeat(${model.cols}, ${cellWidth}px)`,
-          gridTemplateRows: `repeat(${model.rows.length}, ${cellHeight}px)`,
-          width: model.cols * cellWidth,
-          minHeight: model.rows.length * cellHeight,
-          color: foreground,
-          backgroundColor: background,
-          fontSize: 16,
-          fontVariantLigatures: "none",
-        }}
-      >
-        {model.rows.map((row, rowIndex) => (
-          <div
-            key={row.sourceRow}
-            role="row"
-            data-vt-row={row.sourceRow}
-            style={{ display: "contents" }}
-          >
-            {row.runs.map((run) => (
-              <span
-                key={run.startCol}
-                role="gridcell"
-                aria-colindex={run.startCol + 1}
-                aria-colspan={run.columnSpan}
-                data-vt-run={`${row.sourceRow}:${run.startCol}`}
-                className={
-                  (run.flags & FLAG_BLINK) !== 0 ? "vt-blink" : undefined
-                }
-                style={runStyle(run, palette, rowIndex, cellHeight)}
-              >
-                {run.text}
-              </span>
-            ))}
-          </div>
-        ))}
-        {model.cursor && (
-          <span
-            aria-hidden="true"
-            data-vt-cursor={cursorName(model.cursor.style)}
-            className="vt-cursor"
-            style={cursorStyle(
-              model.cursor.style,
-              model.cursor.col,
-              model.cursor.row,
-              cellHeight,
-              foreground,
-              eInk,
-            )}
-          />
-        )}
-      </div>
+      <TerminalGrid
+        model={model}
+        cellWidth={cellWidth}
+        cellHeight={cellHeight}
+        eInk={eInk}
+      />
+    </div>
+  );
+}
+
+/** A decoded screen in fixed cell coordinates. The host chooses which screens to display. */
+export function TerminalGrid({
+  model,
+  cellWidth,
+  cellHeight,
+  fontSize = 16,
+  eInk = false,
+}: {
+  model: LiveVtModel;
+  cellWidth: number;
+  cellHeight: number;
+  fontSize?: number;
+  eInk?: boolean;
+}) {
+  const palette = terminalPalette(model.defaultFg, model.defaultBg, eInk);
+  const foreground = palette.foreground(DEFAULT_COLOR);
+  const background = palette.background(DEFAULT_COLOR);
+  return (
+    <div
+      role="grid"
+      aria-label={
+        model.altScreen
+          ? "Live alternate-screen terminal"
+          : "Live primary-screen terminal"
+      }
+      data-sequence={model.sequence}
+      aria-colcount={model.cols}
+      aria-rowcount={model.rows.length}
+      className="relative w-max select-text"
+      style={{
+        display: "grid",
+        gridTemplateColumns: `repeat(${model.cols}, ${cellWidth}px)`,
+        gridTemplateRows: `repeat(${model.rows.length}, ${cellHeight}px)`,
+        width: model.cols * cellWidth,
+        minHeight: model.rows.length * cellHeight,
+        color: foreground,
+        backgroundColor: background,
+        fontSize,
+        fontVariantLigatures: "none",
+      }}
+    >
+      {model.rows.map((row, rowIndex) => (
+        <div
+          key={row.sourceRow}
+          role="row"
+          data-vt-row={row.sourceRow}
+          style={{ display: "contents" }}
+        >
+          {row.runs.map((run) => (
+            <span
+              key={run.startCol}
+              role="gridcell"
+              aria-colindex={run.startCol + 1}
+              aria-colspan={run.columnSpan}
+              data-vt-run={`${row.sourceRow}:${run.startCol}`}
+              className={
+                (run.flags & FLAG_BLINK) !== 0 ? "vt-blink" : undefined
+              }
+              style={runStyle(run, palette, rowIndex, cellHeight)}
+            >
+              {(run.flags & FLAG_HIDDEN) !== 0
+                ? " ".repeat(run.columnSpan)
+                : run.text}
+            </span>
+          ))}
+        </div>
+      ))}
+      {model.cursor && (
+        <span
+          aria-hidden="true"
+          data-vt-cursor={cursorName(model.cursor.style)}
+          className="vt-cursor"
+          style={cursorStyle(
+            model.cursor.style,
+            model.cursor.col,
+            model.cursor.row,
+            cellHeight,
+            foreground,
+            eInk,
+          )}
+        />
+      )}
     </div>
   );
 }

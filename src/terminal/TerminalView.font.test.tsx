@@ -86,6 +86,42 @@ describe("terminal font readiness", () => {
     host.remove();
   });
 
+  it("switches full primary and alternate grids without replacing the input canvas", async () => {
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: { load: () => Promise.resolve([]), ready: Promise.resolve() },
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const node = document.createElement("div");
+    const root = createRoot(node);
+    const size = { cellWidth: 9, cellHeight: 18 };
+    try {
+      const primary = demoSnapshot();
+      await act(() =>
+        Promise.resolve(
+          root.render(<TerminalView snapshot={primary} htmlGrid={size} />),
+        ),
+      );
+      const canvas = node.querySelector("canvas");
+      expect(canvas?.getAttribute("aria-hidden")).toBe("true");
+      expect(node.querySelectorAll("[data-vt-row]")).toHaveLength(primary.rows);
+      const alt = demoSnapshot();
+      Object.defineProperty(alt, "altScreen", { value: true });
+      act(() => root.render(<TerminalView snapshot={alt} htmlGrid={size} />));
+      const screen = node.querySelector(
+        '[aria-label="Live alternate-screen terminal"]',
+      );
+      expect(screen?.getAttribute("aria-colcount")).toBe(String(alt.cols));
+      expect(screen?.getAttribute("aria-rowcount")).toBe(String(alt.rows));
+      act(() => root.render(<TerminalView snapshot={alt} />));
+      expect(node.querySelector('[role="grid"]')).toBeNull();
+      expect(node.querySelector("canvas")).toBe(canvas);
+      expect(canvas?.getAttribute("aria-hidden")).toBe("false");
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it("repaints clean canvas rows when the E-ink palette changes", async () => {
     Object.defineProperty(document, "fonts", {
       configurable: true,

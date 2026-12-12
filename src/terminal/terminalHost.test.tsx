@@ -56,11 +56,15 @@ it("consumes a read-only host, resyncs retained history and falls back on invali
       },
     ],
   };
+  let recover!: (feed: typeof snapshot) => void;
+  const refreshed = new Promise<typeof snapshot>((resolve) => {
+    recover = resolve;
+  });
   const readFeed = vi
     .fn()
     .mockResolvedValueOnce(snapshot)
     .mockResolvedValueOnce({ ...snapshot, revision: 2, retained: [7, 8] })
-    .mockResolvedValueOnce({ ...snapshot, revision: 2 })
+    .mockReturnValueOnce(refreshed)
     .mockResolvedValueOnce({ ...snapshot, version: 99 });
   const source: TerminalHost = {
     readFrame: () => Promise.resolve(demoSnapshot()),
@@ -103,7 +107,7 @@ it("consumes a read-only host, resyncs retained history and falls back on invali
     const buttons = () => [...node.querySelectorAll("button")];
     act(() =>
       buttons()
-        .find((b) => b.textContent === "More")!
+        .find((b) => b.getAttribute("aria-label") === "Result actions")!
         .click(),
     );
     expect(node.textContent).not.toContain("Share result");
@@ -118,6 +122,12 @@ it("consumes a read-only host, resyncs retained history and falls back on invali
     expect(node.textContent).not.toContain("Copied");
     await render(2);
     expect(readFeed.mock.calls).toEqual([[null], [2], [null]]);
+    expect(node.textContent).toBe("Grid");
+    await act(async () => {
+      recover({ ...snapshot, revision: 2 });
+      await refreshed;
+    });
+    expect(node.textContent).toContain("/project");
     expect(failed).not.toHaveBeenCalled();
     await render(3);
     expect(failed).toHaveBeenCalledOnce();
