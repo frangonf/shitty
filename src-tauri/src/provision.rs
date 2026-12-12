@@ -118,6 +118,9 @@ pub async fn install_public_key(
         .map_err(|_| "Key verification timed out. Keep password access.")?
 }
 
+#[cfg(test)]
+mod loopback;
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;

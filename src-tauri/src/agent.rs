@@ -289,6 +289,29 @@ pub async fn agent_open(
 }
 
 #[cfg(test)]
+pub(crate) async fn test_handshake(mut channel: russh::Channel<russh::client::Msg>) {
+    let (_tx, rx) = mpsc::channel(1);
+    let (send, mut messages) = mpsc::unbounded_channel();
+    let events = tauri::ipc::Channel::new(move |message| {
+        if let tauri::ipc::InvokeResponseBody::Json(body) = message {
+            send.send(serde_json::from_str::<Value>(&body).unwrap())
+                .unwrap();
+        }
+        Ok(())
+    });
+    drive(
+        |_| panic!("startup must not notify"),
+        command("").unwrap(),
+        &mut channel,
+        rx,
+        &events,
+    )
+    .await
+    .unwrap();
+    assert_eq!(messages.try_recv().unwrap(), json!({"kind":"idle"}));
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
