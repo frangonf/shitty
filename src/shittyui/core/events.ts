@@ -1,6 +1,7 @@
 import {
   decodeShittyUiSnapshot,
   type ShittyUiSnapshot,
+  type FeedItem,
 } from "./semanticSnapshot";
 
 /** Experimental embedding envelope. Independent of the Rust snapshot version. */
@@ -105,6 +106,27 @@ export function negotiateFeed(
   };
 }
 
+// Own only the documented payload. Extension fields can be arbitrarily
+// nested, so never retain them or freeze objects belonging to the caller.
+function ownItem(item: FeedItem): FeedItem {
+  const output = item.output.slice();
+  Object.freeze(output);
+  const common = { id: item.id, output, outputTruncated: item.outputTruncated };
+  if (item.kind === "shellOutput")
+    return Object.freeze({ ...common, kind: item.kind });
+  return Object.freeze({
+    ...common,
+    kind: item.kind,
+    phase: item.phase,
+    command: item.command,
+    workingDirectory: item.workingDirectory,
+    commandTruncated: item.commandTruncated,
+    cursorOffset: item.cursorOffset,
+    exitStatus: item.exitStatus,
+    ...(item.durationMs === undefined ? {} : { durationMs: item.durationMs }),
+  });
+}
+
 export function decodeFeedEvent(value: unknown): FeedEvent {
   const data = record(value);
   const { session, epoch, version, type } = data;
@@ -122,7 +144,7 @@ export function decodeFeedEvent(value: unknown): FeedEvent {
     ) {
       throw new FeedProtocolError("Invalid end event");
     }
-    return { ...header, type, revision, reason };
+    return Object.freeze({ ...header, type, revision, reason });
   }
   if (type !== "snapshot" && type !== "update")
     throw new FeedProtocolError("Unknown feed event");
@@ -134,11 +156,13 @@ export function decodeFeedEvent(value: unknown): FeedEvent {
     throw new FeedProtocolError("Invalid semantic payload", { cause });
   }
   checkFeedLimits(feed);
+  feed.items = feed.items.map(ownItem);
+  Object.freeze(feed.items);
   if (type === "snapshot") {
     fields(data, [...common, "feed"]);
     if ("retained" in raw)
       throw new FeedProtocolError("A full snapshot cannot retain history");
-    return { ...header, type, feed };
+    return Object.freeze({ ...header, type, feed: Object.freeze(feed) });
   }
   fields(data, [...common, "feed", "baseRevision"]);
   const { baseRevision } = data;
@@ -155,12 +179,14 @@ export function decodeFeedEvent(value: unknown): FeedEvent {
   ) {
     throw new FeedProtocolError("Invalid feed update base");
   }
-  return {
+  const range: [number, number] = [retained[0], retained[1]];
+  Object.freeze(range);
+  return Object.freeze({
     ...header,
     type,
     baseRevision,
-    feed: { ...feed, retained: [retained[0], retained[1]] },
-  };
+    feed: Object.freeze({ ...feed, retained: range }),
+  });
 }
 
 /** Apply the same resource limits to each payload and reconstructed history. */

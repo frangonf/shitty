@@ -48,15 +48,15 @@ export class FeedHistory {
 }
 
 export type Delivery = "applied" | "ignored" | "refresh" | "ended";
-type End = Extract<FeedEvent, { type: "end" }>;
+export const MAX_RECORDING_EVENTS = 512;
 
-/** One instance per attachment. All input messages and returned snapshots are borrowed, immutable data. */
+/** One instance per attachment. Accepted events and snapshots are immutable and owned by the reader. */
 export class FeedReader {
   readonly #history = new FeedHistory();
   readonly #session: string;
   readonly #epoch: string;
   readonly #updates: boolean;
-  #end: End | null = null;
+  #event: FeedEvent | null = null;
   constructor(identity: FeedIdentity, agreement: FeedAgreement) {
     this.#session = identity.session;
     this.#epoch = identity.epoch;
@@ -65,8 +65,11 @@ export class FeedReader {
   get snapshot() {
     return this.#history.snapshot;
   }
+  get lastEvent() {
+    return this.#event;
+  }
   get end() {
-    return this.#end;
+    return this.#event?.type === "end" ? this.#event : null;
   }
   get needsSnapshot() {
     return !this.snapshot || this.#history.needsRefresh;
@@ -78,14 +81,14 @@ export class FeedReader {
       throw new FeedProtocolError("Event belongs to a different attachment");
     if (event.type === "update" && !this.#updates)
       throw new FeedProtocolError("Updates were not negotiated");
-    if (this.#end) return "ignored";
+    if (this.end) return "ignored";
     const current = this.snapshot?.revision ?? -1;
     const revision =
       event.type === "end" ? event.revision : event.feed.revision;
     if (revision < current) return "ignored";
     if (event.type === "end") {
       if (revision !== current || this.needsSnapshot) return this.#refresh();
-      this.#end = event;
+      this.#event = event;
       return "ended";
     }
     if (
@@ -98,9 +101,12 @@ export class FeedReader {
       (this.needsSnapshot || event.baseRevision !== current)
     )
       return this.#refresh();
-    return this.#history.apply(event.feed, checkFeedLimits)
-      ? "applied"
-      : "refresh";
+    const next = this.#history.apply(event.feed, checkFeedLimits);
+    if (!next) return "refresh";
+    Object.freeze(next.items);
+    Object.freeze(next);
+    this.#event = event;
+    return "applied";
   }
   #refresh(): Delivery {
     this.#history.invalidate();
@@ -115,7 +121,7 @@ export function replayFeed(
   count = events.length,
 ) {
   if (
-    events.length > 512 ||
+    events.length > MAX_RECORDING_EVENTS ||
     !Number.isInteger(count) ||
     count < 1 ||
     count > events.length

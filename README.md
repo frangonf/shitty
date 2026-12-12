@@ -52,6 +52,9 @@ mise run install
 
 Run `mise run dev` to open the desktop app at the SSH connection screen.
 Use `mise run dev:web` for a browser preview with a local demo snapshot.
+Open [ShittyUI Playground](http://127.0.0.1:1420/playground.html) while
+that server is running to replay a session, inspect events or test missing
+updates. It accepts [local JSON recordings](docs/shitty-ui-protocol.md).
 SSH connections and saved credentials require the desktop or Android app.
 
 On narrow screens, tap the current view in the header to switch between
