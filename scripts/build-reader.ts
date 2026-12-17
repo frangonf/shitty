@@ -42,7 +42,7 @@ export function createConsumer(cwd: string) {
 // peers are available in this temporary project. No workspace aliases or plugins.
 export async function buildReader(cwd: string, outDir: string) {
   install(cwd, ["react"], ["react", "react-dom"]);
-  for (const name of ["index.html", "style.css", "main.mjs"])
+  for (const name of ["index.html", "style.css", "main.ts"])
     copyFileSync(join("src/shittyui/consumer", name), join(cwd, name));
   await build({
     root: cwd,

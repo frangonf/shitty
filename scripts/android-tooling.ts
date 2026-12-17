@@ -89,8 +89,9 @@ export function parseAdbDevices(output: string): AndroidDevice[] {
     .split("\n")
     .slice(1)
     .map((line) => line.trim().split(/\s+/))
-    .filter(([, state]) => state === "device")
-    .map(([serial, state]) => ({ serial, state: state as "device" }));
+    .flatMap(([serial, state]) =>
+      serial !== undefined && state === "device" ? [{ serial, state }] : [],
+    );
 }
 
 export function selectPhysicalAndroidTarget(
@@ -143,7 +144,7 @@ export function selectDeviceSerial(
     );
   }
 
-  return devices.length === 1 ? devices[0].serial : null;
+  return devices.length === 1 ? (devices[0]?.serial ?? null) : null;
 }
 
 export function selectLatestVersionPath(paths: string[]): string | null {
@@ -171,15 +172,15 @@ export function selectAvdName(
 
 export function selectApkPath(paths: string[]): string {
   const applicationApks = paths.filter((path) => !path.includes("androidTest"));
+  const apk =
+    applicationApks.find((path) => path.includes("universal")) ??
+    applicationApks[0];
 
-  if (applicationApks.length === 0) {
+  if (apk === undefined) {
     throw new Error(
       "No installable Android APK was produced by the Tauri build.",
     );
   }
 
-  return (
-    applicationApks.find((path) => path.includes("universal")) ??
-    applicationApks[0]
-  );
+  return apk;
 }

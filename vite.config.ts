@@ -25,7 +25,7 @@ export default defineConfig(({ mode }): UserConfig => ({
     host: host ?? "127.0.0.1",
     port: 1420,
     strictPort: true,
-    hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
+    ...(host ? { hmr: { protocol: "ws", host, port: 1421 } } : {}),
   },
   envPrefix: ["VITE_", "TAURI_ENV_"],
 }));

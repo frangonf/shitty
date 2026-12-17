@@ -408,7 +408,7 @@ run = "pnpm exec vite preview --outDir target/potty --host 0.0.0.0 --port 5190 -
 [tasks."test:potty"]
 description = "Check Potty and ShittyUI in a disposable browser guest"
 depends = ["build:potty"]
-run = "node src/shittyui/potty/smoke.mjs"
+run = "node scripts/smoke-potty.ts"
 
 [tasks."build:project"]
 description = "Build the optional project reader against the private Potty session and React packages"
@@ -422,7 +422,7 @@ run = "pnpm exec vite preview target --outDir project --host 127.0.0.1 --port 51
 [tasks."test:project"]
 description = "Exercise the reader against a clean foreground Potty project"
 depends = ["build:project"]
-run = "node src/shittyui/project/smoke.mjs"
+run = "node scripts/smoke-project.ts"
 
 [tasks."build:rust"]
 description = "Build the Rust/Tauri desktop binary"

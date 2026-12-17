@@ -33,6 +33,7 @@ await build({
       "@potty/input": join(sdk, "client-core/terminal.cjs"),
       "@potty/pty": join(sdk, "session/pty.mjs"),
       "@potty/engine": join(sdk, "sidecar/engine.mjs"),
+      "unkernel/web": "/unkernel/web.mjs",
       "@vt/browser": join(ghost, "browser-terminal/index.js"),
       "@vt/effects": join(ghost, "browser-terminal/vt/effects.js"),
       "@vt/paste": join(ghost, "wasm/paste.js"),

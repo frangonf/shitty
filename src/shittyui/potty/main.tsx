@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { openGuest, type Guest } from "./runtime.mjs";
+import { openGuest, type Guest } from "./runtime";
 import "./style.css";
 
 const root = createRoot(document.getElementById("root")!);

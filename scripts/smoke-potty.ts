@@ -1,32 +1,24 @@
 // Private integration test. Serve the built guest on a temporary loopback port.
 import { strict as assert } from "node:assert";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { preview } from "vite";
-const potty = resolve(process.env.POTTY_ROOT ?? "../potty");
-const { chromium } = createRequire(resolve(potty, "package.json"))(
-  "playwright-core",
-);
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME,
-  args: ["--no-proxy-server"],
-});
-let server;
+import type { PreviewServer } from "vite";
+
+import { launchBrowser, servePreview } from "./smoke-browser.ts";
+
+const browser = await launchBrowser();
+let server: PreviewServer | undefined;
 try {
-  server = await preview({
-    configFile: false,
-    build: { outDir: resolve("target/potty") },
-    preview: { host: "127.0.0.1", port: 0 },
-  });
-  const url = "http://127.0.0.1:" + server.httpServer.address().port;
+  const served = await servePreview(resolve("target/potty"));
+  server = served.server;
+  const { url } = served;
   for (const width of [1350, 360]) {
     const page = await browser.newPage({ viewport: { width, height: 780 } });
-    const errors = [];
+    const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    const click = (name) =>
+    const click = (name: string) =>
       page.getByRole("button", { name, exact: true }).click();
     const input = page.getByRole("textbox", { name: "Guest command" });
-    async function run(value) {
+    async function run(value: string) {
       const next = await page.locator(".reader article").count();
       await input.fill(value);
       await input.press("Enter");
@@ -35,7 +27,7 @@ try {
         .nth(next)
         .waitFor({ state: "attached" });
     }
-    const output = (text) =>
+    const output = (text: string) =>
       page
         .locator(".reader [data-output-line]")
         .filter({ hasText: text })
@@ -50,18 +42,18 @@ try {
       await input.waitFor();
       await last.getByText("exit " + code, { exact: true }).waitFor();
     };
-    const screenContains = async (text) => {
+    const screenContains = async (text: string) => {
       await grid.filter({ hasText: text }).waitFor();
       assert.equal(await page.locator(".reader canvas").count(), 0);
     };
     await run("top");
     await screenContains("Load average");
     await screenContains("COMMAND");
-    const nextFrame = async (after) =>
+    const nextFrame = async (after: string | null) =>
       page.waitForFunction((previous) => {
         const current = document
           .querySelector(".reader")
-          .shadowRoot.querySelector("[role=grid]");
+          ?.shadowRoot?.querySelector<HTMLElement>("[role=grid]");
         return current && Number(current.dataset.sequence) > Number(previous);
       }, after);
     await nextFrame(await grid.getAttribute("data-sequence"));
@@ -83,7 +75,7 @@ try {
       await grid.evaluate((el) => {
         const r = el.getBoundingClientRect();
         const bounds = el
-          .closest('[aria-label="ShittyUI conversation"]')
+          .closest('[aria-label="ShittyUI conversation"]')!
           .getBoundingClientRect();
         return r.top >= bounds.top - 1 && r.bottom <= bounds.bottom + 1;
       }),
@@ -92,11 +84,11 @@ try {
     await keys.press("i");
     await page.keyboard.type("edited-in-vi");
     await screenContains("edited-in-vi");
-    const cursorAt = async (column) =>
+    const cursorAt = async (column: number) =>
       page.waitForFunction((x) => {
         const cursor = document
           .querySelector(".reader")
-          .shadowRoot.querySelector("[data-vt-cursor]");
+          ?.shadowRoot?.querySelector<HTMLElement>("[data-vt-cursor]");
         return cursor?.style.gridColumnStart === String(x);
       }, column);
     // vi moves the cursor back one column when it consumes Escape.
@@ -140,7 +132,7 @@ try {
     await primary.filter({ hasText: "primary-back-on-primary" }).waitFor();
     await click("Enter");
     await exit(7);
-    const restored = await last.locator("pre").textContent();
+    const restored = (await last.locator("pre").textContent()) ?? "";
     assert.match(restored, /back-on-primary/);
     assert.doesNotMatch(restored, /SECOND-SCREEN/);
     // Rapid input stays ordered. DECCKM changes the left-arrow encoding.
@@ -241,7 +233,7 @@ try {
     assert.ok(
       await last.locator("[data-output-line]").evaluate((line) => {
         const bounds = line
-          .closest('[aria-label="ShittyUI conversation"]')
+          .closest('[aria-label="ShittyUI conversation"]')!
           .getBoundingClientRect();
         const rect = line.getBoundingClientRect();
         return rect.top >= bounds.top && rect.bottom <= bounds.bottom + 1;

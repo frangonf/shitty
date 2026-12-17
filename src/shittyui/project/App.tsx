@@ -10,7 +10,7 @@ import {
 import { JobReader } from "@shittyui/react";
 import type { JobOutput } from "@shittyui/core";
 import { copyTextToClipboard } from "../../terminal/clipboard";
-import { hostWorkspace, PottyPanel, type Workspace } from "./sdk.mjs";
+import { hostWorkspace, PottyPanel, type Workspace } from "./sdk";
 
 function Result({
   workspace,
