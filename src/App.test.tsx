@@ -953,3 +953,86 @@ it("uses the classic grid without pulling a feed or rewriting the preview prefer
     "session_ui_snapshot",
   );
 });
+
+it.each(["missing zmx", "ended", "failed to end"])(
+  "reconnects a saved workspace only while it may still be running (%s)",
+  async (ending) => {
+    const fallback = vi.mocked(invoke).getMockImplementation()!;
+    const vault = {
+      available: true,
+      exists: true,
+      unlocked: true,
+      keys: [],
+      profiles: [
+        {
+          id: "2fac6921-5219-41e1-8d2e-abe0e8df9281",
+          name: "Home workstation",
+          host: "workstation.example",
+          port: 22,
+          username: "dev",
+          authentication: { type: "password", saved: true },
+        },
+      ],
+    };
+    vi.mocked(invoke).mockImplementation((command, args, options) => {
+      if (command === "server_vault_status") return Promise.resolve(vault);
+      if (command === "terminate_workspace" && ending === "failed to end")
+        return Promise.reject(new Error("Termination timed out."));
+      return fallback(command, args, options);
+    });
+    act(() => root.render(null));
+    await act(() => Promise.resolve(root.render(<App />)));
+    const type = (label: string, value: string) =>
+      act(() => {
+        const field = host.querySelector<HTMLInputElement>(
+          `[aria-label="${label}"]`,
+        )!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    type("Remote workspace", "dev");
+    await act(() =>
+      Promise.resolve(
+        host
+          .querySelector<HTMLButtonElement>(
+            '[aria-label="Connect to Home workstation"]',
+          )!
+          .click(),
+      ),
+    );
+    const { events } = vi
+      .mocked(invoke)
+      .mock.calls.find(
+        ([command]) => command === "session_connect_profile",
+      )![1] as { events: { onmessage: (event: SessionEvent) => void } };
+    if (ending === "missing zmx") {
+      act(() => {
+        events.onmessage({ type: "exitStatus", status: 127 });
+        events.onmessage({ type: "error", message: "Install zmx." });
+      });
+    } else {
+      act(() => settings().click());
+      type("Confirm workspace name", "dev");
+      await act(() =>
+        Promise.resolve(
+          [...host.querySelectorAll("button")]
+            .find((button) => button.textContent === "End workspace")!
+            .click(),
+        ),
+      );
+      expect(invoke).toHaveBeenCalledWith("terminate_workspace", {
+        sessionId: 1,
+        confirmedName: "dev",
+      });
+    }
+    act(() => events.onmessage({ type: "status", status: "disconnected" }));
+    expect(host.textContent.includes("Reconnecting to dev")).toBe(
+      ending === "failed to end",
+    );
+    if (ending === "missing zmx")
+      expect(host.textContent).toContain("Install zmx.");
+  },
+);

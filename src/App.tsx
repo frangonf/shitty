@@ -363,7 +363,7 @@ interface TerminalWorkspaceProps {
   onOpenSessions: (() => void) | undefined;
   onMinimize: (() => void) | undefined;
   onDisconnect: (sessionId: number) => void;
-  stopRecovery: (sessionId: number) => void;
+  stopRecovery: (sessionId: number) => () => void;
   onViewMode: Dispatch<SetStateAction<TerminalViewMode>>;
   onHostKeyDecision: (prompt: HostKeyPrompt) => void;
 }

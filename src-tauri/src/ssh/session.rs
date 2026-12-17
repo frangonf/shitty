@@ -455,17 +455,22 @@ async fn run_connected(
             .exec(true, format!("exec zmx attach {name}"))
             .await
             .map_err(display_error)?;
-        match tokio::select! {
-            result = channel.wait() => result,
+        let started = async {
+            loop {
+                if let Some(accepted) = request_reply(channel.wait().await.as_ref()) {
+                    break accepted;
+                }
+            }
+        };
+        let started = tokio::select! {
+            result = started => result,
             _ = tokio::time::sleep(Duration::from_secs(15)) => return Err(SessionError::new("Workspace attach timed out")),
             _ = cancellation(cancel) => return Err(SessionError::new("Attach cancelled")),
-        } {
-            Some(ChannelMsg::Success) => {}
-            _ => {
-                return Err(SessionError::new(
-                    "Could not start zmx. Check that zmx is installed and on PATH.",
-                ));
-            }
+        };
+        if !started {
+            return Err(SessionError::new(
+                "Could not start zmx. Check that zmx is installed and on PATH.",
+            ));
         }
     } else if launch_zsh {
         channel
@@ -543,13 +548,15 @@ async fn run_connected(
         }
     }
 
+    // Report the exit first. Without it the client treats the end as a lost
+    // connection and retries a workspace that cannot start.
+    if let Some(status) = exit_status {
+        send_event(events, SessionEvent::ExitStatus { status }).await?;
+    }
     if launch.workspace.is_some() && exit_status == Some(127) {
         return Err(SessionError::new(
             "Remote zmx is unavailable. Install it or select ordinary SSH.",
         ));
-    }
-    if let Some(status) = exit_status {
-        send_event(events, SessionEvent::ExitStatus { status }).await?;
     }
     let _ = channel.close().await;
     let _ = client
@@ -609,6 +616,15 @@ async fn cancellation(cancel: &mut watch::Receiver<bool>) {
 
 fn display_error(error: impl std::fmt::Display) -> SessionError {
     SessionError::new(error.to_string())
+}
+
+/// Whether the server accepted a channel request, or None to keep waiting.
+/// OpenSSH grows the channel window before it confirms an exec request.
+fn request_reply(message: Option<&ChannelMsg>) -> Option<bool> {
+    match message {
+        Some(ChannelMsg::WindowAdjusted { .. }) => None,
+        message => Some(matches!(message, Some(ChannelMsg::Success))),
+    }
 }
 
 // Some mobile test servers close channels when shell/exec requests ask for a
@@ -678,6 +694,18 @@ mod tests {
         ZSH_PROBE_COMMAND, shell_start_wants_reply, should_launch_zsh_for_shitty_ui,
         zsh_launch_command,
     };
+
+    #[test]
+    fn window_growth_is_not_a_reply_to_a_channel_request() {
+        use super::{ChannelMsg, request_reply};
+        let grown = ChannelMsg::WindowAdjusted {
+            new_size: 2_097_152,
+        };
+        assert_eq!(request_reply(Some(&grown)), None);
+        assert_eq!(request_reply(Some(&ChannelMsg::Success)), Some(true));
+        assert_eq!(request_reply(Some(&ChannelMsg::Failure)), Some(false));
+        assert_eq!(request_reply(None), Some(false));
+    }
 
     #[test]
     fn ssh_uses_login_shell_unless_the_preview_is_explicit() {

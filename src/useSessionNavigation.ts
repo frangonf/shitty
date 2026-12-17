@@ -70,6 +70,8 @@ export function useSessionNavigation(
     return () => window.removeEventListener("shitty:vault-locked", lock);
   }, []);
   const detached = useRef(new Set<number>());
+  // Separate from detached, so a failed termination cannot undo a detach.
+  const terminating = useRef(new Set<number>());
   const [connecting, setConnecting] = useState(false);
   const connectionAttempt = useRef<{ openOnConnect: boolean } | null>(null);
   const { screen, sessions, error } = navigation;
@@ -167,7 +169,8 @@ export function useSessionNavigation(
         }
         if (event.type === "status" && event.status === "disconnected") {
           onEnded(sessionId);
-          const intentional = detached.current.delete(sessionId);
+          const ending = terminating.current.delete(sessionId);
+          const intentional = detached.current.delete(sessionId) || ending;
           if (!intentional && active.current === sessionId) scheduleRecovery();
           setNavigation((state) => {
             const ended = state.sessions.find(
@@ -296,8 +299,12 @@ export function useSessionNavigation(
     updateSession,
     connect,
     disconnect,
+    /** Returns an undo for when the workspace turns out to still be running. */
     stopRecovery: (sessionId: number) => {
-      detached.current.add(sessionId);
+      terminating.current.add(sessionId);
+      return () => {
+        terminating.current.delete(sessionId);
+      };
     },
     minimize,
   };
