@@ -125,7 +125,7 @@ loads no native bridge and cannot submit shell input.
 
 ## Embed the React reader
 
-The [example host](../src/shittyui/consumer/main.mjs) installs the matching
+The [example host](../src/shittyui/consumer/main.ts) installs the matching
 core and React archives. Size the host and give each reader its own shadow
 root to contain the compiled reset and theme. No host Tailwind build is needed.
 
@@ -218,7 +218,7 @@ local pending a distribution review.
 
 ### Shell and screen boundaries
 
-The [guest adapter](../src/shittyui/potty/runtime.mjs) supplies a private
+The [guest adapter](../src/shittyui/potty/runtime.ts) supplies a private
 prompt record with a per-shell nonce, exit code and directory. Each
 submission travels as data to a private, short-lived guest script sourced
 in the current shell. This preserves the directory, variables and previous

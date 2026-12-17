@@ -8,7 +8,7 @@ import {
 import { TerminalGrid } from "../../terminal/LiveVtSurface";
 import type { ShittyUiHandle } from "@shittyui/react";
 import type { Key, LiveJob, MouseRequest } from "./liveJob";
-import { keyEvent } from "./runtime.mjs";
+import { keyEvent } from "./runtime";
 import { copyTextToClipboard } from "../../terminal/clipboard";
 
 const fontSize = 13;

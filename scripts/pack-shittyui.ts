@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
 // Compile only the exported graph. Never include a host build or its test fixtures by glob.
@@ -68,7 +68,7 @@ try {
     "protocol/recording.json",
     "fixtures/commands.json",
   ]) {
-    mkdirSync(join(core.dir, asset.split("/")[0]), { recursive: true });
+    mkdirSync(dirname(join(core.dir, asset)), { recursive: true });
     copyFileSync(join("src/shittyui", asset), join(core.dir, asset));
     core.manifest.exports["./" + asset] = "./" + asset;
   }

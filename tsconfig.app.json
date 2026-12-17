@@ -19,7 +19,12 @@
     "jsx": "react-jsx",
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
-    "paths": { "@/*": ["./src/*"] }
+    "paths": {
+      "@/*": ["./src/*"],
+      "@potty/*": ["./src/shittyui/potty/sdk.d.ts"],
+      "@vt/*": ["./src/shittyui/potty/sdk.d.ts"],
+      "unkernel/web": ["./src/shittyui/potty/sdk.d.ts"]
+    }
   },
   "include": ["src"]
 }

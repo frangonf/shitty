@@ -1,13 +1,17 @@
 import { createElement as h } from "react";
 import { createRoot } from "react-dom/client";
-import { decodeShittyUiSnapshot } from "@shittyui/core";
+import { decodeShittyUiSnapshot, type ShittyUiSnapshot } from "@shittyui/core";
 import commands from "@shittyui/core/fixtures/commands.json";
 import { ShittyUi } from "@shittyui/react";
 import { readerStyles } from "@shittyui/react/styles";
 
-function mount(id, snapshot, initialTheme) {
-  const host = document.getElementById(id);
-  const button = host.closest("section").querySelector("button");
+function mount(
+  id: string,
+  snapshot: ShittyUiSnapshot,
+  initialTheme: "light" | "dark",
+) {
+  const host = document.getElementById(id)!;
+  const button = host.closest("section")!.querySelector("button")!;
   const shadow = host.attachShadow({ mode: "open" });
   const root = createRoot(shadow);
   let theme = initialTheme;

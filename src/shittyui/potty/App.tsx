@@ -8,7 +8,7 @@ import {
   type ShittyUiSnapshot,
 } from "../embed";
 import { copyTextToClipboard } from "../../terminal/clipboard";
-import { PottyPanel, type Guest } from "./runtime.mjs";
+import { PottyPanel, type Guest } from "./runtime";
 import { LiveJob } from "./liveJob";
 import { FinalScreen, LiveKeys, LiveScreen } from "./LiveScreen";
 import gridStyles from "./grid.css?inline";

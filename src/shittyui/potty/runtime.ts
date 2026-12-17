@@ -1,18 +1,40 @@
 // The private Potty checkout supplies the React panel, PTY ownership, VT adapter
 // and session protocol. Only this optional build resolves these imports.
 import { sessions } from "@potty/session";
+import type { Attachment, PanelWorkspace, Workspace } from "@potty/session";
 import { ptyProvider } from "@potty/pty";
-import { makeAdapter } from "@potty/engine";
+import { makeAdapter, type Engine } from "@potty/engine";
 import { Ghostty, CellFlags, Key, KeyAction } from "@vt/browser";
 import { installEffects } from "@vt/effects";
 import { pasteText } from "@vt/paste";
-import { createKernel, checkSupport } from "/unkernel/web.mjs";
+import { createKernel, checkSupport } from "unkernel/web";
 import input from "@potty/input";
+import type { Delivery, OpenPty } from "./liveJob";
 import { ShellStream, Transcript } from "./shellStream";
+
+export interface Guest {
+  openPty: OpenPty;
+  workspace: PanelWorkspace;
+  readonly sessionId: string;
+  readonly directory: string;
+  dispose(): Promise<void>;
+}
+interface Shell {
+  workspace: Workspace;
+  lease: Attachment;
+  nonce: string;
+}
+interface Command {
+  receive: (event: Delivery) => void;
+  /** Set when the shell reports that the command began. */
+  transcript?: Transcript;
+  result?: Extract<Delivery, { type: "completed" }>;
+}
+
 export const keyEvent = input.keyEvent;
 export { PottyPanel } from "@potty/react";
 
-export async function openGuest() {
+export async function openGuest(): Promise<Guest> {
   const support = await checkSupport();
   if (!support.ok) throw new Error(support.problems.join(" "));
   const vt = await WebAssembly.compileStreaming(fetch("/ghostty.wasm"));
@@ -36,17 +58,17 @@ export async function openGuest() {
     Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
       b.toString(16).padStart(2, "0"),
     ).join("");
-  let shell;
-  let active;
+  let shell: Shell | undefined;
+  let active: Command | undefined;
   let directory = "";
   let status = 0;
   let disposed = false;
 
-  async function connect() {
+  async function connect(): Promise<Shell> {
     const nonce = id();
-    let ready;
-    let failed;
-    const prompt = new Promise((resolve, reject) => {
+    let ready!: () => void;
+    let failed!: (reason: Error) => void;
+    const prompt = new Promise<void>((resolve, reject) => {
       ready = resolve;
       failed = reject;
     });
@@ -55,16 +77,15 @@ export async function openGuest() {
       nonce,
       () => {
         if (!active) return;
-        active.started = true;
         active.transcript = new Transcript();
         // Start the live view at the origin, independent of the previous TUI.
-        engine.feed(encoder.encode("\x1bc"));
+        engine?.feed(encoder.encode("\x1bc"));
       },
       (code, cwd) => {
         directory = cwd;
         status = code;
         started = true;
-        if (active?.started && !active.result) {
+        if (active?.transcript && !active.result) {
           active.result = {
             type: "completed",
             exitCode: code,
@@ -74,22 +95,22 @@ export async function openGuest() {
         }
       },
     );
-    let engine;
+    let engine: Engine | undefined;
     const workspace = sessions(
       ptyProvider({
         project: "Browser Linux",
         createTerminal(size) {
-          engine = terminal(
+          const created = terminal(
             Ghostty.fromInstance(new WebAssembly.Instance(vt, {})),
             size,
           );
+          engine = created;
           return {
-            ...engine,
+            ...created,
             feed(bytes) {
               stream.push(bytes, (part) => {
-                if (active?.started && !active.result)
-                  active.transcript.append(part);
-                engine.feed(part);
+                if (active && !active.result) active.transcript?.append(part);
+                created.feed(part);
               });
             },
           };
@@ -116,13 +137,13 @@ export async function openGuest() {
         // Let the provider flush the prompt's terminal replies before writing
         // the next command. Otherwise a cursor query may consume its prefix.
         if (event.type === "snapshot" && started) ready();
-        if (!active?.started) return;
+        if (!active?.transcript) return;
         active.receive(event);
         // The SDK validates and publishes the final screen after each PTY read.
         if (event.type === "snapshot" && active.result) {
-          const current = active;
+          const { receive, result } = active;
           active = undefined;
-          current.receive(current.result);
+          receive(result);
         }
       },
       { name: "Browser Linux" },
@@ -170,7 +191,9 @@ export async function openGuest() {
           return {
             detach: () => watcher.detach(),
             send: (event) =>
-              active?.started && current === shell && current.lease.send(event),
+              active?.transcript !== undefined &&
+              current === shell &&
+              current.lease.send(event),
           };
         },
       },
@@ -199,7 +222,7 @@ export async function openGuest() {
         );
         if (staged.exitCode !== 0)
           throw Error("Could not prepare command in the guest.");
-        const current = { receive, started: false };
+        const current: Command = { receive };
         active = current;
         if (!lease.send({ type: "input", text: ". " + path + "\r" })) {
           active = undefined;

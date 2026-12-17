@@ -2,20 +2,77 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import { createRequire } from "node:module";
-import { preview } from "vite";
+import type { Browser, Page } from "playwright-core";
+import type { PreviewServer } from "vite";
+
+import { launchBrowser, servePreview } from "./smoke-browser.ts";
+
+// The private Potty checkout ships these modules without types.
+interface Session {
+  id: string;
+  pid: number;
+  send(event: { type: "input"; text: string }): boolean;
+  detach(): Promise<void>;
+}
+interface SessionRow {
+  id: string;
+  pid: number;
+  attached: boolean;
+  observers: number;
+}
+interface Manager {
+  open(
+    receive: () => void,
+    sessionId: undefined,
+    profile: { mode: "clean" },
+    options: { name: string; argv?: string[]; capture?: true },
+  ): Promise<Session>;
+  list(): Promise<SessionRow[]>;
+  close(): Promise<void>;
+}
+interface HostModule {
+  default: {
+    projectBinding(path: string, options: { stateRoot: string }): unknown;
+    connectProject(
+      binding: unknown,
+      options: { tasks: boolean; cleanOnly: boolean },
+    ): Manager;
+  };
+}
+interface Gateway {
+  url: string;
+  close(): Promise<void>;
+}
+interface WebModule {
+  serveWeb: (
+    manager: Manager,
+    options: {
+      root: string;
+      profile: { mode: "clean" };
+      allowTasks: boolean;
+      appOrigin: string;
+    },
+  ) => Promise<Gateway>;
+}
+declare global {
+  interface Window {
+    copied?: string;
+  }
+}
 
 const potty = resolve(process.env.POTTY_ROOT ?? "../potty");
-const { chromium } = createRequire(join(potty, "package.json"))(
-  "playwright-core",
-);
-const { default: host } = await import(
+const { default: host } = (await import(
   join(potty, "packages/sidecar/host.cjs")
-);
-const { serveWeb } = await import(join(potty, "apps/web/server.mjs"));
+)) as HostModule;
+const { serveWeb } = (await import(
+  join(potty, "apps/web/server.mjs")
+)) as WebModule;
 const dir = await mkdtemp("/tmp/sh-proj-");
 const root = join(dir, "test-project");
-let manager, web, app, browser;
+let manager: Manager | undefined;
+let web: Gateway | undefined;
+let app: PreviewServer | undefined;
+let browser: Browser | undefined;
 try {
   await mkdir(root);
   manager = host.connectProject(
@@ -44,34 +101,32 @@ try {
     },
   );
   await task.detach();
-  app = await preview({
-    configFile: false,
-    build: { outDir: resolve("target/project") },
-    preview: { host: "127.0.0.1", port: 0 },
-  });
-  const url = "http://127.0.0.1:" + app.httpServer.address().port;
+  const served = await servePreview(resolve("target/project"));
+  app = served.server;
+  const { url } = served;
   web = await serveWeb(manager, {
     root,
     profile: { mode: "clean" },
     allowTasks: true,
     appOrigin: url,
   });
-  browser = await chromium.launch({
-    executablePath: process.env.CHROME,
-    args: ["--no-proxy-server"],
-  });
-  let locator;
+  browser = await launchBrowser();
+  let locator = "";
   for (const width of [1280, 360]) {
-    const page = await browser.newPage({ viewport: { width, height: 780 } });
-    const errors = [];
+    const page: Page = await browser.newPage({
+      viewport: { width, height: 780 },
+    });
+    const errors: string[] = [];
     page.setDefaultTimeout(7500);
     page.on("pageerror", (error) => errors.push(error.message));
-    const click = (name) => page.getByRole("button", { name }).click();
+    const click = (name: string | RegExp) =>
+      page.getByRole("button", { name }).click();
     await page.addInitScript(() => {
       Object.defineProperty(navigator, "clipboard", {
         value: {
-          writeText: async (text) => {
+          writeText: (text: string) => {
             window.copied = text;
+            return Promise.resolve();
           },
         },
       });
@@ -85,7 +140,10 @@ try {
       .locator('[aria-label="Terminal screen"]')
       .filter({ hasText: "READY-" + shell.pid })
       .waitFor({ state: "attached" });
-    const watched = (await manager.list()).find((row) => row.id === shell.id);
+    const watched: SessionRow | undefined = (await manager.list()).find(
+      (row) => row.id === shell.id,
+    );
+    assert.ok(watched);
     assert.equal(watched.observers, 1);
     assert.equal(watched.attached, true);
     assert.ok(
@@ -116,7 +174,7 @@ try {
     );
     await click("Copy link to line 2051");
     await page.getByText("Link to line 2051 copied").waitFor();
-    locator = await page.evaluate(() => window.copied);
+    locator = (await page.evaluate(() => window.copied)) ?? "";
     assert.ok(locator === url + "/#job/" + task.id + "/2051");
     assert.deepEqual(errors, []);
     await click("Disconnect");
@@ -137,11 +195,11 @@ try {
   assert.ok(
     await target.evaluate((el) => {
       const row = el.getBoundingClientRect();
-      const area = el.parentElement.getBoundingClientRect();
+      const area = el.parentElement!.getBoundingClientRect();
       return row.top >= area.top && row.bottom <= area.bottom;
     }),
   );
-  assert.equal((await manager.list())[0].attached, false);
+  assert.equal((await manager.list())[0]?.attached, false);
   await next.getByRole("button", { name: /All sessions/ }).click();
   await next.getByRole("button", { name: /Interactive/ }).click();
   await next.getByRole("button", { name: "Take control" }).click();
@@ -159,6 +217,7 @@ try {
     .filter({ hasText: "watching" })
     .waitFor();
   const current = (await manager.list())[0];
+  assert.ok(current);
   assert.equal(current.attached, false);
   assert.equal(current.pid, shell.pid);
   await next.close();
