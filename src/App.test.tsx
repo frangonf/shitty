@@ -527,6 +527,7 @@ it("follows native keyboard visibility and accepts hardware keys with the row hi
       new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }),
     );
   });
+  await act(() => Promise.resolve());
   const sentKey = vi
     .mocked(invoke)
     .mock.calls.find(([command]) => command === "session_key");
@@ -584,7 +585,7 @@ it("switches two live sessions and disconnects only the selected connection", as
     });
     return event.defaultPrevented;
   };
-  const sendKey = () => {
+  const sendKey = async () => {
     act(() => {
       host.querySelector('[aria-label="Terminal input"]')!.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -594,6 +595,7 @@ it("switches two live sessions and disconnects only the selected connection", as
         }),
       );
     });
+    await act(() => Promise.resolve());
     return vi
       .mocked(invoke)
       .mock.calls.filter(([command]) => command === "session_key")
@@ -609,7 +611,7 @@ it("switches two live sessions and disconnects only the selected connection", as
   expect(back()).toBe(false);
   click("New connection");
   await connect();
-  expect(sendKey()).toMatchObject({ sessionId: 2 });
+  expect(await sendKey()).toMatchObject({ sessionId: 2 });
   act(() =>
     channels.get(2)?.onmessage({ type: "title", title: "First shell" }),
   );
@@ -620,7 +622,7 @@ it("switches two live sessions and disconnects only the selected connection", as
       (element) => element.textContent,
     ),
   ).toContain("ShittyUI");
-  expect(sendKey()).toMatchObject({ sessionId: 1 });
+  expect(await sendKey()).toMatchObject({ sessionId: 1 });
   act(() =>
     channels
       .get(2)
@@ -630,7 +632,7 @@ it("switches two live sessions and disconnects only the selected connection", as
   click("Sessions");
   click("Disconnect First shell");
   click("Second shell updated");
-  expect(sendKey()).toMatchObject({ sessionId: 2 });
+  expect(await sendKey()).toMatchObject({ sessionId: 2 });
   expect(
     vi
       .mocked(invoke)
@@ -748,7 +750,10 @@ it("routes modified Enter and keeps a live HTML screen if the shell feed disappe
       }),
     );
   });
-  act(() => enter.click());
+  await act(async () => {
+    enter.click();
+    await vi.advanceTimersByTimeAsync(0);
+  });
   const keys = vi
     .mocked(invoke)
     .mock.calls.filter(([cmd]) => cmd === "session_key")
