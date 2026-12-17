@@ -56,3 +56,18 @@ it("pairs out-of-order results by an explicit call ID and keeps ambiguous events
   ).toHaveLength(3);
   expect(receiveAgent(state, end).entries).toHaveLength(3);
 });
+
+it("keeps a turn running through a model error but not a rejected prompt", () => {
+  const running = receiveAgent(emptyAgent(), { kind: "running" });
+  const retrying = receiveAgent(running, {
+    kind: "error",
+    text: "overloaded",
+    running: true,
+  });
+  expect(retrying.phase).toBe("running");
+  expect(retrying.entries.at(-1)).toMatchObject({ text: "overloaded" });
+  expect(receiveAgent(retrying, { kind: "idle" }).phase).toBe("ready");
+  expect(receiveAgent(running, { kind: "error", text: "busy" }).phase).toBe(
+    "ready",
+  );
+});
