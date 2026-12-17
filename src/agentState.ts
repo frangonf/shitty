@@ -1,6 +1,8 @@
 import { pairTool, type ToolStarted, type ToolResult } from "@shittyui/core";
 export type AgentEvent =
-  | { kind: "text" | "user" | "error" | "closed"; text: string }
+  | { kind: "text" | "user" | "closed"; text: string }
+  /** A model error inside a turn can be retried, so the agent is still running. */
+  | { kind: "error"; text: string; running?: boolean }
   | { kind: "running" | "idle" }
   | ToolStarted
   | ToolResult
@@ -63,7 +65,9 @@ export function receiveAgent(state: AgentState, event: AgentEvent): AgentState {
       event.kind === "closed"
         ? "closed"
         : event.kind === "error"
-          ? "ready"
+          ? event.running
+            ? state.phase
+            : "ready"
           : event.kind === "user"
             ? "running"
             : state.phase,

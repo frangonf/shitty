@@ -23,7 +23,7 @@ interface TerminalSettingsProps {
     host: string;
     workspace?: string | null;
     sessionId?: number;
-    stopRecovery: () => void;
+    stopRecovery: () => () => void;
     status: SessionStatus;
     mode: TerminalViewMode;
     modeDisabled: boolean;
@@ -294,7 +294,7 @@ function Terminate({
 }: {
   name: string;
   sessionId: number;
-  stopRecovery: () => void;
+  stopRecovery: () => () => void;
 }) {
   const [value, setValue] = useState("");
   const [note, setNote] = useState("");
@@ -315,14 +315,17 @@ function Terminate({
         disabled={value !== name}
         className="min-h-11 text-red-300 disabled:opacity-50"
         onClick={() => {
-          stopRecovery();
+          const resumeRecovery = stopRecovery();
           setValue("");
           void invoke("terminate_workspace", {
             sessionId,
             confirmedName: value,
           }).then(
             () => setNote("Workspace ended."),
-            (reason) => setNote(String(reason)),
+            (reason) => {
+              resumeRecovery();
+              setNote(String(reason));
+            },
           );
         }}
       >

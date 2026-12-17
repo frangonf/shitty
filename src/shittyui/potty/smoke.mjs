@@ -280,6 +280,10 @@ try {
     await search.fill("false");
     const failed = page.locator('[aria-label="Command history"]');
     await failed.getByText("false", { exact: true }).waitFor();
+    // "false" is listed before the deferred filter settles.
+    await failed
+      .getByRole("heading", { name: "History · 1", exact: true })
+      .waitFor();
     assert.equal(
       await failed.getByRole("button", { name: "Pin result" }).count(),
       1,

@@ -443,7 +443,8 @@ export function HostField({
             checked={routed}
             onChange={() => update(routed ? address : prefix + address)}
           />
-          Use NetBird
+          {/* Maestro drops bare text that follows an input in its label. */}
+          <span>Use NetBird</span>
         </label>
       )}
       {routed && joined && (

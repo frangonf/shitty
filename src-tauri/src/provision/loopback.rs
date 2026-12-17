@@ -89,6 +89,11 @@ impl server::Handler for Peer {
             session.exit_status_request(channel, 0)?;
             return session.close(channel);
         }
+        if data == b"exec zmx attach missing" {
+            session.channel_success(channel)?;
+            session.exit_status_request(channel, 127)?;
+            return session.close(channel);
+        }
         if Some(channel) == self.terminal {
             assert_eq!(data, b"exec zmx attach dev");
             return session.channel_success(channel);
@@ -204,6 +209,61 @@ async fn exercise_channels(key: PrivateKey) {
         }
     }
     panic!("missing disconnection event")
+}
+
+// The client retries a workspace that ends without an exit status.
+#[tokio::test]
+async fn missing_zmx_reports_its_exit_before_the_error() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let config = server::Config {
+            keys: vec![fixture(42)],
+            ..Default::default()
+        };
+        let peer = Peer {
+            bootstrap: None,
+            expected: fixture(7).public_key().clone(),
+            installed: Arc::new(AtomicBool::new(false)),
+            terminal: None,
+            agent: None,
+        };
+        if let Ok(session) = server::run_stream(Arc::new(config), stream, peer).await {
+            let _ = session.await;
+        }
+    });
+    let manager = SessionManager::new(KnownHosts::default(), None);
+    let (id, mut events) = manager
+        .connect_workspace(
+            target_options("127.0.0.1", port),
+            None,
+            Some("missing".into()),
+            Transport::Ssh,
+        )
+        .await
+        .unwrap();
+    let ending = tokio::time::timeout(Duration::from_secs(20), async {
+        await_connected(&manager, id, &mut events).await;
+        let mut ending = Vec::new();
+        while let Some(event) = events.recv().await {
+            match event {
+                SessionEvent::ExitStatus { status } => ending.push(status.to_string()),
+                SessionEvent::Error { message } => ending.push(message),
+                _ => {}
+            }
+        }
+        ending
+    })
+    .await
+    .expect("loopback SSH deadline");
+    assert_eq!(
+        ending,
+        [
+            "127",
+            "Remote zmx is unavailable. Install it or select ordinary SSH."
+        ]
+    );
 }
 
 fn options(port: u16) -> ConnectOptions {

@@ -90,7 +90,8 @@ fn project(v: &Value) -> Option<Value> {
             json!({"kind":"text","text":text(&v["assistantMessageEvent"]["delta"])})
         }
         "message_end" if v["message"]["errorMessage"].is_string() => {
-            json!({"kind":"error","text":text(&v["message"]["errorMessage"])})
+            // Pi may retry. Only agent_settled ends the turn.
+            json!({"kind":"error","running":true,"text":text(&v["message"]["errorMessage"])})
         }
         "tool_execution_start" => {
             json!({"kind":"tool","callId":call_id(v),"text":text(&v["toolName"]),"path":text(&v["args"]["path"])})
@@ -388,6 +389,20 @@ mod tests {
         assert_eq!(v["diffTruncated"], true);
         assert_eq!(v["diff"].as_str().unwrap().chars().count(), 16384);
         assert_eq!(call_id(&json!({"toolCallId":"x".repeat(257)})), None);
+    }
+    #[test]
+    fn only_a_message_error_leaves_the_turn_running() {
+        let message =
+            project(&json!({"type":"message_end","message":{"errorMessage":"overloaded"}}))
+                .unwrap();
+        assert_eq!(
+            message,
+            json!({"kind":"error","running":true,"text":"overloaded"})
+        );
+        let rejected =
+            project(&json!({"type":"response","command":"prompt","success":false,"error":"busy"}))
+                .unwrap();
+        assert_eq!(rejected, json!({"kind":"error","text":"busy"}));
     }
     #[test]
     fn reports_only_new_questions_and_completed_runs() {
