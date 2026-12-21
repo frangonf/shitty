@@ -1,9 +1,6 @@
 name: CI
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions: {}
@@ -45,8 +42,40 @@ jobs:
           ZIZMOR_GITHUB_TOKEN: ${{ github.token }}
         run: mise run actions:audit
 
+  dagger:
+    name: Dagger ${{ matrix.trial }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    permissions:
+      contents: read # checkout only
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Dagger
+        uses: dagger/dagger-for-github@27b130bf0f79a7f6fbbbe0fbca6760dc9bb40a77 # v8.4.1
+        with:
+          version: "1.0.0"
+      - name: Cold checks
+        run: dagger --progress=plain api call check --source=.
+      - name: Same engine unchanged
+        run: dagger --progress=plain api call check --source=.
+      - name: Same engine Rust edit
+        run: |
+          printf '\n// Benchmark input change\n' >> src-tauri/src/main.rs
+          dagger --progress=plain api call check --source=.
+
   web:
-    name: Web checks (native mise)
+    name: Web ${{ matrix.trial }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
@@ -102,7 +131,12 @@ jobs:
         run: pnpm build:web
 
   rust:
-    name: Rust checks (native mise)
+    name: Rust ${{ matrix.cache }} ${{ matrix.trial }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3]
+        cache: [warm, cold]
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
@@ -149,6 +183,7 @@ jobs:
         run: mise install --locked rust zig mr-boxington
 
       - name: Restore mbx closure
+        if: matrix.cache == 'warm'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/mbx-closure.tar
