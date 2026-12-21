@@ -1,0 +1,5 @@
+minimumReleaseAgeExclude:
+  - "@dagger.io/core@1.0.0"
+
+allowBuilds:
+  protobufjs: false

@@ -1,0 +1,12 @@
+[modules.ci]
+source = "ci"
+main = true
+
+[modules.dagger-typescript-sdk]
+source = "github.com/dagger/typescript-sdk"
+
+[sdks.typescript]
+module = "dagger-typescript-sdk"
+
+[sdks.typescript.scopes.ci]
+is-module = true
