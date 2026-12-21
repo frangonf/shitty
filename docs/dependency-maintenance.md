@@ -15,9 +15,9 @@ build-script approvals and integrity checks enabled. Prefer
 advisories. No npm overrides or advisory exclusions are currently needed.
 
 The Dagger module is separate from the frontend workspace. Its generated SDK is
-ignored; run `mise exec -- dagger develop -m ci` before typechecking it. Its
-`ci/pnpm-lock.yaml` is committed; `ci/` has no `pnpm-workspace.yaml` or
-`.npmrc`, so supply-chain settings must be mirrored explicitly when updating `ci/`.
+committed; run `mise exec -- dagger generate -y` after module changes. Its
+`ci/pnpm-lock.yaml` and `ci/pnpm-workspace.yaml` are independent of the frontend.
+Review supply-chain settings separately when updating `ci/`.
 
 `.github/dependabot.yml` runs weekly grouped `cargo` (`/src-tauri`, minor/patch),
 `npm` (`/`, minor/patch), and `github-actions` updates with a 7-day cooldown,

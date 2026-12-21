@@ -1,4 +1,5 @@
-import { dag, Directory, func, object } from "@dagger.io/dagger";
+import { dag, Directory } from "@dagger.io/core";
+import { func, object } from "@dagger.io/module";
 
 type CheckStep = {
   name: string;
@@ -70,7 +71,8 @@ const SOURCE_EXCLUDES = [
   ".git",
   ".mise",
   "ci/node_modules",
-  "ci/sdk",
+  "ci/clients",
+  "ci/entrypoint",
   "dist",
   "node_modules",
   "src-tauri/target",
