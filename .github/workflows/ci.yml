@@ -45,6 +45,33 @@ jobs:
           ZIZMOR_GITHUB_TOKEN: ${{ github.token }}
         run: mise run actions:audit
 
+  project:
+    name: Project checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      MISE_AUTO_INSTALL: "false"
+    permissions:
+      contents: read # checkout reads the source tree and mise lockfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.11.12
+          install: false
+          cache: true
+
+      - name: Install locked Dagger CLI
+        run: mise install --locked dagger
+
+      - name: Run Dagger checks
+        run: dagger --progress=plain api call check --source=.
+
   web:
     name: Web checks (native mise)
     runs-on: ubuntu-26.04

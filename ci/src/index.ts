@@ -8,6 +8,7 @@ type CheckStep = {
 
 const FRONTEND_CHECKS: readonly CheckStep[] = [
   { name: "audit", command: ["pnpm", "audit", "-r"] },
+  { name: "tauri", command: ["pnpm", "check:tauri"] },
   { name: "format", command: ["pnpm", "format:check"] },
   { name: "lint", command: ["pnpm", "lint"] },
   { name: "typecheck", command: ["pnpm", "typecheck"] },
