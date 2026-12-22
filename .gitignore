@@ -64,7 +64,12 @@
 !/test-fixtures/vt/pi-regular.snapshot-v1.bin
 !/ci/.gitattributes
 !/ci/.gitignore
-!/ci/dagger.json
+!/dagger.toml
+!/dagger.lock
+!/ci/dagger-module.toml
+!/ci/clients/**
+!/ci/entrypoint/**
+!/ci/pnpm-workspace.yaml
 !/ci/package.json
 !/ci/pnpm-lock.yaml
 !/ci/src/**
