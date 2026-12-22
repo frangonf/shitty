@@ -1,4 +1,4 @@
-import { dag, Directory, File } from "@dagger.io/core";
+import { dag, Directory } from "@dagger.io/core";
 import { func, object } from "@dagger.io/module";
 
 type CheckStep = {
@@ -217,48 +217,6 @@ export class Ci {
   @func()
   async rust(source: Directory): Promise<string> {
     return this.execute(this.rustBase(source), RUST_CHECKS);
-  }
-
-  private mbxBase(source: Directory) {
-    return this.rustBase(source)
-      .withMountedCache("/root/.cache/mbx", dag.cacheVolume("shitty-mbx-1-30"))
-      .withEnvVariable("CI", "true")
-      .withEnvVariable("MBX_CACHE_EXPORT_GROUP", "benchmark")
-      .withExec(["mise", "install", "--locked", "mr-boxington"])
-      .withExec(["mbx", "--version"]);
-  }
-
-  @func()
-  async mbx(source: Directory, archive?: File): Promise<string> {
-    let base = this.mbxBase(source);
-    if (archive) {
-      base = base
-        .withMountedFile("/tmp/import.tar", archive)
-        .withExec(["mbx", "cache", "import", "/tmp/import.tar"]);
-    }
-    const checks = RUST_CHECKS.map(({ name, command }) => ({
-      name,
-      command: name === "format" ? command : ["mbx", ...command.slice(1)],
-    }));
-    const [frontend, rust] = await Promise.all([
-      this.frontend(source),
-      this.execute(base, checks),
-    ]);
-    return `frontend: ${frontend}\nrust: ${rust}`;
-  }
-
-  @func()
-  async bundle(source: Directory): Promise<File> {
-    return this.mbxBase(source)
-      .withExec([
-        "mbx",
-        "cache",
-        "export",
-        "--group",
-        "benchmark",
-        "/tmp/mbx.tar",
-      ])
-      .file("/tmp/mbx.tar");
   }
 
   @func()

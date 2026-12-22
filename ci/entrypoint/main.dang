@@ -33,32 +33,21 @@ type Entrypoint implements ModuleEntrypoint {
   pub types: [TypeDef!]! {
     [
       typeDef
-        .withObject("Ci", sourceMap: sourceMap("src/index.ts", 84, 14))
-        .withFunction(
-          function("bundle", typeDef.withObject("File"))
-            .withSourceMap(sourceMap("src/index.ts", 251, 9))
-            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 251, 16)),
-        )
+        .withObject("Ci", sourceMap: sourceMap("src/index.ts", 83, 14))
         .withFunction(
           function("check", typeDef.withKind(TypeDefKind.STRING_KIND))
-            .withSourceMap(sourceMap("src/index.ts", 265, 9))
-            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 265, 15)),
+            .withSourceMap(sourceMap("src/index.ts", 222, 9))
+            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 222, 15)),
         )
         .withFunction(
           function("frontend", typeDef.withKind(TypeDefKind.STRING_KIND))
-            .withSourceMap(sourceMap("src/index.ts", 213, 9))
-            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 213, 18)),
-        )
-        .withFunction(
-          function("mbx", typeDef.withKind(TypeDefKind.STRING_KIND))
-            .withSourceMap(sourceMap("src/index.ts", 232, 9))
-            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 232, 13))
-            .withArg("archive", typeDef.withObject("File").withOptional(true), sourceMap: sourceMap("src/index.ts", 232, 32)),
+            .withSourceMap(sourceMap("src/index.ts", 212, 9))
+            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 212, 18)),
         )
         .withFunction(
           function("rust", typeDef.withKind(TypeDefKind.STRING_KIND))
-            .withSourceMap(sourceMap("src/index.ts", 218, 9))
-            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 218, 14)),
+            .withSourceMap(sourceMap("src/index.ts", 217, 9))
+            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 217, 14)),
         )
         .withConstructor(
           function("", typeDef.withObject("Ci")),

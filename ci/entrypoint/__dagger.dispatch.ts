@@ -70,13 +70,6 @@ async function invoke(
           return await serializeCi(__result)
         }
 
-        case "bundle": {
-          const __parent = rebuildCi(parentJson)
-          const __arg_source = args["source"] === undefined || args["source"] === null ? args["source"] : __loadCoreObject(args["source"], "Directory")
-          const __result = await __parent.bundle(__arg_source)
-          return await (__result).id()
-        }
-
         case "check": {
           const __parent = rebuildCi(parentJson)
           const __arg_source = args["source"] === undefined || args["source"] === null ? args["source"] : __loadCoreObject(args["source"], "Directory")
@@ -88,14 +81,6 @@ async function invoke(
           const __parent = rebuildCi(parentJson)
           const __arg_source = args["source"] === undefined || args["source"] === null ? args["source"] : __loadCoreObject(args["source"], "Directory")
           const __result = await __parent.frontend(__arg_source)
-          return __result
-        }
-
-        case "mbx": {
-          const __parent = rebuildCi(parentJson)
-          const __arg_source = args["source"] === undefined || args["source"] === null ? args["source"] : __loadCoreObject(args["source"], "Directory")
-          const __arg_archive = args["archive"] === undefined || args["archive"] === null ? args["archive"] : __loadCoreObject(args["archive"], "File")
-          const __result = await __parent.mbx(__arg_source, __arg_archive)
           return __result
         }
 

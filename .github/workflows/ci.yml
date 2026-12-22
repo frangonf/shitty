@@ -43,14 +43,12 @@ jobs:
         run: mise run actions:audit
 
   dagger:
-    name: Dagger ${{ matrix.mode }} ${{ matrix.trial }}
+    name: Dagger ${{ matrix.cleanup }} ${{ matrix.trial }}
     strategy:
       fail-fast: false
       matrix:
         trial: [1, 2, 3]
-        mode: [check, mbx]
-    env:
-      MODE: ${{ matrix.mode }}
+        cleanup: [keep, reclaim]
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
@@ -60,10 +58,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Reclaim runner space
+      - name: Monitor disk
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android
           df -h /
+          (while true; do df -B1 --output=avail / | tail -1; sleep 5; done) > "$RUNNER_TEMP/free-bytes" 2>/dev/null &
+          echo "$!" > "$RUNNER_TEMP/monitor-pid"
+      - name: Free runner disk space
+        if: matrix.cleanup == 'reclaim'
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
@@ -73,64 +75,221 @@ jobs:
       - name: Install Dagger
         run: mise install --locked dagger
       - name: Cold checks
-        run: dagger --progress=plain api call "$MODE" --source=.
-      - name: Same engine unchanged
-        run: dagger --progress=plain api call "$MODE" --source=.
-      - name: Export mbx closure
-        if: matrix.mode == 'mbx'
+        run: dagger --progress=plain api call check --source=.
+      - name: Disk headroom
+        if: always()
         run: |
-          dagger --progress=plain api call bundle --source=. export --path "$RUNNER_TEMP/dagger-mbx.tar"
-          du -h "$RUNNER_TEMP/dagger-mbx.tar"
+          kill "$(cat "$RUNNER_TEMP/monitor-pid")" || true
           df -h /
-      - name: Save benchmark seed
-        if: matrix.mode == 'mbx' && matrix.trial == 1
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/dagger-mbx.tar
-          key: benchmark-mbx-${{ github.run_id }}
-      - name: Same engine Rust edit
-        run: |
-          printf '\n// Benchmark input change\n' >> src-tauri/src/main.rs
-          dagger --progress=plain api call "$MODE" --source=.
+          awk 'NR==1 {start=min=$1} $1<min {min=$1} END {printf "Disk GiB start=%.2f min=%.2f samples=%d\n",start/2^30,min/2^30,NR}' "$RUNNER_TEMP/free-bytes"
 
-  restored:
-    name: Restored mbx ${{ matrix.trial }}
-    needs: dagger
+  web:
+    name: Web ${{ matrix.trial }}
     strategy:
       fail-fast: false
       matrix:
         trial: [1, 2, 3]
     runs-on: ubuntu-26.04
-    timeout-minutes: 40
+    timeout-minutes: 10
+    env:
+      MISE_AUTO_INSTALL: "false"
     permissions:
-      contents: read # checkout only
+      contents: read # checkout reads the source tree and mise lockfile
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Reclaim runner space
+
+      - name: Install zsh for tooling tests
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android
-          df -h /
+          sudo apt-get update
+          sudo apt-get install -y -qq --no-install-recommends zsh
+
       - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: 2026.11.12
           install: false
           cache: true
-      - name: Install Dagger
-        run: mise install --locked dagger
-      - name: Restore benchmark seed
+
+      - name: Install locked web tools
+        run: mise install --locked node pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit dependencies
+        run: pnpm audit -r
+
+      - name: Tauri version sync
+        run: pnpm check:tauri
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Web tests
+        run: pnpm test:web
+
+      - name: Tooling tests
+        run: pnpm test:tooling
+
+      - name: Web build
+        run: pnpm build:web
+
+  rust:
+    name: Rust ${{ matrix.mode }} ${{ matrix.cleanup }} ${{ matrix.trial }}
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3]
+        mode: [cargo, mbx]
+        cleanup: [keep, reclaim]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      MISE_AUTO_INSTALL: "false"
+      # Scope receipts to one job attempt: old failed exports can reference
+      # objects already evicted from the persistent runner's shared cache.
+      MBX_CACHE_EXPORT_GROUP: ${{ github.run_id }}-${{ github.run_attempt }}-rust
+    permissions:
+      contents: read # checkout reads the source tree and mise lockfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Monitor disk
+        run: |
+          df -h /
+          (while true; do df -B1 --output=avail / | tail -1; sleep 5; done) > "$RUNNER_TEMP/free-bytes" 2>/dev/null &
+          echo "$!" > "$RUNNER_TEMP/monitor-pid"
+      - name: Free runner disk space
+        if: matrix.cleanup == 'reclaim'
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            patchelf \
+            pkg-config
+
+      - name: Refresh shared library cache
+        run: sudo ldconfig
+
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.11.12
+          install: false
+          cache: true
+
+      - name: Install locked Rust toolchain
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          if [[ "$MODE" == mbx ]]; then
+            mise install --locked rust zig mr-boxington
+            echo "CARGO_BIN=cargo" >> "$GITHUB_ENV"
+            mise exec -- which cargo
+            mise exec -- mbx --version
+          else
+            mise install --locked rust zig
+            toolchain=$(dirname "$(mise exec -- rustup which cargo)")
+            {
+              dirname "$(mise which zig)"
+              echo "$toolchain"
+            } >> "$GITHUB_PATH"
+            {
+              echo "CARGO_BIN=$toolchain/cargo"
+              echo "RUSTC_WRAPPER="
+              echo "RUSTC_WORKSPACE_WRAPPER="
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify unwrapped compiler
+        if: matrix.mode == 'cargo'
+        run: |
+          type -a cargo rustc zig
+          test "$(command -v cargo)" = "$CARGO_BIN"
+          test -z "$RUSTC_WRAPPER$RUSTC_WORKSPACE_WRAPPER"
+          cargo --version
+          rustc --version
+          zig version
+
+      - name: Restore mbx closure
+        if: matrix.mode == 'mbx'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/dagger-mbx.tar
-          key: benchmark-mbx-${{ github.run_id }}
-          fail-on-cache-miss: true
-      - name: Restored checks
-        run: dagger --progress=plain api call mbx --source=. --archive="$RUNNER_TEMP/dagger-mbx.tar"
-      - name: Export mbx closure
+          path: ${{ runner.temp }}/mbx-closure.tar
+          key: mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-${{ github.sha }}
+          # Fall back to any closure saved for these lockfiles; content-addressed
+          # objects make older closures partially useful after lock changes too.
+          restore-keys: |
+            mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}-
+            mbx-${{ runner.os }}-${{ hashFiles('mise.lock', 'src-tauri/Cargo.lock') }}
+
+      - name: Import mbx closure
+        if: matrix.mode == 'mbx'
         run: |
-          rm "$RUNNER_TEMP/dagger-mbx.tar"
-          dagger --progress=plain api call bundle --source=. export --path "$RUNNER_TEMP/dagger-mbx.tar"
-          du -h "$RUNNER_TEMP/dagger-mbx.tar"
+          if [ -s "$RUNNER_TEMP/mbx-closure.tar" ]; then
+            mise exec -- mbx cache import "$RUNNER_TEMP/mbx-closure.tar"
+            rm -f "$RUNNER_TEMP/mbx-closure.tar"
+          else
+            echo "missing benchmark seed"; exit 1
+          fi
+
+      - name: Format check
+        run: |
+          if [[ "$CARGO_BIN" == cargo ]]; then
+            mise exec -- cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          else
+            "$CARGO_BIN" fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          fi
+
+      - name: Clippy
+        run: |
+          if [[ "$CARGO_BIN" == cargo ]]; then
+            mise exec -- cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+          else
+            "$CARGO_BIN" clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+          fi
+
+      - name: Test
+        run: |
+          if [[ "$CARGO_BIN" == cargo ]]; then
+            mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --locked
+          else
+            "$CARGO_BIN" test --manifest-path src-tauri/Cargo.toml --locked
+          fi
+
+      - name: Build
+        run: |
+          if [[ "$CARGO_BIN" == cargo ]]; then
+            mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked
+          else
+            "$CARGO_BIN" build --manifest-path src-tauri/Cargo.toml --bin shitty --locked
+          fi
+
+      - name: Export mbx closure
+        if: matrix.mode == 'mbx'
+        run: mise exec -- mbx cache export --group "$MBX_CACHE_EXPORT_GROUP" "$RUNNER_TEMP/mbx-closure.tar"
+      - name: Disk headroom
+        if: always()
+        run: |
+          kill "$(cat "$RUNNER_TEMP/monitor-pid")" || true
+          df -h /
+          awk 'NR==1 {start=min=$1} $1<min {min=$1} END {printf "Disk GiB start=%.2f min=%.2f samples=%d\n",start/2^30,min/2^30,NR}' "$RUNNER_TEMP/free-bytes"
