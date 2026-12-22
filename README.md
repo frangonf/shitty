@@ -54,7 +54,9 @@ For Android, run `mise run android:init` once before using an emulator or phone.
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for development commands and repo conventions. Run `mise run verify` for native checks. With Docker running, use `mise run ci:dagger` to reproduce the [Dagger](https://docs.dagger.io/) `Project checks` job from GitHub Actions. It runs the frontend and Rust checks in parallel, including `pnpm audit -r` and `pnpm check:tauri`.
+See [AGENTS.md](AGENTS.md) for development commands and repo conventions. Run `mise run verify` for native checks. With Docker running, use `mise run ci:dagger` to reproduce the full [Dagger](https://docs.dagger.io/) suite. It runs the frontend and Rust checks in parallel, including `pnpm audit -r` and `pnpm check:tauri`.
+
+GitHub Actions always runs `Workflow policy` and `Project checks`. For changes limited to `README.md`, `AGENTS.md` or Markdown under `docs/`, `Project checks` runs formatting only. Changes to `src/`, `index.html`, `vite.config.ts` or `vitest.config.ts` (with or without those docs) run the frontend suite. Other changes and manual runs get the full suite.
 
 [Issues](https://github.com/frangonf/shitty/issues) are welcome (pull requests are currently restricted to collaborators; report security issues privately via GitHub Security Advisories).
 
