@@ -84,10 +84,25 @@ async function invoke(
           return __result
         }
 
+        case "prebuild": {
+          const __parent = rebuildCi(parentJson)
+          const __result = await __parent.prebuild()
+          return await (__result).id()
+        }
+
         case "rust": {
           const __parent = rebuildCi(parentJson)
           const __arg_source = args["source"] === undefined || args["source"] === null ? args["source"] : __loadCoreObject(args["source"], "Directory")
           const __result = await __parent.rust(__arg_source)
+          return __result
+        }
+
+        case "trial": {
+          const __parent = rebuildCi(parentJson)
+          const __arg_source = args["source"] === undefined || args["source"] === null ? args["source"] : __loadCoreObject(args["source"], "Directory")
+          const __arg_variant = args["variant"] === undefined || args["variant"] === null ? args["variant"] : args["variant"]
+          const __arg_base = args["base"] === undefined || args["base"] === null ? args["base"] : __loadCoreObject(args["base"], "File")
+          const __result = await __parent.trial(__arg_source, __arg_variant, __arg_base)
           return __result
         }
         default:

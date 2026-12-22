@@ -1,4 +1,4 @@
-import { dag, Directory } from "@dagger.io/core";
+import { dag, Directory, File } from "@dagger.io/core";
 import { func, object } from "@dagger.io/module";
 
 type CheckStep = {
@@ -134,15 +134,12 @@ export class Ci {
       .withDirectory("/app", source, { exclude: SOURCE_EXCLUDES });
   }
 
-  private rustBase(source: Directory) {
-    const cargoGit = dag.cacheVolume("shitty-cargo-git");
-    const cargoRegistry = dag.cacheVolume("shitty-cargo-registry");
-    const cargoTarget = dag.cacheVolume("shitty-cargo-target");
-    const miseData = dag.cacheVolume("shitty-rust-mise-data");
-    const miseInstaller = dag.http(
-      "https://github.com/jdx/mise/releases/download/v2026.11.12/install.sh",
-    );
+  @func()
+  prebuild(): File {
+    return this.toolchain().asTarball();
+  }
 
+  private toolchain() {
     return dag
       .container()
       .from(
@@ -178,7 +175,36 @@ export class Ci {
         "patchelf",
         "pkg-config",
       ])
-      .withExec(["rustup", "component", "add", "clippy", "rustfmt"])
+      .withExec(["rustup", "component", "add", "clippy", "rustfmt"]);
+  }
+
+  private rustBase(source: Directory, variant = "baseline", base?: File) {
+    const cargoGit = dag.cacheVolume("shitty-cargo-git");
+    const cargoRegistry = dag.cacheVolume("shitty-cargo-registry");
+    const cargoTarget = dag.cacheVolume("shitty-cargo-target");
+    const miseData = dag.cacheVolume("shitty-rust-mise-data");
+    const miseInstaller = dag.http(
+      "https://github.com/jdx/mise/releases/download/v2026.11.12/install.sh",
+    );
+
+    let image = base ? dag.container().import_(base) : this.toolchain();
+    if (variant !== "baseline") {
+      image = image
+        .withEnvVariable("CARGO_PROFILE_DEV_DEBUG", "0")
+        .withEnvVariable("CARGO_PROFILE_TEST_DEBUG", "0");
+    }
+    if (variant === "mold") {
+      image = image
+        .withExec([
+          "apt-get",
+          "install",
+          "-y",
+          "--no-install-recommends",
+          "mold",
+        ])
+        .withEnvVariable("RUSTFLAGS", "-C link-arg=-fuse-ld=mold");
+    }
+    return image
       .withWorkdir("/app")
       .withMountedCache("/usr/local/cargo/git", cargoGit)
       .withMountedCache("/usr/local/cargo/registry", cargoRegistry)
@@ -190,7 +216,34 @@ export class Ci {
       .withFile("/app/mise.lock", source.file("mise.lock"))
       .withExec(["mise", "trust", "/app/mise.toml"])
       .withExec(["mise", "install", "--locked", "zig"])
-      .withDirectory("/app", source, { exclude: SOURCE_EXCLUDES });
+      .withDirectory("/app", source, {
+        exclude: SOURCE_EXCLUDES,
+        ...(variant === "narrow"
+          ? { include: ["src-tauri/**", "test-fixtures/**", "bootstrap/**"] }
+          : {}),
+      });
+  }
+
+  @func()
+  async trial(
+    source: Directory,
+    variant: string,
+    base?: File,
+  ): Promise<string> {
+    const web =
+      variant === "threads"
+        ? FRONTEND_CHECKS.map((step) =>
+            step.name === "test"
+              ? { ...step, command: ["pnpm", "test:web", "--pool=threads"] }
+              : step,
+          )
+        : FRONTEND_CHECKS;
+    return (
+      await Promise.all([
+        this.execute(this.frontendBase(source), web),
+        this.execute(this.rustBase(source, variant, base), RUST_CHECKS),
+      ])
+    ).join("\n");
   }
 
   private async execute(

@@ -1,52 +1,17 @@
-name: CI
+name: Hosted trials
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: hosted-trials-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  workflow-policy:
-    name: Workflow policy
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    env:
-      MISE_AUTO_INSTALL: "false"
-    permissions:
-      contents: read # checkout reads repository workflows and the mise lockfile
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up mise
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-        with:
-          version: 2026.11.12
-          install: false
-          cache: true
-
-      - name: Install workflow tools
-        run: mise install --locked actionlint github:zizmorcore/zizmor shellcheck
-
-      - name: Lint workflows
-        run: mise run actions:lint
-
-      - name: Audit workflows
-        env:
-          ZIZMOR_GITHUB_TOKEN: ${{ github.token }}
-        run: mise run actions:audit
-
-  project:
-    name: Project checks
+  image:
+    name: Build image
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
@@ -69,5 +34,84 @@ jobs:
       - name: Install locked Dagger CLI
         run: mise install --locked dagger
 
-      - name: Run Dagger checks
-        run: dagger --progress=plain api call check --source=.
+      - name: Export pinned Tauri toolchain
+        run: dagger --progress=plain api call prebuild -o "$RUNNER_TEMP/tauri.tar"
+      - name: Store image for this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: toolchain
+          path: ${{ runner.temp }}/tauri.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  trials:
+    name: ${{ matrix.variant }}-${{ matrix.sample }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, debug0, mold, narrow, threads]
+        sample: [1, 2]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      MISE_AUTO_INSTALL: "false"
+    permissions:
+      contents: read # checkout reads the source tree and mise lockfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.11.12
+          install: false
+          cache: true
+
+      - name: Install locked Dagger CLI
+        run: mise install --locked dagger
+
+      - name: Run cold trial
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: dagger --progress=plain api call trial --source=. --variant="$VARIANT"
+
+  prebuilt:
+    name: image-${{ matrix.sample }}
+    needs: image
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      MISE_AUTO_INSTALL: "false"
+    permissions:
+      contents: read # checkout reads the source tree and mise lockfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up mise
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.11.12
+          install: false
+          cache: true
+
+      - name: Install locked Dagger CLI
+        run: mise install --locked dagger
+
+      - name: Fetch image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: toolchain
+          path: ${{ runner.temp }}
+      - name: Run cold trial
+        run: dagger --progress=plain api call trial --source=. --variant=image --base="$RUNNER_TEMP/tauri.tar"
