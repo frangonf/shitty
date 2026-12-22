@@ -58,6 +58,22 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Select project checks
+        id: scope
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the checked-out merge result with the PR base, not just the last commit.
+          # Dispatches and pushes beyond the shallow history get the full suite.
+          scope=check
+          if [[ -n "$BASE" ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            scope=$(git diff --name-only --no-renames -z "$BASE" HEAD -- | bash ci/src/scope.sh)
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Selected: $scope"
 
       - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
@@ -66,8 +82,17 @@ jobs:
           install: false
           cache: true
 
-      - name: Install locked Dagger CLI
-        run: mise install --locked dagger
+      - name: Check documentation formatting
+        if: steps.scope.outputs.scope == 'docs'
+        run: |
+          mise install --locked node pnpm
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm format:check
 
       - name: Run Dagger checks
-        run: dagger --progress=plain api call check --source=.
+        if: steps.scope.outputs.scope != 'docs'
+        env:
+          SCOPE: ${{ steps.scope.outputs.scope }}
+        run: |
+          mise install --locked dagger
+          dagger --progress=plain api call "$SCOPE" --source=.
