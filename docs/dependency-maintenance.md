@@ -27,7 +27,7 @@ cannot update npm and Cargo in one pull request without merging every npm and
 Cargo update into a single group, and the Tauri CLI refuses to build when the
 `tauri` crate and `@tauri-apps/api` differ by minor version. Move those packages
 across minor and major versions together, by hand, in one pull request;
-`pnpm check:tauri` fails the Web checks job in CI whenever the two halves drift.
+`pnpm check:tauri` fails the Dagger `Project checks` job whenever the two halves drift.
 
 `.github/workflows/dependabot-automerge.yml` enables auto-merge (squash) on
 Dependabot pull requests when every bump is a patch or minor update (patch only
@@ -37,8 +37,10 @@ Dependabot only rebases on conflicts, an hourly job merges `main` into
 auto-merge pull requests that fell behind and dispatches CI on them. Dependabot
 stops rebasing a pull request updated this way; comment `@dependabot recreate`
 if it needs a fresh one.
-CI runs on hosted
-`ubuntu-26.04` runners and saves the `mbx` cache only on `main` (`push`) builds.
+
+CI uses the locked Dagger CLI on GitHub-hosted `ubuntu-26.04` runners.
+The Rust container calls Cargo directly. Native local builds still use mbx
+through mise; CI does not restore or export mbx archives.
 
 CI audits the frontend lockfile with `pnpm audit -r`. Rust advisories must also be
 reviewed against `src-tauri/Cargo.lock`; a clean npm audit does not cover Rust.
@@ -76,7 +78,7 @@ The [refresh commit](https://github.com/frangonf/shitty/commit/9ff681ca0313c0b96
 records the exact dependency and toolchain changes, including russh fixes for
 GHSA-736f-c93q-9fwx and GHSA-9264-jvgf-6w2f.
 
-- Scope mbx export receipts to each CI run/job attempt. Reusing the `ci` group on
+- Scoped mbx export receipts to each CI run/job attempt. Reusing the `ci` group on
   a persistent runner included old failed exports whose cache objects had been
   evicted, failing the cache export after all Rust checks passed.
 - Checked the remaining direct packages, tool releases, GitHub Actions and Android
@@ -96,8 +98,8 @@ compatibility deprecation warnings; no warning suppressions were added.
   side channel. [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
 - Both npm lockfiles audit clean. RustSec reports the three upstream warnings
   below.
-- The mbx cache archive lives in the runner's job-local directory. CI records
-  export failures and uploads only complete archives.
+- The native workflow stored the mbx archive in the runner's job-local directory,
+  recorded export failures and uploaded only complete archives.
 - The Git-pinned Ghostty Rust binding builds the stable VT release with the
   scrollback memory-safety fix. Revisit the Git pin when the binding publishes
   a release with the same native fix. [GHSA-w9q4-5jvv-mcv4](https://github.com/ghostty-org/ghostty/security/advisories/GHSA-w9q4-5jvv-mcv4)

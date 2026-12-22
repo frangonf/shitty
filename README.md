@@ -54,7 +54,7 @@ For Android, run `mise run android:init` once before using an emulator or phone.
 
 ## Development
 
-See [AGENTS.md](AGENTS.md) for development commands and repo conventions. GitHub Actions runs native `ubuntu-26.04` CI checks (including `pnpm audit -r`). Dagger is a local runner. `mise run verify` checks formatting, lints, type-checks, tests and builds the project.
+See [AGENTS.md](AGENTS.md) for development commands and repo conventions. Run `mise run verify` for native checks. With Docker running, use `mise run ci:dagger` to reproduce the [Dagger](https://docs.dagger.io/) `Project checks` job from GitHub Actions. It runs the frontend and Rust checks in parallel, including `pnpm audit -r` and `pnpm check:tauri`.
 
 [Issues](https://github.com/frangonf/shitty/issues) are welcome (pull requests are currently restricted to collaborators; report security issues privately via GitHub Security Advisories).
 
