@@ -377,7 +377,7 @@ mise run build
 """
 
 [tasks."ci:dagger"]
-description = "Run the containerized checks locally (best-effort mirror of CI, not CI-validated)"
+description = "Run the same containerized frontend and Rust checks as CI"
 run = "mise exec -- dagger api call check --source=."
 
 [tasks."hooks:install"]
