@@ -12,7 +12,7 @@ const FRONTEND_CHECKS: readonly CheckStep[] = [
   { name: "format", command: ["pnpm", "format:check"] },
   { name: "lint", command: ["pnpm", "lint"] },
   { name: "typecheck", command: ["pnpm", "typecheck"] },
-  { name: "test", command: ["pnpm", "test:web"] },
+  { name: "test", command: ["pnpm", "test:web", "--pool=vmThreads"] },
   { name: "tooling-test", command: ["pnpm", "test:tooling"] },
   { name: "build", command: ["pnpm", "build:web"] },
 ];
@@ -190,7 +190,16 @@ export class Ci {
       .withFile("/app/mise.lock", source.file("mise.lock"))
       .withExec(["mise", "trust", "/app/mise.toml"])
       .withExec(["mise", "install", "--locked", "zig"])
-      .withDirectory("/app", source, { exclude: SOURCE_EXCLUDES });
+      .withDirectory("/app", source, {
+        // Rust embeds the shell bootstrap and reads shared VT test fixtures.
+        include: [
+          "src-tauri/**",
+          "bootstrap/**",
+          "test-fixtures/**",
+          ".cargo/**",
+        ],
+        exclude: SOURCE_EXCLUDES,
+      });
   }
 
   private async execute(

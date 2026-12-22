@@ -42,7 +42,7 @@ CI uses the locked Dagger CLI on GitHub-hosted `ubuntu-26.04` runners.
 The Rust container calls Cargo directly. Native local builds still use mbx
 through mise; CI does not restore or export mbx archives.
 
-CI audits the frontend lockfile with `pnpm audit -r`. Rust advisories must also be
+Every frontend run audits the lockfile with `pnpm audit -r`. Rust advisories must also be
 reviewed against `src-tauri/Cargo.lock`; a clean npm audit does not cover Rust.
 
 The tool lockfile targets Linux/glibc and macOS. The pinned hk and mr-boxington

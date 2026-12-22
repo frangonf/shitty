@@ -13,7 +13,7 @@ mise run install
 mise run hooks:install
 ```
 
-The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Run `mise run verify` before opening a PR. GitHub Actions requires two jobs on `ubuntu-26.04`: `Workflow policy` runs actionlint and zizmor, and `Project checks` runs the Dagger module in `ci/`. The module runs frontend and Rust checks in parallel, including `pnpm audit -r` and `pnpm check:tauri` on the frontend. The local `verify` task omits the dependency audit.
+The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Run `mise run verify` before opening a PR. GitHub Actions requires two jobs on `ubuntu-26.04`: `Workflow policy` runs actionlint and zizmor, and `Project checks` runs the Dagger module in `ci/`. Full runs check frontend and Rust in parallel, including `pnpm audit -r` and `pnpm check:tauri` on the frontend. `ci/src/scope.sh` selects formatting for docs alone and the frontend suite for web-only edits. Keep the scope rules and Rust input list in `ci/src/index.ts` in sync with any new shared inputs. The local `verify` task omits the dependency audit.
 
 ## Development and checks
 
