@@ -13,7 +13,7 @@ mise run install
 mise run hooks:install
 ```
 
-The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Use `mise run verify` before opening a PR; note that GitHub Actions runs `pnpm audit -r` in `Web checks (native mise)` and `ci:dagger` (not in `mise run verify`), across three required `ubuntu-26.04` jobs (`Workflow policy`, `Web checks (native mise)`, and `Rust checks (native mise)`), using `.github/actionlint.yaml` until `actionlint` includes `ubuntu-26.04` natively. The Dagger module in `ci/` is a best-effort local runner.
+The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Run `mise run verify` before opening a PR. GitHub Actions requires two jobs on `ubuntu-26.04`: `Workflow policy` runs actionlint and zizmor, and `Project checks` runs the Dagger module in `ci/`. Full runs check frontend and Rust in parallel, including `pnpm audit -r` and `pnpm check:tauri` on the frontend. `ci/src/scope.sh` selects formatting for docs alone and the frontend suite for web-only edits. Keep the scope rules and Rust input list in `ci/src/index.ts` in sync with any new shared inputs. The local `verify` task omits the dependency audit.
 
 ## Development and checks
 
@@ -25,7 +25,7 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 - `mise run test` — run frontend, tooling and Rust tests.
 - `mise run build` — build the frontend and Rust/Tauri crate.
 - `mise run verify` — check formatting, lint, type-check, test and build.
-- `mise run ci:dagger` — run the local containerized checks.
+- `mise run ci:dagger` — reproduce the containerized `Project checks` job locally.
 
 ## Android
 
