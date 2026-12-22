@@ -12,7 +12,12 @@ const FRONTEND_CHECKS: readonly CheckStep[] = [
   { name: "format", command: ["pnpm", "format:check"] },
   { name: "lint", command: ["pnpm", "lint"] },
   { name: "typecheck", command: ["pnpm", "typecheck"] },
-  { name: "test", command: ["pnpm", "test:web"] },
+  { name: "forks", command: ["pnpm", "test:web", "--pool=forks"] },
+  { name: "vmThreads", command: ["pnpm", "test:web", "--pool=vmThreads"] },
+  { name: "vmThreads", command: ["pnpm", "test:web", "--pool=vmThreads"] },
+  { name: "forks", command: ["pnpm", "test:web", "--pool=forks"] },
+  { name: "forks", command: ["pnpm", "test:web", "--pool=forks"] },
+  { name: "vmThreads", command: ["pnpm", "test:web", "--pool=vmThreads"] },
   { name: "tooling-test", command: ["pnpm", "test:tooling"] },
   { name: "build", command: ["pnpm", "build:web"] },
 ];
