@@ -46,7 +46,11 @@ jobs:
         run: mise run actions:audit
 
   project:
-    name: Project checks
+    name: Project checks (${{ matrix.scope }})
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [docs, frontend]
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
@@ -60,20 +64,32 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
+      - name: Simulate an isolated edit
+        env:
+          FIXTURE: ${{ matrix.scope }}
+        run: |
+          if [[ "$FIXTURE" == docs ]]; then
+            echo 'Additional text.' >> README.md
+          else
+            echo '/* smoke test */' >> src/styles.css
+          fi
+
       - name: Select project checks
         id: scope
         shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.sha }}
+          EXPECTED: ${{ matrix.scope }}
         run: |
           # Compare the checked-out merge result with the PR base, not just the last commit.
           # Dispatches and pushes beyond the shallow history get the full suite.
           scope=check
           if [[ -n "$BASE" ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            scope=$(git diff --name-only --no-renames -z "$BASE" HEAD -- | bash ci/src/scope.sh)
+            scope=$(git diff --name-only --no-renames -z "$BASE" -- | bash ci/src/scope.sh)
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Selected: $scope"
+          test "$scope" = "$EXPECTED"
 
       - name: Set up mise
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
