@@ -191,8 +191,9 @@ Potty's session SDK, PTY provider and Ghostty adapter. The demo has no host
 terminal, file mounts, account credentials or guest network provider.
 **Reloading discards the guest, files and history.**
 
-Use an existing, built Potty checkout at `../potty` or set `POTTY_ROOT`.
-The optional build reads private SDK files that may move as Potty evolves.
+Use a Potty checkout at `../potty` or set `POTTY_ROOT`. Run `pnpm build:sdk`
+there after each update. The optional build reads the private modules it
+emits under `dist/runtime/`, which may move as Potty evolves.
 No sibling checkout is needed for the normal app build. Keep the experiment
 local pending a distribution review.
 
@@ -255,11 +256,9 @@ from the application bundle in `dist`.
 ## Inspect a host project
 
 The project build uses only the packaged React panel and session SDK in the
-browser. It requires the [Potty transcript SDK](https://github.com/frangonf/potty/pull/46)
-and its matching project manager. For the December review use the
-[combined Potty candidate](https://github.com/frangonf/potty/tree/review/platform-freeze)
-which also contains the NetBird line. Build the SDK with `pnpm build:sdk` inside
-Potty's development shell. Set `POTTY_ROOT` to that checkout if it differs
+browser. It requires the [Potty transcript SDK](https://github.com/frangonf/potty/blob/main/docs/specs/job-transcripts.md)
+and its matching project manager, both on Potty's `main`. Build the SDK with
+`pnpm build:sdk` inside Potty's development shell. Set `POTTY_ROOT` to that checkout if it differs
 from `../potty`. Alternatively set `POTTY_MODULES` to a `node_modules`
 directory containing the matching `@potty/session` and `@potty/react` packages.
 The project smoke test also needs `POTTY_ROOT` for the local foreground manager.

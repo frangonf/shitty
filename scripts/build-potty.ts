@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 // Local experiment. Keep the sibling private SDK read-only and optional for normal builds.
 const potty = resolve(process.env.POTTY_ROOT ?? "../potty");
 const sdk = join(potty, "packages");
+// `pnpm build:sdk` in Potty emits its private modules here.
+const runtime = join(potty, "dist/runtime/packages");
 const assets = join(sdk, "session/dist/guest");
 const ghost = join(sdk, "sidecar/node_modules/@gkoreli/ghostty-vt-js/dist");
 const kernel = join(potty, "node_modules/unkernel/dist");
@@ -30,9 +32,9 @@ await build({
     alias: {
       "@potty/react": join(sdk, "react/dist/index.mjs"),
       "@potty/session": join(sdk, "session/dist/index.mjs"),
-      "@potty/input": join(sdk, "client-core/terminal.cjs"),
-      "@potty/pty": join(sdk, "session/pty.mjs"),
-      "@potty/engine": join(sdk, "sidecar/engine.mjs"),
+      "@potty/input": join(runtime, "client-core/terminal.cjs"),
+      "@potty/pty": join(runtime, "session/pty.mjs"),
+      "@potty/engine": join(runtime, "sidecar/engine.mjs"),
       "unkernel/web": "/unkernel/web.mjs",
       "@vt/browser": join(ghost, "browser-terminal/index.js"),
       "@vt/effects": join(ghost, "browser-terminal/vt/effects.js"),

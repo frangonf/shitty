@@ -27,11 +27,10 @@ Test each build separately and record which preview setting was present.
 | [Potty project](shitty-ui-platform.md#inspect-a-host-project) | Build the matching SDK below. Run `mise run test:project` with Chromium in `CHROME`.                                                                 | Watch first, reopen a retained line and explicitly hand control back. No implicit task execution. |
 | Android hardware                                              | Check Gboard, rotation, touch, reconnect, keys, NetBird, zmx, Mosh and Pi using the [acceptance list](roadmap.md#combined-acceptance-still-pending). | Record each separately. A desktop build or responsive layout cannot establish device acceptance.  |
 
-Use [Potty](https://github.com/frangonf/potty/tree/review/platform-freeze)
-at `9a87dd2` or the documentation follow-up. In its development shell run
-`pnpm build:sdk`. The default path is a sibling checkout named `potty`.
+Use [Potty](https://github.com/frangonf/potty) `main` at `30c9cfb` or later.
+In its development shell run `pnpm build:sdk`. The default path is a sibling checkout named `potty`.
 Otherwise set `POTTY_ROOT` to that checkout. Leave `POTTY_MODULES` unset
-for this test. Potty #58 alone lacks job transcripts. The separate
+for this test. The separate
 `mise run test:potty` experiment needs the local guest sources. The
 private readers themselves require neither checkout nor credentials.
 

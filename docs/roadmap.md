@@ -204,7 +204,7 @@ mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib stoc
 With a connected SSH session open **Settings → Potty project jobs**.
 Enter an absolute project directory on that host and select **List jobs**.
 Use ASCII letters, numbers, spaces, dots, slashes, underscores and hyphens.
-The remote login needs the [Potty result CLI](https://github.com/frangonf/potty/pull/48)
+The remote login needs the [Potty result CLI](https://github.com/frangonf/potty/blob/main/docs/specs/job-transcripts.md#ssh-and-cli-readers)
 on its non-interactive PATH and an existing project manager.
 
 Choose a captured job to filter and copy retained lines. Refresh the list

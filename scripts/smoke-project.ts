@@ -61,11 +61,13 @@ declare global {
 }
 
 const potty = resolve(process.env.POTTY_ROOT ?? "../potty");
+// `pnpm build:sdk` in Potty emits these modules.
+const runtime = join(potty, "dist/runtime");
 const { default: host } = (await import(
-  join(potty, "packages/sidecar/host.cjs")
+  join(runtime, "packages/sidecar/host.cjs")
 )) as HostModule;
 const { serveWeb } = (await import(
-  join(potty, "apps/web/server.mjs")
+  join(runtime, "apps/web/server.mjs")
 )) as WebModule;
 const dir = await mkdtemp("/tmp/sh-proj-");
 const root = join(dir, "test-project");

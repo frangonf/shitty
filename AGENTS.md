@@ -41,7 +41,7 @@ Normal builds show the classic terminal. Set `VITE_SHITTYUI_PREVIEW=1` at build 
 - `mise run dev:reader` — build and preview the standalone two-reader example from the packed libraries.
 - `mise run build:playground` — build the recording and xterm examples outside the app bundle.
 - `mise run pack:shittyui` — pack the private libraries for external hosts.
-- `mise run test:potty` and `mise run test:project` — run the browser smoke tests. They need Chromium in `CHROME` and a built [Potty](https://github.com/frangonf/potty) checkout beside this one or in `POTTY_ROOT`, at the revision named in [docs/review.md](docs/review.md); later Potty versions renamed files these builds import. CI does not run them.
+- `mise run test:potty` and `mise run test:project` — run the browser smoke tests. They need Chromium in `CHROME` and a built [Potty](https://github.com/frangonf/potty) checkout beside this one or in `POTTY_ROOT`. Run `pnpm build:sdk` in that checkout after updating it: these builds import the modules it emits under `dist/`. CI does not run them.
 
 ## Android
 
