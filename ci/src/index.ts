@@ -1,4 +1,5 @@
-import { dag, Directory, func, object } from "@dagger.io/dagger";
+import { dag, Directory } from "@dagger.io/core";
+import { func, object } from "@dagger.io/module";
 
 type CheckStep = {
   name: string;
@@ -7,15 +8,25 @@ type CheckStep = {
 
 const FRONTEND_CHECKS: readonly CheckStep[] = [
   { name: "audit", command: ["pnpm", "audit", "-r"] },
+  { name: "tauri", command: ["pnpm", "check:tauri"] },
   { name: "format", command: ["pnpm", "format:check"] },
   { name: "lint", command: ["pnpm", "lint"] },
   { name: "typecheck", command: ["pnpm", "typecheck"] },
-  { name: "test", command: ["pnpm", "test:web"] },
+  { name: "test", command: ["pnpm", "test:web", "--pool=vmThreads"] },
   { name: "tooling-test", command: ["pnpm", "test:tooling"] },
   { name: "build", command: ["pnpm", "build:web"] },
 ];
 
 const RUST_CHECKS: readonly CheckStep[] = [
+  // Matches `mise run test:netbird`, which would auto-install unrelated tools.
+  {
+    name: "netbird",
+    command: [
+      "sh",
+      "-ec",
+      'cd netbird; test -z "$(gofmt -l .)"; CGO_ENABLED=1 go test -mod=readonly .',
+    ],
+  },
   {
     name: "format",
     command: [
@@ -70,9 +81,11 @@ const SOURCE_EXCLUDES = [
   ".git",
   ".mise",
   "ci/node_modules",
-  "ci/sdk",
+  "ci/clients",
+  "ci/entrypoint",
   "dist",
   "node_modules",
+  "src/shittyui/*/node_modules",
   "src-tauri/target",
   "target",
 ];
@@ -151,6 +164,7 @@ export class Ci {
     const cargoGit = dag.cacheVolume("shitty-cargo-git");
     const cargoRegistry = dag.cacheVolume("shitty-cargo-registry");
     const cargoTarget = dag.cacheVolume("shitty-cargo-target");
+    const goCache = dag.cacheVolume("shitty-go-cache");
     const miseData = dag.cacheVolume("shitty-rust-mise-data");
     const miseInstaller = dag.http(
       "https://github.com/jdx/mise/releases/download/v2026.11.12/install.sh",
@@ -196,14 +210,28 @@ export class Ci {
       .withMountedCache("/usr/local/cargo/git", cargoGit)
       .withMountedCache("/usr/local/cargo/registry", cargoRegistry)
       .withMountedCache("/app/src-tauri/target", cargoTarget)
+      .withEnvVariable("GOMODCACHE", "/go-cache/mod")
+      .withEnvVariable("GOCACHE", "/go-cache/build")
+      .withMountedCache("/go-cache", goCache)
       .withMountedCache("/mise", miseData)
       .withFile("/tmp/install-mise.sh", miseInstaller)
       .withExec(["/bin/sh", "/tmp/install-mise.sh"])
       .withFile("/app/mise.toml", source.file("mise.toml"))
       .withFile("/app/mise.lock", source.file("mise.lock"))
       .withExec(["mise", "trust", "/app/mise.toml"])
-      .withExec(["mise", "install", "--locked", "zig"])
-      .withDirectory("/app", source, { exclude: SOURCE_EXCLUDES });
+      .withExec(["mise", "install", "--locked", "zig", "go"])
+      .withDirectory("/app", source, {
+        // Rust embeds the shell bootstrap and reads fixtures shared with the UI.
+        include: [
+          "src-tauri/**",
+          "bootstrap/**",
+          "test-fixtures/**",
+          "src/shittyui/fixtures/**",
+          "netbird/**",
+          ".cargo/**",
+        ],
+        exclude: SOURCE_EXCLUDES,
+      });
   }
 
   private async execute(

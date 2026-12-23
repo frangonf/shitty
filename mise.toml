@@ -28,7 +28,7 @@ zig = "0.17.1"
 mr-boxington = { version = "1.30.0", workflow = "release.yml@refs/heads/main" }
 java = "temurin-17.0.21.1+2"
 android-sdk = "23.0"
-dagger = "0.21.12"
+dagger = "1.0.0"
 hk = { version = "2.13.0", workflow = "release.yml" }
 "http:maestro" = { version = "2.12.1", url = "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-{{ version }}/maestro.zip" }
 "github:zizmorcore/zizmor" = "1.33.1"
@@ -446,8 +446,8 @@ mise run build
 """
 
 [tasks."ci:dagger"]
-description = "Run the containerized checks locally (best-effort mirror of CI, not CI-validated)"
-run = "mise exec -- dagger call -m ci check --source=."
+description = "Run the same containerized frontend and Rust checks as CI"
+run = "mise exec -- dagger api call check --source=."
 
 [tasks."hooks:install"]
 description = "Install git hooks with mise-managed tools"
