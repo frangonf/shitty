@@ -32,6 +32,8 @@ const preference = () =>
 beforeEach(async () => {
   vi.stubGlobal("innerWidth", 400);
   vi.stubGlobal("innerHeight", 800);
+  // jsdom reports a light system theme. Start each test without a preference.
+  vi.stubGlobal("matchMedia", undefined);
   window.localStorage.clear();
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation((command) => {
