@@ -115,7 +115,7 @@ visual-viewport handling, terminal sizing or hidden-input placement.
 
 Watch the header while opening and closing Gboard from Host, Password and the
 terminal. It should stay below Android's status bar area throughout the
-transition. On Android 15, check that the status bar stays dark and visible.
+transition. On Android 15, check that the status bar stays visible and matches the app theme.
 On versions with a hidden status bar, briefly reveal it with a top swipe
 while Gboard is open. On a short viewport, confirm the connection form scrolls
 without moving the header.

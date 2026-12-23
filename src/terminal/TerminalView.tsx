@@ -216,7 +216,15 @@ export function TerminalView({
       theme,
       cursorRepairRow,
     );
-    if (onRefreshRegion && !inactive && !repaintAll && !snapshot.fullDamage) {
+    // Dirty rows describe one frame. Repainting it for another reason must not
+    // refresh those rows on the panel again.
+    if (
+      onRefreshRegion &&
+      !inactive &&
+      snapshot !== previous &&
+      !repaintAll &&
+      !snapshot.fullDamage
+    ) {
       let first = snapshot.rows;
       let last = -1;
       for (let row = 0; row < snapshot.rows; row += 1) {

@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TerminalView } from "./TerminalView";
-import { demoSnapshot } from "./snapshot";
+import { demoSnapshot, ROW_DIRTY } from "./snapshot";
 import { TERMINAL_FONT_LOAD_TIMEOUT_MS } from "./terminalFont";
 
 (
@@ -204,6 +204,54 @@ describe("terminal font readiness", () => {
       act(() => root.render(<TerminalView snapshot={hidden} theme="eink" />));
       expect(fillRect).toHaveBeenCalledTimes(1);
       expect(fillRect).toHaveBeenCalledWith(0, 380, 432, 20);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("reports a frame's dirty rows to the panel once", async () => {
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: { load: () => Promise.resolve([]), ready: Promise.resolve() },
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      measureText: () => ({
+        width: 90,
+        actualBoundingBoxAscent: 13,
+        actualBoundingBoxDescent: 3,
+      }),
+      setTransform() {},
+      fillRect() {},
+      fillText() {},
+    } as unknown as CanvasRenderingContext2D);
+    const [first, second] = [demoSnapshot(), demoSnapshot()];
+    for (const snapshot of [first, second]) {
+      Object.defineProperty(snapshot, "fullDamage", { value: false });
+      vi.spyOn(snapshot, "rowFlags").mockImplementation((row) =>
+        row === 2 ? ROW_DIRTY : 0,
+      );
+    }
+    const report = vi.fn();
+    const again = vi.fn();
+    const root = createRoot(document.createElement("div"));
+    const render = (snapshot: typeof first, onRefreshRegion: typeof report) =>
+      act(() =>
+        Promise.resolve(
+          root.render(
+            <TerminalView
+              snapshot={snapshot}
+              onRefreshRegion={onRefreshRegion}
+            />,
+          ),
+        ),
+      );
+    try {
+      await render(first, report);
+      report.mockClear();
+      await render(second, report);
+      expect(report).toHaveBeenCalledOnce();
+      await render(second, again);
+      expect(again).not.toHaveBeenCalled();
     } finally {
       act(() => root.unmount());
     }

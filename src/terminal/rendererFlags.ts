@@ -30,9 +30,6 @@ export const RENDERER_FLAGS = {
     queryParam: "legacyLiveLayout",
     localStorageKey: "shitty:renderer:legacyLiveLayout",
   },
-  eInk: {
-    localStorageKey: "shitty:renderer:eInk",
-  },
   eInkPreview: {
     queryParam: "eInkPreview",
     localStorageKey: "shitty:renderer:eInkPreview",

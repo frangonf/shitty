@@ -80,7 +80,7 @@ unheld frame supersedes that grid and must include its damage.
   terminal regardless of the selected primary-screen mode. **Appearance**
   offers System, Dark and Light. Android debug builds offer **E-ink** on
   BOOX hardware and preserve existing E-ink preferences. All choices persist
-  through `shitty:renderer:eInk` and stay independent of the BOOX refresh
+  through `shitty:appearance` and stay independent of the BOOX refresh
   trials.
 - The horizontal mode gesture is limited to the header. Do not claim content or
   Android edge gestures needed by terminal scrolling, remote mouse input,

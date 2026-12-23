@@ -237,13 +237,17 @@ it("starts in Terminal and remembers the default view for new connections", asyn
 it("defaults to dark without a system preference and follows system theme changes", async () => {
   expect(documentUsesLight()).toBe(false);
   const setSystemLight = mockSystemTheme(true);
+  const setTheme = vi.fn();
+  vi.stubGlobal("ShittySystemBars", { setTheme });
   await restartApp();
   expect(documentUsesLight()).toBe(true);
+  expect(setTheme).toHaveBeenLastCalledWith("light");
   expect(documentUsesEInk()).toBe(false);
   act(() => settings().click());
   expect(appearance().value).toBe("system");
   setSystemLight(false);
   expect(documentUsesLight()).toBe(false);
+  expect(setTheme).toHaveBeenLastCalledWith("dark");
   setSystemLight(true);
   expect(documentUsesLight()).toBe(true);
 });
@@ -251,6 +255,7 @@ it("defaults to dark without a system preference and follows system theme change
 it("uses System for a previous default and retains a previous E-ink opt-in", async () => {
   mockDisplayRefresh(true);
   mockSystemTheme(true);
+  localStorage.removeItem("shitty:appearance");
   localStorage.setItem("shitty:renderer:eInk", "0");
   await restartApp();
   act(() => settings().click());
@@ -260,10 +265,24 @@ it("uses System for a previous default and retains a previous E-ink opt-in", asy
 
   mockSystemTheme(false);
   localStorage.setItem("shitty:renderer:eInk", "1");
+  localStorage.removeItem("shitty:appearance");
   await restartApp();
   act(() => settings().click());
   await act(() => vi.waitFor(() => expect(appearance().value).toBe("eink")));
   expect(documentUsesEInk()).toBe(true);
+  expect(localStorage.getItem("shitty:appearance")).toBe("eink");
+  expect(localStorage.getItem("shitty:renderer:eInk")).toBeNull();
+});
+
+it("keeps the BOOX controls after a later support query fails", async () => {
+  mockDisplayRefresh(true);
+  await restartApp();
+  await act(() => Promise.resolve(settings().click()));
+  expect(host.textContent).toContain("Regional refresh");
+  closeSettings();
+  mockDisplayRefresh(false);
+  await act(() => Promise.resolve(settings().click()));
+  expect(host.textContent).toContain("Regional refresh");
 });
 
 it("remembers dark, light and E-ink choices and can return to System", async () => {
@@ -430,7 +449,7 @@ it("keeps the display refresh action hidden when native support is unavailable",
       ? Promise.resolve(false)
       : fallback(command, args, options),
   );
-  localStorage.setItem("shitty:renderer:eInk", "1");
+  localStorage.setItem("shitty:appearance", "eink");
   act(() => root.render(null));
   await act(() => Promise.resolve(root.render(<App />)));
   await act(() => Promise.resolve(settings().click()));

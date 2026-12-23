@@ -29,9 +29,11 @@ import { loadShortcuts, shortcutStorageKey } from "./terminal/shortcuts";
 import { KeyBar } from "./terminal/KeyBar";
 import { getRendererFlag, RENDERER_FLAGS } from "./terminal/rendererFlags";
 import {
-  parseAppearance,
+  applyTheme,
+  loadAppearance,
   readSystemLightTheme,
   resolveTheme,
+  saveAppearance,
   subscribeToSystemTheme,
   type AppearancePreference,
   type TerminalTheme,
@@ -149,9 +151,7 @@ function App() {
   }, [booxFastScroll, booxRegionalRefresh, booxCleanRefresh]);
   const [appearance, setAppearance] = useState(() => {
     try {
-      return parseAppearance(
-        window.localStorage.getItem(RENDERER_FLAGS.eInk.localStorageKey),
-      );
+      return loadAppearance(window.localStorage);
     } catch {
       return "system";
     }
@@ -161,21 +161,10 @@ function App() {
     readSystemLightTheme,
   );
   const theme = resolveTheme(appearance, systemLight);
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.toggleAttribute("data-eink", theme === "eink");
-    root.toggleAttribute("data-light", theme === "light");
-    return () => {
-      root.removeAttribute("data-eink");
-      root.removeAttribute("data-light");
-    };
-  }, [theme]);
+  useLayoutEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
     try {
-      window.localStorage.setItem(
-        RENDERER_FLAGS.eInk.localStorageKey,
-        appearance === "eink" ? "1" : appearance,
-      );
+      saveAppearance(window.localStorage, appearance);
     } catch {
       // Keep the preference usable for this app run if storage is denied.
     }
@@ -642,17 +631,19 @@ function TerminalWorkspace({
   useEffect(() => {
     // Resolve at startup so the Appearance label is already correct when the
     // settings sheet opens.
-    if (!isTauri()) return;
+    // Support cannot disappear while the app runs, so a later failed query must
+    // not hide the controls. Ask again on reopening only while it is unknown.
+    if (!isTauri() || displayRefreshAvailable) return;
     let active = true;
     void invoke<boolean>("display_refresh_available")
       .catch(() => false)
       .then((available) => {
-        if (active) setDisplayRefreshAvailable(available === true);
+        if (active && available === true) setDisplayRefreshAvailable(true);
       });
     return () => {
       active = false;
     };
-  }, [settingsOpen, fastScroll, regional, clean]);
+  }, [settingsOpen, displayRefreshAvailable]);
 
   useEffect(() => {
     const onBack = (event: Event): void => {
