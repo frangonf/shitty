@@ -5,6 +5,7 @@
 
 use std::cell::{Cell as ValueCell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 
 use libghostty_vt::color::Rgb;
 use libghostty_vt::effect::{
@@ -190,15 +191,22 @@ struct ActiveBlock {
     phase: Phase,
 }
 
-pub struct GhosttyEngine {
-    terminal: Terminal<'static, 'static>,
+struct FrameRenderer {
     render_state: RenderState<'static>,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
+    completed_since_pull: bool,
+    buffered: Option<Result<Snapshot, Error>>,
+}
+
+pub struct GhosttyEngine {
+    terminal: Terminal<'static, 'static>,
+    renderer: Rc<RefCell<FrameRenderer>>,
     key_encoder: KeyEncoder<'static>,
     mouse_encoder: MouseEncoder<'static>,
     effects: Rc<EffectQueue>,
     size: Rc<ValueCell<SizeReportSize>>,
+    render_hold: Rc<ValueCell<Option<Instant>>>,
     observer: OscObserver,
     capture: SemanticCapture,
     completion_requested: bool,
@@ -245,6 +253,14 @@ impl GhosttyEngine {
         token: Option<String>,
     ) -> Result<Self, Error> {
         let effects = Rc::new(EffectQueue::default());
+        let render_hold = Rc::new(ValueCell::new(None));
+        let renderer = Rc::new(RefCell::new(FrameRenderer {
+            render_state: RenderState::new()?,
+            rows: RowIterator::new()?,
+            cells: CellIterator::new()?,
+            completed_since_pull: false,
+            buffered: None,
+        }));
         let size = Rc::new(ValueCell::new(SizeReportSize {
             rows,
             columns: cols,
@@ -300,6 +316,18 @@ impl GhosttyEngine {
                 let size = Rc::clone(&size);
                 move |_terminal| Some(size.get())
             })?
+            .on_render_hold({
+                let render_hold = Rc::clone(&render_hold);
+                let renderer = Rc::clone(&renderer);
+                move |terminal, held| {
+                    render_hold.set(held.then(Instant::now));
+                    // Ghostty calls us synchronously inside vt_write. Never panic
+                    // across the FFI boundary or expose the next partial redraw.
+                    if let Ok(mut renderer) = renderer.try_borrow_mut() {
+                        renderer.hold_changed(terminal, held);
+                    }
+                }
+            })?
             .on_color_scheme(|_terminal| Some(ColorScheme::Dark))?
             .on_xtversion(|_terminal| Some("shitty 0.1"))?
             .on_device_attributes(|_terminal| {
@@ -325,13 +353,12 @@ impl GhosttyEngine {
             .ok();
         Ok(Self {
             terminal,
-            render_state: RenderState::new()?,
-            rows: RowIterator::new()?,
-            cells: CellIterator::new()?,
+            renderer,
             key_encoder: KeyEncoder::new()?,
             mouse_encoder: MouseEncoder::new()?,
             effects,
             size,
+            render_hold,
             observer: token.map_or_else(OscObserver::new, OscObserver::with_token),
             capture: SemanticCapture::Idle,
             completion_requested: false,
@@ -354,6 +381,22 @@ impl GhosttyEngine {
         }
         self.terminal.vt_write(&bytes[offset..]);
         self.semantic_revision = self.semantic_revision.wrapping_add(1);
+    }
+
+    pub(super) fn render_hold_started(&self) -> Option<Instant> {
+        self.render_hold.get()
+    }
+
+    pub(super) fn frame_available(&self) -> bool {
+        self.render_hold.get().is_none() || self.renderer.borrow().buffered.is_some()
+    }
+
+    pub(super) fn expire_render_hold(&mut self) -> Result<(), Error> {
+        self.terminal.set_mode(Mode::SYNC_OUTPUT, false)?;
+        // Programmatic mode changes do not trigger Ghostty's callback.
+        self.render_hold.set(None);
+        self.renderer.borrow_mut().completed_since_pull = true;
+        Ok(())
     }
 
     #[must_use]
@@ -977,28 +1020,68 @@ impl GhosttyEngine {
     }
 
     pub fn snapshot(&mut self) -> Result<Snapshot, Error> {
-        let render = self.render_state.update(&self.terminal)?;
+        let mut renderer = self.renderer.borrow_mut();
+        let buffered = renderer.buffered.take();
+        let mut output = match buffered {
+            Some(frame) if self.render_hold.get().is_some() => frame?,
+            None => renderer.capture(&self.terminal)?,
+            Some(previous) => {
+                let mut latest = renderer.capture(&self.terminal)?;
+                // Capturing the earlier grid cleared its dirty bits. Carry only
+                // those rows forward so small updates don't trigger a panel flash.
+                if let Ok(frame) = previous
+                    && !frame.full_damage
+                    && frame.cols == latest.cols
+                    && frame.rows == latest.rows
+                    && frame.alt_screen == latest.alt_screen
+                {
+                    for (row, old) in latest.row_meta.iter_mut().zip(frame.row_meta) {
+                        row.flags |= old.flags & ROW_DIRTY;
+                    }
+                } else {
+                    latest.full_damage = true;
+                }
+                latest
+            }
+        };
+        renderer.completed_since_pull = false;
+        self.sequence = self.sequence.wrapping_add(1);
+        output.sequence = self.sequence;
+        Ok(output)
+    }
+}
+
+impl FrameRenderer {
+    fn hold_changed(&mut self, terminal: &Terminal<'static, '_>, held: bool) {
+        if !held {
+            self.completed_since_pull = true;
+        } else if self.completed_since_pull && self.buffered.is_none() {
+            // End and start can share a single SSH read. Keep at most one
+            // completed grid until the consumer pulls, even during a burst.
+            self.buffered = Some(self.capture(terminal));
+        }
+    }
+
+    fn capture(&mut self, terminal: &Terminal<'static, '_>) -> Result<Snapshot, Error> {
+        let render = self.render_state.update(terminal)?;
         let dirty = render.dirty()?;
         let cols = render.cols()?;
         let rows = render.rows()?;
         let colors = render.colors()?;
         let cursor = render.cursor_viewport()?;
-        self.sequence = self.sequence.wrapping_add(1);
-
         let mut output = Snapshot::new(cols, rows);
-        output.sequence = self.sequence;
         output.cursor_visible = render.cursor_visible()? && cursor.is_some();
         if let Some(cursor) = cursor {
             output.cursor_x = cursor.x;
             output.cursor_y = cursor.y;
         }
         output.cursor_style = map_cursor_style(render.cursor_visual_style()?);
-        output.alt_screen = self.terminal.active_screen()? == Screen::Alternate;
-        output.mouse_tracking = self.terminal.is_mouse_tracking()?;
+        output.alt_screen = terminal.active_screen()? == Screen::Alternate;
+        output.mouse_tracking = terminal.is_mouse_tracking()?;
         output.full_damage = dirty == Dirty::Full;
         output.default_bg = pack_color(colors.background);
         output.default_fg = pack_color(colors.foreground);
-        let scrollbar = self.terminal.scrollbar()?;
+        let scrollbar = terminal.scrollbar()?;
         output.scroll_y = scrollbar.offset.min(u64::from(u32::MAX)) as u32;
         output.scroll_total = scrollbar.total.min(u64::from(u32::MAX)) as u32;
 

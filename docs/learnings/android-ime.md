@@ -25,8 +25,9 @@ better in isolated cases, but did not correct the terminal or remote PTY size.
   the gear stays in the top-right corner. Android's system status bar follows
   the native activity policy.
 - **Settings → Default view** chooses whether new sessions open in
-  **Terminal** or **ShittyUI**, and **Settings → E-ink mode** enables a light,
-  high-contrast display with steady controls.
+  **Terminal** or **ShittyUI**, and **Settings → Appearance** offers System,
+  Dark and Light; BOOX hardware adds **E-ink**, a light high-contrast display
+  with steady controls.
 
 ## Tauri and input
 
