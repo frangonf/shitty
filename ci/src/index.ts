@@ -1,4 +1,5 @@
-import { dag, Directory, func, object } from "@dagger.io/dagger";
+import { dag, Directory } from "@dagger.io/core";
+import { func, object } from "@dagger.io/module";
 
 type CheckStep = {
   name: string;
@@ -7,10 +8,11 @@ type CheckStep = {
 
 const FRONTEND_CHECKS: readonly CheckStep[] = [
   { name: "audit", command: ["pnpm", "audit", "-r"] },
+  { name: "tauri", command: ["pnpm", "check:tauri"] },
   { name: "format", command: ["pnpm", "format:check"] },
   { name: "lint", command: ["pnpm", "lint"] },
   { name: "typecheck", command: ["pnpm", "typecheck"] },
-  { name: "test", command: ["pnpm", "test:web"] },
+  { name: "test", command: ["pnpm", "test:web", "--pool=vmThreads"] },
   { name: "tooling-test", command: ["pnpm", "test:tooling"] },
   { name: "build", command: ["pnpm", "build:web"] },
 ];
@@ -70,7 +72,8 @@ const SOURCE_EXCLUDES = [
   ".git",
   ".mise",
   "ci/node_modules",
-  "ci/sdk",
+  "ci/clients",
+  "ci/entrypoint",
   "dist",
   "node_modules",
   "src-tauri/target",
@@ -187,7 +190,16 @@ export class Ci {
       .withFile("/app/mise.lock", source.file("mise.lock"))
       .withExec(["mise", "trust", "/app/mise.toml"])
       .withExec(["mise", "install", "--locked", "zig"])
-      .withDirectory("/app", source, { exclude: SOURCE_EXCLUDES });
+      .withDirectory("/app", source, {
+        // Rust embeds the shell bootstrap and reads shared VT test fixtures.
+        include: [
+          "src-tauri/**",
+          "bootstrap/**",
+          "test-fixtures/**",
+          ".cargo/**",
+        ],
+        exclude: SOURCE_EXCLUDES,
+      });
   }
 
   private async execute(

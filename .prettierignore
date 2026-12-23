@@ -1,7 +1,8 @@
 node_modules
 dist
 target
-ci/sdk
+ci/clients
+ci/entrypoint
 src-tauri/gen
 src-tauri/target
 pnpm-lock.yaml
