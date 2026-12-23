@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { splitCommandAtCursor } from "@shittyui/core";
+import type { RefreshBounds } from "./refreshBounds";
 
 export type ComposerPhase = "idle" | "editing" | "running";
 
@@ -12,6 +13,7 @@ export interface ComposerBarProps {
   onMove?: (delta: number) => void;
   onHistory?: (direction: "arrowUp" | "arrowDown") => void;
   onStop: () => void;
+  onRefreshRegion?: ((region: RefreshBounds) => void) | undefined;
 }
 
 const PILL =
@@ -33,6 +35,7 @@ export function ComposerBar({
   onMove,
   onHistory,
   onStop,
+  onRefreshRegion,
 }: ComposerBarProps) {
   const [expanded, setExpanded] = useState(false);
   const caret = useRef<HTMLSpanElement>(null);
@@ -58,10 +61,16 @@ export function ComposerBar({
     observer.observe(line);
     return () => observer.disconnect();
   }, [phase, command, cursorOffset, expanded]);
+  const composer = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (composer.current)
+      onRefreshRegion?.(composer.current.getBoundingClientRect());
+  }, [phase, command, cursorOffset, expanded, onRefreshRegion]);
 
   if (phase === "running") {
     return (
       <div
+        ref={composer}
         className="border-t border-zinc-800 bg-zinc-900 px-2 py-2"
         role="group"
         aria-label="Command composer"
@@ -103,6 +112,7 @@ export function ComposerBar({
 
   return (
     <div
+      ref={composer}
       className="border-t border-zinc-800 bg-zinc-900 px-2 py-2"
       role="group"
       aria-label="Command composer"

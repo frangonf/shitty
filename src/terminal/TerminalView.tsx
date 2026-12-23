@@ -7,6 +7,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 
+import type { TerminalTheme } from "./appearance";
 import { getRendererFlag } from "./rendererFlags";
 import {
   fitGrid,
@@ -14,9 +15,10 @@ import {
   paintGrid,
   type GridSize,
 } from "./gridRenderer";
-import type { Snapshot } from "./snapshot";
+import { ROW_DIRTY, type Snapshot } from "./snapshot";
 import { TerminalGrid } from "./LiveVtSurface";
 import { deriveLiveVtModel } from "./liveVtModel";
+import { clipRefreshBounds, type RefreshBounds } from "./refreshBounds";
 import {
   TERMINAL_FONT_FAMILY,
   TERMINAL_FONT_SIZE,
@@ -42,24 +44,26 @@ interface TerminalViewProps {
    * hidden and non-interactive so the feed owns the content area.
    */
   inactive?: boolean;
-  eInk?: boolean;
+  theme?: TerminalTheme;
   onGridSize?: (
     size: GridSize & { cellWidth: number; cellHeight: number },
   ) => void;
   onFocusInput?: () => void;
   onMouse?: (input: MouseInput) => void;
   onScroll?: (deltaRows: number) => void;
+  onRefreshRegion?: ((region: RefreshBounds) => void) | undefined;
 }
 
 export function TerminalView({
   snapshot,
   htmlGrid = null,
   inactive = false,
-  eInk = false,
+  theme = "dark",
   onGridSize,
   onFocusInput,
   onMouse,
   onScroll,
+  onRefreshRegion,
 }: TerminalViewProps) {
   const screen = useMemo(
     () =>
@@ -70,9 +74,10 @@ export function TerminalView({
   );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const paintedSnapshot = useRef<Snapshot | null>(null);
   const lastGrid = useRef("");
   const paintedFontRevision = useRef(0);
-  const paintedEInk = useRef(eInk);
+  const paintedTheme = useRef(theme);
   const pendingMotion = useRef<MouseInput | null>(null);
   const motionFrame = useRef(0);
   const pendingScrollRows = useRef(0);
@@ -178,9 +183,9 @@ export function TerminalView({
     const resized =
       canvas.width !== backingWidth || canvas.height !== backingHeight;
     const fontChanged = paintedFontRevision.current !== fontRevision;
-    const paletteChanged = paintedEInk.current !== eInk;
+    const paletteChanged = paintedTheme.current !== theme;
     paintedFontRevision.current = fontRevision;
-    paintedEInk.current = eInk;
+    paintedTheme.current = theme;
     if (resized) {
       canvas.width = backingWidth;
       canvas.height = backingHeight;
@@ -189,14 +194,57 @@ export function TerminalView({
     }
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     const started = performance.now();
+    const previous = paintedSnapshot.current;
+    paintedSnapshot.current = snapshot;
+    const cursorChanged =
+      !previous ||
+      snapshot.cursorVisible !== previous.cursorVisible ||
+      snapshot.cursorX !== previous.cursorX ||
+      snapshot.cursorY !== previous.cursorY ||
+      snapshot.cursorStyle !== previous.cursorStyle;
+    const cursorRepairRow =
+      cursorChanged && previous?.cursorVisible ? previous.cursorY : -1;
+    const skippedFrame =
+      previous !== null && snapshot.sequence > previous.sequence + 1;
+    const repaintAll = resized || fontChanged || paletteChanged || skippedFrame;
     paintGrid(
       context,
       snapshot,
       metrics,
-      resized || fontChanged || paletteChanged,
+      repaintAll,
       0,
-      eInk,
+      theme,
+      cursorRepairRow,
     );
+    if (onRefreshRegion && !inactive && !repaintAll && !snapshot.fullDamage) {
+      let first = snapshot.rows;
+      let last = -1;
+      for (let row = 0; row < snapshot.rows; row += 1) {
+        if (
+          (snapshot.rowFlags(row) & ROW_DIRTY) === 0 &&
+          row !== cursorRepairRow &&
+          !(cursorChanged && snapshot.cursorVisible && row === snapshot.cursorY)
+        )
+          continue;
+        first = Math.min(first, row);
+        last = Math.max(last, row);
+      }
+      const container = containerRef.current;
+      if (first <= last && container) {
+        const bounds = canvas.getBoundingClientRect();
+        onRefreshRegion(
+          clipRefreshBounds(
+            {
+              left: bounds.left,
+              top: bounds.top + first * metrics.cellHeight,
+              right: bounds.right,
+              bottom: bounds.top + (last + 1) * metrics.cellHeight,
+            },
+            container.getBoundingClientRect(),
+          ),
+        );
+      }
+    }
     if (debugPaint) {
       console.debug(
         `[shitty] painted ${snapshot.cols}x${snapshot.rows} in ${(
@@ -204,7 +252,7 @@ export function TerminalView({
         ).toFixed(1)}ms`,
       );
     }
-  }, [snapshot, debugPaint, eInk, fontRevision]);
+  }, [snapshot, debugPaint, theme, fontRevision, inactive, onRefreshRegion]);
 
   const mouseInput = (
     event: ReactPointerEvent<HTMLCanvasElement>,
@@ -309,7 +357,7 @@ export function TerminalView({
             model={screen}
             cellWidth={htmlGrid.cellWidth}
             cellHeight={htmlGrid.cellHeight}
-            eInk={eInk}
+            theme={theme}
           />
         </div>
       )}

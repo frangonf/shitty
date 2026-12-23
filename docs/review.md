@@ -9,8 +9,8 @@ PR alone does not test that combination.
 Review #46–59 for input, keys, sessions, Pi and roaming. Review #60–66
 and #69–78 for the terminal host, feed, examples and result handling.
 Review #79–80 for Android NetBird, then #81–85 for the classic default
-and private packages. The BOOX prototype #31 and dependency PR #67
-are independent. Keep them out of this build.
+and private packages. The BOOX prototype #31 landed on `main` and is part of
+this build. The Android hardware row covers its extra checks.
 
 ## Run in this order
 
@@ -26,6 +26,7 @@ Test each build separately and record which preview setting was present.
 | Optional preview                                              | Run `VITE_SHITTYUI_PREVIEW=1 mise run dev` with a disposable zsh account, then one without zsh. Exercise editing, alternate screen and history.      | Only the opt-in build can launch the instrumented shell. Fallback works without zsh.              |
 | [Potty project](shitty-ui-platform.md#inspect-a-host-project) | Build the matching SDK below. Run `mise run test:project` with Chromium in `CHROME`.                                                                 | Watch first, reopen a retained line and explicitly hand control back. No implicit task execution. |
 | Android hardware                                              | Check Gboard, rotation, touch, reconnect, keys, NetBird, zmx, Mosh and Pi using the [acceptance list](roadmap.md#combined-acceptance-still-pending). | Record each separately. A desktop build or responsive layout cannot establish device acceptance.  |
+| BOOX hardware, Android debug build                            | Choose **E-ink**. Exercise **Refresh display**, then each refresh option alone while scrolling, typing and leaving Neovim.                           | Text stays readable without stale rows or repeated flashes. The other options stay off.           |
 
 Use [Potty](https://github.com/frangonf/potty) `main` at `30c9cfb` or later.
 In its development shell run `pnpm build:sdk`. The default path is a sibling checkout named `potty`.

@@ -7,6 +7,7 @@
 
 mod agent;
 pub mod blocks;
+mod display_refresh;
 pub mod engine;
 pub mod key_store;
 mod netbird;
@@ -321,6 +322,8 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(key_store::init());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(session_indicator::init());
+    #[cfg(all(target_os = "android", debug_assertions))]
+    let builder = builder.plugin(display_refresh::init());
     builder
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
@@ -365,6 +368,9 @@ pub fn run() {
             key_store_delete,
             demo_snapshot,
             ssh::manager::terminate_workspace,
+            display_refresh::display_refresh_available,
+            display_refresh::refresh_display,
+            display_refresh::update_display,
             session_connect,
             session_indicator::session_minimize,
             session_indicator::share_result,

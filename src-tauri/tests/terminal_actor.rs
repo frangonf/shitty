@@ -7,7 +7,7 @@ use shitty_lib::engine::ghostty::{
     KeyAction, KeyCode, KeyInput, KeyModifiers, MouseAction, MouseButton, MouseInput,
     ViewportScroll,
 };
-use shitty_lib::engine::snapshot::Snapshot;
+use shitty_lib::engine::snapshot::{ROW_DIRTY, Snapshot};
 
 async fn next_event(actor: &mut TerminalActor) -> TerminalEvent {
     tokio::time::timeout(Duration::from_secs(1), actor.next_event())
@@ -24,6 +24,145 @@ async fn next_frame_ready(actor: &mut TerminalActor) -> TerminalEvent {
         }
         assert!(matches!(event, TerminalEvent::ShittyUiRevision));
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn synchronized_output_defers_an_in_flight_frame_until_the_redraw_finishes() {
+    let mut actor = TerminalActor::spawn(20, 4, 100).unwrap();
+    actor
+        .feed(Bytes::from_static(b"\x1b[?1049h"))
+        .await
+        .unwrap();
+    next_frame_ready(&mut actor).await;
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2026h\x1b[1;1Hpartial"))
+        .await
+        .unwrap();
+    let pending = actor.frame();
+    tokio::pin!(pending);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), &mut pending)
+            .await
+            .is_err()
+    );
+
+    actor
+        .feed(Bytes::from_static(b"\x1b[1;1Hcomplete\x1b[?2026l"))
+        .await
+        .unwrap();
+    let frame = tokio::time::timeout(Duration::from_secs(1), &mut pending)
+        .await
+        .unwrap()
+        .unwrap();
+    let snapshot = Snapshot::decode(&frame).unwrap();
+    assert_eq!(snapshot.cells[0].cp, u32::from('c'));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn back_to_back_holds_publish_completed_frames_without_exposing_partial_output() {
+    let mut actor = TerminalActor::spawn(20, 4, 100).unwrap();
+    actor
+        .feed(Bytes::from_static(b"\x1b[?1049h\x1b[?2026hA"))
+        .await
+        .unwrap();
+
+    // Both boundaries are inside one read. A pull already waiting for A
+    // must finish even while B is incomplete.
+    {
+        let pending = actor.frame();
+        tokio::pin!(pending);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), &mut pending)
+                .await
+                .is_err()
+        );
+        actor
+            .feed(Bytes::from_static(b"1\x1b[?2026l\x1b[?2026h\x1b[HB"))
+            .await
+            .unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(1), pending)
+            .await
+            .unwrap()
+            .unwrap();
+        let snapshot = Snapshot::decode(&frame).unwrap();
+        assert!(snapshot.alt_screen);
+        assert_eq!(snapshot.cells[0].cp, u32::from('A'));
+        assert_eq!(snapshot.cells[1].cp, u32::from('1'));
+    }
+
+    // The next completed frame also generates a notification without
+    // an outstanding pull. Split the new hold's CSI across two reads.
+    actor
+        .feed(Bytes::from_static(b"2\x1b[?2026l\x1b[?20"))
+        .await
+        .unwrap();
+    actor.feed(Bytes::from_static(b"26h\x1b[HC")).await.unwrap();
+    next_frame_ready(&mut actor).await;
+    let snapshot = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    assert_eq!(snapshot.cells[0].cp, u32::from('B'));
+    assert_eq!(snapshot.cells[1].cp, u32::from('2'));
+
+    actor
+        .feed(Bytes::from_static(b"3\x1b[?2026l"))
+        .await
+        .unwrap();
+    next_frame_ready(&mut actor).await;
+    let snapshot = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    assert_eq!(snapshot.cells[0].cp, u32::from('C'));
+    assert_eq!(snapshot.cells[1].cp, u32::from('3'));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn superseding_a_buffered_redraw_preserves_its_damage() {
+    let mut actor = TerminalActor::spawn(20, 4, 100).unwrap();
+    actor.frame().await.unwrap();
+    actor
+        .feed(Bytes::from_static(
+            b"\x1b[?2026hA\x1b[?2026l\x1b[?2026h\x1b[2;1HB",
+        ))
+        .await
+        .unwrap();
+    next_frame_ready(&mut actor).await;
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2026l"))
+        .await
+        .unwrap();
+    let snapshot = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    assert_eq!(snapshot.cells[0].cp, u32::from('A'));
+    assert_eq!(snapshot.cells[20].cp, u32::from('B'));
+    assert!(!snapshot.full_damage);
+    assert_ne!(snapshot.row_meta[0].flags & ROW_DIRTY, 0);
+    assert_ne!(snapshot.row_meta[1].flags & ROW_DIRTY, 0);
+    assert_eq!(snapshot.row_meta[3].flags & ROW_DIRTY, 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn synchronized_output_recovers_when_the_end_marker_never_arrives() {
+    let mut actor = TerminalActor::spawn(20, 4, 100).unwrap();
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2026hvisible on timeout"))
+        .await
+        .unwrap();
+    assert_eq!(
+        next_event(&mut actor).await,
+        TerminalEvent::ShittyUiRevision
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), actor.next_event())
+            .await
+            .is_err()
+    );
+    next_frame_ready(&mut actor).await;
+    let snapshot = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    assert_eq!(snapshot.cells[0].cp, u32::from('v'));
+
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2026h\x1b[1;1Hnext\x1b[?2026l"))
+        .await
+        .unwrap();
+    next_frame_ready(&mut actor).await;
+    let snapshot = Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    assert_eq!(snapshot.cells[0].cp, u32::from('n'));
 }
 
 #[tokio::test(flavor = "current_thread")]

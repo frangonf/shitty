@@ -77,6 +77,7 @@ interface Harness {
   onReuseCommand: Mock<(command: string) => void>;
   onInsertCompletion: Mock<(candidate: string) => void>;
   onCopy: Mock<(text: string) => void>;
+  onRefreshRegion: Mock | undefined;
   liveVtFrame: LiveVtFrame | null;
   rendererMetrics: RendererMetrics;
 }
@@ -90,6 +91,7 @@ let resizeFeed: (() => void) | null = null;
 function renderFeed(
   snapshot: ShittyUiSnapshot | null,
   terminalSnapshot: Snapshot | null = null,
+  onRefreshRegion?: Mock,
 ): Harness {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -124,6 +126,7 @@ function renderFeed(
         onReuseCommand={onReuseCommand}
         onInsertCompletion={onInsertCompletion}
         onCopy={onCopy}
+        onRefreshRegion={onRefreshRegion}
       />,
     );
   });
@@ -135,6 +138,7 @@ function renderFeed(
     onReuseCommand,
     onInsertCompletion,
     onCopy,
+    onRefreshRegion,
     liveVtFrame,
     rendererMetrics,
   };
@@ -157,6 +161,7 @@ function rerender(snapshot: ShittyUiSnapshot | null): void {
         onReuseCommand={current.onReuseCommand}
         onInsertCompletion={current.onInsertCompletion}
         onCopy={current.onCopy}
+        onRefreshRegion={current.onRefreshRegion}
       />,
     );
   });
@@ -361,6 +366,40 @@ describe("ShittyUI conversation feed", () => {
     });
 
     expect(buttonByLabel("Jump to latest")).toBeTruthy();
+  });
+
+  it("reports the visible live row for cursor-only and text updates", async () => {
+    const report = vi.fn();
+    const ui = snapshotWith([commandItem({ id: 3, phase: "running" })]);
+    const current = renderFeed(ui, loadPiSnapshot(), report);
+    const row = current.container
+      .querySelector("[data-vt-cursor]")!
+      .closest<HTMLElement>("[data-vt-row]")!;
+    expect(row.style.display).toBe("grid");
+    vi.spyOn(scrollContainer(), "getBoundingClientRect").mockReturnValue(
+      new DOMRect(10, 0, 300, 240),
+    );
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 40, 320, 20),
+    );
+    const frame = current.liveVtFrame!;
+    const cursor = frame.fullModel.cursor!;
+    current.liveVtFrame = {
+      ...frame,
+      fullModel: {
+        ...frame.fullModel,
+        cursor: { ...cursor, col: cursor.col + 1 },
+      },
+    };
+    rerender(ui);
+    await Promise.resolve();
+    const bounds = { left: 10, top: 40, right: 310, bottom: 60 };
+    expect(report).toHaveBeenCalledExactlyOnceWith(bounds);
+
+    report.mockClear();
+    row.querySelector("[data-vt-run]")!.textContent = "changed";
+    await Promise.resolve();
+    expect(report).toHaveBeenCalledExactlyOnceWith(bounds);
   });
 
   it("still supports cursorless reflow with the legacy layout enabled", () => {

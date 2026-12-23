@@ -1,10 +1,12 @@
-import { forwardRef, useMemo } from "react";
+import { forwardRef, useEffect, useMemo, useRef } from "react";
 import {
   ShittyUi,
   type ShittyUiHandle,
   type ShittyUiProps,
   type RunningSurface,
 } from "@shittyui/react";
+import type { TerminalTheme } from "./appearance";
+import { clipRefreshBounds, type RefreshBounds } from "./refreshBounds";
 import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
 import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
 import { ReflowedVtSurface } from "./ReflowedVtSurface";
@@ -16,12 +18,17 @@ interface ConversationFeedProps extends Omit<
   ShittyUiProps,
   "renderRunning" | "subscribeBack" | "theme"
 > {
-  eInk?: boolean;
+  theme?: TerminalTheme;
   liveVtFrame: LiveVtFrame | null;
   cellWidth: number;
   cellHeight: number;
   rendererMetrics: RendererMetrics;
+  onRefreshRegion?: ((region: RefreshBounds) => void) | undefined;
 }
+
+/** Screen rows, output lines, then the whole item when nothing smaller changed. */
+const REFRESH_REGION = "[data-vt-row], [data-output-line], [data-feed-item]";
+const CONVERSATION = '[aria-label="ShittyUI conversation"]';
 
 function subscribeBack(close: () => void) {
   const back = (event: Event) => {
@@ -42,11 +49,51 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
     cellWidth,
     cellHeight,
     rendererMetrics,
-    eInk = false,
+    theme = "dark",
+    onRefreshRegion,
     ...props
   },
   ref,
 ) {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const feed = root.current;
+    if (!onRefreshRegion || !feed) return;
+
+    const observer = new MutationObserver((changes) => {
+      const regions = new Set<Element>();
+      for (const change of changes) {
+        const targets =
+          change.addedNodes.length && !change.removedNodes.length
+            ? Array.from(change.addedNodes)
+            : [change.target];
+        for (const target of targets) {
+          const element =
+            target instanceof Element ? target : target.parentElement;
+          const region = element?.closest(REFRESH_REGION);
+          if (region && feed.contains(region)) regions.add(region);
+        }
+      }
+      for (const region of regions) {
+        const scroller = region.closest(CONVERSATION);
+        if (!scroller) continue;
+        onRefreshRegion(
+          clipRefreshBounds(
+            region.getBoundingClientRect(),
+            scroller.getBoundingClientRect(),
+          ),
+        );
+      }
+    });
+    observer.observe(feed, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      // Cursor motion and changes to run colors can leave text untouched.
+      attributeFilter: ["style", "class"],
+    });
+    return () => observer.disconnect();
+  }, [onRefreshRegion]);
   const legacy = useMemo(() => getRendererFlag("legacyLiveLayout"), []);
   const reflowCursorless = useMemo(
     () => legacy && !getRendererFlag("legacyCursorlessGrid"),
@@ -64,7 +111,7 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
             metrics={rendererMetrics}
             lineHeight={cellHeight}
             cellWidth={cellWidth}
-            eInk={eInk}
+            theme={theme}
           />
         ),
       };
@@ -85,18 +132,20 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
           cellWidth={cellWidth}
           cellHeight={cellHeight}
           metrics={rendererMetrics}
-          eInk={eInk}
+          theme={theme}
           onFocusInput={props.onFocusInput}
         />
       ),
     };
   };
   return (
-    <ShittyUi
-      {...props}
-      ref={ref}
-      subscribeBack={subscribeBack}
-      renderRunning={renderRunning}
-    />
+    <div ref={root} className="contents">
+      <ShittyUi
+        {...props}
+        ref={ref}
+        subscribeBack={subscribeBack}
+        renderRunning={renderRunning}
+      />
+    </div>
   );
 });

@@ -28,8 +28,20 @@ import { ComposerBar } from "./terminal/ComposerBar";
 import { loadShortcuts, shortcutStorageKey } from "./terminal/shortcuts";
 import { KeyBar } from "./terminal/KeyBar";
 import { getRendererFlag, RENDERER_FLAGS } from "./terminal/rendererFlags";
+import {
+  parseAppearance,
+  readSystemLightTheme,
+  resolveTheme,
+  subscribeToSystemTheme,
+  type AppearancePreference,
+  type TerminalTheme,
+} from "./terminal/appearance";
+import { useBooxRefresh, useCleanDisplayRefresh } from "./terminal/booxRefresh";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
-import { TerminalSettings } from "./terminal/TerminalSettings";
+import {
+  TerminalSettings,
+  type BooxRefreshSettings,
+} from "./terminal/TerminalSettings";
 import { TerminalInput } from "./terminal/TerminalInputView";
 import { useTerminalSnapshots } from "./terminal/useTerminalSnapshots";
 import { TerminalView } from "./terminal/TerminalView";
@@ -108,22 +120,66 @@ function activeComposerItem(
 }
 
 function App() {
-  const [eInk, setEInk] = useState(() => getRendererFlag("eInk"));
+  const [booxFastScroll, setBooxFastScroll] = useState(() =>
+    getRendererFlag("booxFastScroll"),
+  );
+  const [booxRegionalRefresh, setBooxRegionalRefresh] = useState(() =>
+    getRendererFlag("booxRegionalRefresh"),
+  );
+  const [booxCleanRefresh, setBooxCleanRefresh] = useState(() =>
+    getRendererFlag("booxCleanRefresh"),
+  );
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        RENDERER_FLAGS.booxFastScroll.localStorageKey,
+        booxFastScroll ? "1" : "0",
+      );
+      window.localStorage.setItem(
+        RENDERER_FLAGS.booxRegionalRefresh.localStorageKey,
+        booxRegionalRefresh ? "1" : "0",
+      );
+      window.localStorage.setItem(
+        RENDERER_FLAGS.booxCleanRefresh.localStorageKey,
+        booxCleanRefresh ? "1" : "0",
+      );
+    } catch {
+      // The BOOX trials can still be toggled for this app run.
+    }
+  }, [booxFastScroll, booxRegionalRefresh, booxCleanRefresh]);
+  const [appearance, setAppearance] = useState(() => {
+    try {
+      return parseAppearance(
+        window.localStorage.getItem(RENDERER_FLAGS.eInk.localStorageKey),
+      );
+    } catch {
+      return "system";
+    }
+  });
+  const systemLight = useSyncExternalStore(
+    subscribeToSystemTheme,
+    readSystemLightTheme,
+  );
+  const theme = resolveTheme(appearance, systemLight);
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.toggleAttribute("data-eink", eInk);
-    return () => root.removeAttribute("data-eink");
-  }, [eInk]);
+    root.toggleAttribute("data-eink", theme === "eink");
+    root.toggleAttribute("data-light", theme === "light");
+    return () => {
+      root.removeAttribute("data-eink");
+      root.removeAttribute("data-light");
+    };
+  }, [theme]);
   useEffect(() => {
     try {
       window.localStorage.setItem(
         RENDERER_FLAGS.eInk.localStorageKey,
-        eInk ? "1" : "0",
+        appearance === "eink" ? "1" : appearance,
       );
     } catch {
       // Keep the preference usable for this app run if storage is denied.
     }
-  }, [eInk]);
+  }, [appearance]);
   const [defaultView, setDefaultView] = useState<TerminalViewMode>(() => {
     if (!SHITTY_UI_PREVIEW) return "terminal";
     try {
@@ -303,8 +359,17 @@ function App() {
       connecting={connecting}
       defaultView={defaultView}
       onDefaultView={setDefaultView}
-      eInk={eInk}
-      onEInk={setEInk}
+      theme={theme}
+      appearance={appearance}
+      onAppearance={setAppearance}
+      booxRefresh={{
+        fastScroll: booxFastScroll,
+        regional: booxRegionalRefresh,
+        clean: booxCleanRefresh,
+        onFastScroll: setBooxFastScroll,
+        onRegional: setBooxRegionalRefresh,
+        onClean: setBooxCleanRefresh,
+      }}
       onConnect={connect}
       takeStartupUnlock={takeStartupUnlock}
       onOpenSessions={sessions.length || connecting ? openSessions : undefined}
@@ -353,8 +418,10 @@ interface TerminalWorkspaceProps {
   connecting: boolean;
   defaultView: TerminalViewMode;
   onDefaultView: (view: TerminalViewMode) => void;
-  eInk: boolean;
-  onEInk: (enabled: boolean) => void;
+  theme: TerminalTheme;
+  appearance: AppearancePreference;
+  onAppearance: (appearance: AppearancePreference) => void;
+  booxRefresh: BooxRefreshSettings;
   takeStartupUnlock: () => boolean;
   onConnect: (
     options: ConnectionRequest,
@@ -376,8 +443,10 @@ function TerminalWorkspace({
   connecting,
   defaultView,
   onDefaultView,
-  eInk,
-  onEInk,
+  theme,
+  appearance,
+  onAppearance,
+  booxRefresh,
   onConnect,
   takeStartupUnlock,
   onOpenSessions,
@@ -410,6 +479,10 @@ function TerminalWorkspace({
   const [mosh, setMosh] = useState(false);
   const target = mosh ? { transport: "mosh" as const } : { workspace };
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [displayRefreshAvailable, setDisplayRefreshAvailable] = useState(false);
+  const eInkPreview = useMemo(() => getRendererFlag("eInkPreview"), []);
+  const eInkAvailable = displayRefreshAvailable || eInkPreview;
+  const refreshingDisplay = useRef(false);
   const [integrationWaitElapsed, setIntegrationWaitElapsed] = useState(false);
   const [layoutOrientation, setLayoutOrientation] = useState(
     currentLayoutOrientation,
@@ -548,12 +621,39 @@ function TerminalWorkspace({
         ? "running"
         : "editing";
 
-  useEffect(
-    () => () => {
+  const activeWorkspace = useRef(true);
+  useEffect(() => {
+    activeWorkspace.current = true;
+    return () => {
+      activeWorkspace.current = false;
       pendingResize.current = null;
-    },
-    [],
+    };
+  }, []);
+
+  const { fastScroll, regional, clean } = booxRefresh;
+  const refreshAvailable =
+    displayRefreshAvailable && connected && !settingsOpen;
+  const { reportScroll, reportRegion } = useBooxRefresh(
+    refreshAvailable && fastScroll,
+    refreshAvailable && regional,
   );
+  useCleanDisplayRefresh(refreshAvailable && clean, snapshot, uiSnapshot);
+
+  useEffect(() => {
+    // Resolve at startup so the Appearance label is already correct when the
+    // settings sheet opens.
+    if (!isTauri()) return;
+    let active = true;
+    void invoke<boolean>("display_refresh_available")
+      .catch(() => false)
+      .then((available) => {
+        if (active) setDisplayRefreshAvailable(available === true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [settingsOpen, fastScroll, regional, clean]);
+
   useEffect(() => {
     const onBack = (event: Event): void => {
       if (event.defaultPrevented) return;
@@ -742,6 +842,26 @@ function TerminalWorkspace({
     );
   };
 
+  const refreshDisplay = (): void => {
+    if (refreshingDisplay.current) return;
+    refreshingDisplay.current = true;
+    setSettingsOpen(false);
+    // Present the workspace again before asking Android to refresh the panel.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!activeWorkspace.current) return;
+        void invoke("refresh_display")
+          .catch(() => {
+            if (activeWorkspace.current)
+              setToast("Could not refresh the display.");
+          })
+          .finally(() => {
+            refreshingDisplay.current = false;
+          });
+      });
+    });
+  };
+
   const beginHeaderSwipe = (event: ReactPointerEvent<HTMLDivElement>): void => {
     if (!connected || modeDisabled || event.pointerType !== "touch") return;
     headerSwipe.current = {
@@ -895,16 +1015,27 @@ function TerminalWorkspace({
           snapshot={snapshot}
           htmlGrid={htmlScreen ? gridDimensions : null}
           inactive={hasSession && (!inputReady || feedPresented)}
-          eInk={eInk}
+          theme={theme}
           onGridSize={onGridSize}
           onFocusInput={() => terminalInput.current?.focus()}
-          onMouse={sendMouse}
-          onScroll={scrollTerminal}
+          onMouse={(input) => {
+            if (
+              input.action === "press" &&
+              (input.button === "four" || input.button === "five")
+            )
+              reportScroll?.();
+            sendMouse(input);
+          }}
+          onScroll={(deltaRows) => {
+            reportScroll?.();
+            scrollTerminal(deltaRows);
+          }}
+          onRefreshRegion={feedPresented ? undefined : reportRegion}
         />
         {session.moshWaiting && (
           <p
             role="status"
-            className="absolute inset-x-0 top-0 z-10 bg-amber-950 p-2 text-center text-sm text-amber-100"
+            className="absolute inset-x-0 top-0 z-10 bg-amber-950 p-2 text-center text-sm text-amber-300"
           >
             Waiting for Mosh server… Input paused.
           </p>
@@ -925,12 +1056,13 @@ function TerminalWorkspace({
               feedPresented ? "absolute inset-0" : "invisible absolute inset-0"
             }
             aria-hidden={!feedPresented}
+            onScrollCapture={feedPresented ? reportScroll : undefined}
           >
             <ConversationFeed
               memory={liveSession?.memory}
               ref={feed}
               snapshot={uiSnapshot}
-              eInk={eInk}
+              theme={theme}
               liveVtFrame={feedPresented ? liveVtFrame : null}
               cellWidth={gridDimensions.cellWidth}
               cellHeight={gridDimensions.cellHeight}
@@ -940,6 +1072,7 @@ function TerminalWorkspace({
               onInsertCompletion={insertCompletion}
               onCopy={copyTextToClipboard}
               onShare={host.shareResult}
+              onRefreshRegion={feedPresented ? reportRegion : undefined}
             />
           </div>
         )}
@@ -985,6 +1118,7 @@ function TerminalWorkspace({
           onMove={(delta) => void moveCursor(delta)}
           onHistory={(direction) => sendBarKey(makeKeyInput(direction))}
           onStop={stopCommand}
+          onRefreshRegion={reportRegion}
         />
       )}
 
@@ -1062,8 +1196,15 @@ function TerminalWorkspace({
           onExtraKeys={setExtraKeys}
           defaultView={defaultView}
           onDefaultView={onDefaultView}
-          eInk={eInk}
-          onEInk={onEInk}
+          appearance={appearance}
+          onAppearance={onAppearance}
+          eInkHardware={eInkAvailable}
+          booxRefresh={displayRefreshAvailable ? booxRefresh : undefined}
+          onRefreshDisplay={
+            theme === "eink" && displayRefreshAvailable
+              ? refreshDisplay
+              : undefined
+          }
           session={
             liveSession
               ? {

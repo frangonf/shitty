@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LiveVtSurface } from "./LiveVtSurface";
 import { deriveLiveVtModel } from "./liveVtModel";
+import type { TerminalTheme } from "./appearance";
 import { RendererMetrics } from "./renderMetrics";
 import { decodeSnapshot, type Snapshot } from "./snapshot";
 
@@ -31,7 +32,7 @@ function renderSurface(
   snapshot: Snapshot,
   metrics = new RendererMetrics(),
   onFocusInput?: () => void,
-  eInk = false,
+  theme: TerminalTheme = "dark",
 ) {
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -52,7 +53,7 @@ function renderSurface(
         cellHeight={20}
         metrics={metrics}
         onFocusInput={onFocusInput}
-        eInk={eInk}
+        theme={theme}
       />,
     );
   });
@@ -106,7 +107,10 @@ describe("live VT HTML surface", () => {
     const cursor = container.querySelector<HTMLElement>("[data-vt-cursor]");
     expect(cursor?.dataset.vtCursor).toBe("block");
     expect(cursor?.style.gridColumn).toBe("8");
-    expect(cursor?.style.gridRow).toBe("5");
+    const cursorRow = cursor?.closest<HTMLElement>("[data-vt-row]");
+    expect(cursorRow?.style.display).toBe("grid");
+    expect(cursorRow?.style.gridRow).toBe("5");
+    expect(cursor?.style.gridRow).toBe("1");
 
     const measured = metrics.snapshot();
     expect(measured.framesCommitted).toBe(1);
@@ -137,12 +141,29 @@ describe("live VT HTML surface", () => {
     expect(metrics.snapshot().framesCommitted).toBe(2);
   });
 
+  it.each(["light", "eink"] as const)(
+    "inverts the block cursor on the %s grid",
+    (theme) => {
+      const { container } = renderSurface(
+        loadPiSnapshot(),
+        new RendererMetrics(),
+        undefined,
+        theme,
+      );
+      const cursor = container.querySelector<HTMLElement>(
+        '[data-vt-cursor="block"]',
+      );
+      expect(cursor?.style.backgroundColor).toBe("rgb(255, 255, 255)");
+      expect(cursor?.style.mixBlendMode).toBe("difference");
+    },
+  );
+
   it("renders live VT output on white with dark text in E-ink mode", () => {
     const { container } = renderSurface(
       loadPiSnapshot(),
       new RendererMetrics(),
       undefined,
-      true,
+      "eink",
     );
 
     const grid = container.querySelector<HTMLElement>('[role="grid"]');
