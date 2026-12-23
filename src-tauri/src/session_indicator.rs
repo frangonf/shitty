@@ -56,3 +56,50 @@ pub async fn session_minimize(window: tauri::WebviewWindow) -> Result<(), String
         .minimize()
         .map_err(|_| "Could not minimize the app.".to_owned())
 }
+
+#[tauri::command]
+pub async fn share_result(window: tauri::WebviewWindow, text: String) -> Result<(), String> {
+    if text.len() > 128 * 1024 {
+        return Err("Result exceeds 128 KiB. Copy a smaller selection.".to_owned());
+    }
+    #[cfg(target_os = "android")]
+    return window
+        .state::<AndroidIndicator>()
+        .0
+        .run_mobile_plugin_async("shareResult", serde_json::json!({"text":text}))
+        .await
+        .map_err(|_| "Could not share this result.".to_owned());
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = window;
+        Err("Sharing requires Android.".to_owned())
+    }
+}
+
+/// Only these event names can reach the background status message.
+#[derive(Clone, Copy, serde::Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum Notice {
+    Command,
+    Agent,
+    Question,
+}
+
+pub fn report(app: &tauri::AppHandle, session_id: u64, notice: Notice) {
+    #[cfg(target_os = "android")]
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _result: Result<(), _> = app
+                .state::<AndroidIndicator>()
+                .0
+                .run_mobile_plugin_async(
+                    "reportActivity",
+                    serde_json::json!({"sessionId":session_id,"notice":notice}),
+                )
+                .await;
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (app, session_id, notice);
+}

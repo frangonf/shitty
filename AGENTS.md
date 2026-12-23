@@ -13,7 +13,12 @@ mise run install
 mise run hooks:install
 ```
 
-The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Run `mise run verify` before opening a PR. GitHub Actions requires two jobs on `ubuntu-26.04`: `Workflow policy` runs actionlint and zizmor, and `Project checks` runs the Dagger module in `ci/`. Full runs check frontend and Rust in parallel, including `pnpm audit -r` and `pnpm check:tauri` on the frontend. `ci/src/scope.sh` selects formatting for docs alone and the frontend suite for web-only edits. Keep the scope rules and Rust input list in `ci/src/index.ts` in sync with any new shared inputs. The local `verify` task omits the dependency audit.
+The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Two parts sit beside it:
+
+- `src/shittyui/{core,react,xterm,project}` are private pnpm workspace packages, imported as `@shittyui/core`, `@shittyui/react`, `@shittyui/xterm` and `@shittyui/potty`. The other directories under `src/shittyui/` hold examples, protocol schemas and fixtures.
+- `netbird/` is a Go bridge that `src-tauri/build.rs` compiles into Android builds. Desktop builds skip it unless `SHITTY_NETBIRD_LAB=1`.
+
+Run `mise run verify` before opening a PR. GitHub Actions requires two jobs on `ubuntu-26.04`: `Workflow policy` runs actionlint and zizmor, and `Project checks` runs the Dagger module in `ci/`. Full runs check frontend and Rust in parallel, including `pnpm audit -r` and `pnpm check:tauri` on the frontend and the NetBird bridge tests on the Rust side. `ci/src/scope.sh` selects formatting for docs alone and the frontend suite for web-only edits. Keep the scope rules and the Rust input list in `ci/src/index.ts` in sync with any new shared inputs, and add new workspace packages to its frontend install step. The local `verify` task omits the dependency audit.
 
 ## Development and checks
 
@@ -22,10 +27,21 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 - `mise run format` — format frontend, documentation and Rust files.
 - `mise run lint` — run Oxlint, Clippy, shellcheck, `zsh -n`, actionlint and strict `zizmor --pedantic --no-ignores .github`.
 - `mise run typecheck` — type-check the frontend and repository scripts.
-- `mise run test` — run frontend, tooling and Rust tests.
+- `mise run test` — run frontend, tooling, NetBird bridge and Rust tests.
+- `mise run test:netbird` — run the Go bridge tests alone.
+- `mise run test:netbird:relay` — run SSH and stock Mosh through two temporary NetBird peers (Linux, needs `mosh-server` and network access).
 - `mise run build` — build the frontend and Rust/Tauri crate.
 - `mise run verify` — check formatting, lint, type-check, test and build.
 - `mise run ci:dagger` — reproduce the containerized `Project checks` job locally.
+
+## ShittyUI builds and examples
+
+Normal builds show the classic terminal. Set `VITE_SHITTYUI_PREVIEW=1` at build time, for example `VITE_SHITTYUI_PREVIEW=1 mise run dev`, to include the conversation view and the remote zsh bootstrap.
+
+- `mise run dev:reader` — build and preview the standalone two-reader example from the packed libraries.
+- `mise run build:playground` — build the recording and xterm examples outside the app bundle.
+- `mise run pack:shittyui` — pack the private libraries for external hosts.
+- `mise run test:potty` and `mise run test:project` — run the browser smoke tests. They need Chromium in `CHROME` and a built [Potty](https://github.com/frangonf/potty) checkout beside this one or in `POTTY_ROOT`. Run `pnpm build:sdk` in that checkout after updating it: these builds import the modules it emits under `dist/`. CI does not run them.
 
 ## Android
 
@@ -67,17 +83,29 @@ After changing `shitty_logo.png`, regenerate `src-tauri/icons/` with `mise exec 
 
 ## Product direction
 
-- M1's secure SSH connection path is complete enough for product work. Limit SSH changes to correctness and security fixes until ShittyUI is proven; broader SSH work resumes alongside mosh. The approved narrow exception covers private-key import, Android device-authenticated vault storage and credential saving, cross-platform `Server bookmarks`, in-app multi-session switching (`Sessions` and Android's `SessionIndicatorService` in `src-tauri/src/session_indicator.rs`, `src-tauri/android/`, and `scripts/android-manifest.ts`), plus planned Rust-generated Ed25519 keys and public-key management/install. Follow `docs/ssh-keys.md` for shipped behavior and `docs/server-key-management.md` for the unified implementation and UX plan; do not broaden this into transport persistence or session restoration work.
-- ShittyUI is the user-facing name and core differentiator: a full-height, conversation-style mobile command workspace with reliable touch/Gboard interaction and addressable, reflowable primary-screen command results. Follow `docs/shitty-ui-conversation.md`; “block” remains an internal implementation term.
-- Zsh is the only active ShittyUI integration for the MVP. Keep the existing Bash integration inactive for future shell selection, and fall back to the untouched login shell when zsh is unavailable.
+- The classic Ghostty terminal over ordinary SSH is the default. It starts the account's login shell and must keep working without zsh, zmx, Mosh, NetBird, Pi or Potty.
+- These connection features are implemented. Each is opt-in, and physical-device acceptance is still pending:
+  - saved servers and bookmarks, vault-backed credentials, SSH key generation and confirmed public-key installation ([current flow](docs/ssh-keys.md), [plan](docs/server-key-management.md));
+  - multiple live sessions with an Android activity notification;
+  - named zmx workspaces with bounded reconnection, and Mosh roaming ([roadmap](docs/roadmap.md));
+  - embedded NetBird on Android ([guide](docs/netbird.md));
+  - a structured Pi workspace and read-only Potty job results over SSH ([roadmap](docs/roadmap.md)).
+- Limit further transport work to correctness and security fixes until the [combined device acceptance](docs/roadmap.md#combined-acceptance-still-pending) is recorded. Never replay keystrokes after a reconnect, reconnect automatically at app start or store terminal transcripts.
+- ShittyUI is the user-facing name and core differentiator: a full-height, conversation-style mobile command workspace with reliable touch/Gboard interaction and addressable, reflowable primary-screen command results. It is an opt-in preview until it is proven on devices. Preview builds must not change which shell a normal build starts. Follow `docs/shitty-ui-conversation.md` for the workspace and `docs/shittyui-extraction.md` for the packages; “block” remains an internal implementation term.
+- Zsh is the only active ShittyUI integration, and only in preview builds. Keep the existing Bash integration inactive for future shell selection, and fall back to the untouched login shell when zsh is unavailable.
 - Keep classic Ghostty scrollback as the compatibility path for unsupported or unintegrated shells.
 
 ## Boundaries
 
-- Rust owns VT emulation, SSH transport, OSC interception and the block layer. React consumes decoded snapshots and versioned semantic feed state; it never parses escape bytes, owns the shell editing buffer or talks to the network.
-- Integrated primary-screen ShittyUI visibly presents one DOM conversation for editing, running and completed blocks. Canvas remains active and correctly sized underneath but is visible only for Terminal mode, alternate-screen applications and compatibility fallback.
+- Rust owns VT emulation, SSH and Mosh transport, zmx, Pi and Potty channels, OSC interception and the block layer. React consumes decoded snapshots and versioned semantic feed state; it never parses escape bytes, owns the shell editing buffer or talks to the network.
+- Input to a session is sent one item at a time, in typed order. Route new input paths through the per-session queue in `src/tauriTerminal.ts`.
+- In preview builds, integrated primary-screen ShittyUI visibly presents one DOM conversation for editing, running and completed blocks. Canvas remains active and correctly sized underneath but is visible only for Terminal mode, alternate-screen applications and compatibility fallback.
 - The snapshot format is a contract: Rust (`src-tauri/src/engine/snapshot.rs`) and TypeScript (`src/terminal/snapshot.ts`) codecs move in the same commit and bump `version` together on breaking changes.
+- The [ShittyUI feed protocol](docs/shitty-ui-protocol.md) is experimental but versioned. Change its schemas, vectors and conformance tests in `src/shittyui/protocol/` together. Rust and TypeScript tests share `src/shittyui/fixtures/`.
+- `@shittyui/core` has no React, DOM or Tauri dependency. Package entry points do not import app code; the example pages may. Hosts supply input, clipboard writes, sharing and permission prompts.
+- Never infer agent events or permission from terminal text. Pi events come from its RPC channel.
 - Alt-screen content is always rendered as a rigid grid and never reflowed. Resizes preserve existing cells, blank newly exposed cells and let the remote application repaint.
-- Keep the single-crate, single-frontend layout until measured needs justify another package.
+- Keep one app frontend and one Rust crate. Add another package or native module only when a measured need or an external host justifies it.
 - Keep Android end-to-end coverage small. Prefer Rust and React tests for domain behavior, and reserve Maestro for critical installed-app journeys. Maestro stories are written for the pinned Pixel 9 AVD only; use visible text or stable accessibility identifiers, never coordinates or fixed sleeps.
-- Renderer experiments and display modes (such as `eInk` / `shitty:renderer:eInk`) go through named feature flags in `src/terminal/rendererFlags.ts` (`shitty:renderer:*`), never ad-hoc query-param reads in components.
+- Renderer experiments (such as `eInkPreview` / `shitty:renderer:eInkPreview`) go through named feature flags in `src/terminal/rendererFlags.ts` (`shitty:renderer:*`), never ad-hoc query-param reads in components. The **Appearance** choice is a user preference stored by `src/terminal/appearance.ts`.
+- BOOX panel refresh is an Android debug-build experiment and every option starts off. Rust exposes it in `src-tauri/src/display_refresh.rs`, the Onyx SDK code stays in `src-tauri/android/boox/`, and React reports regions through `src/terminal/booxRefresh.ts`. Keep the SDK out of release builds, and keep `ConversationFeed` free of Tauri imports.

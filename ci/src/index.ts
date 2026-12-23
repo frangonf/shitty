@@ -18,6 +18,15 @@ const FRONTEND_CHECKS: readonly CheckStep[] = [
 ];
 
 const RUST_CHECKS: readonly CheckStep[] = [
+  // Matches `mise run test:netbird`, which would auto-install unrelated tools.
+  {
+    name: "netbird",
+    command: [
+      "sh",
+      "-ec",
+      'cd netbird; test -z "$(gofmt -l .)"; CGO_ENABLED=1 go test -mod=readonly .',
+    ],
+  },
   {
     name: "format",
     command: [
@@ -76,6 +85,7 @@ const SOURCE_EXCLUDES = [
   "ci/entrypoint",
   "dist",
   "node_modules",
+  "src/shittyui/*/node_modules",
   "src-tauri/target",
   "target",
 ];
@@ -125,6 +135,22 @@ export class Ci {
       .withFile("/app/mise.toml", source.file("mise.toml"))
       .withFile("/app/mise.lock", source.file("mise.lock"))
       .withFile("/app/package.json", source.file("package.json"))
+      .withFile(
+        "/app/src/shittyui/core/package.json",
+        source.file("src/shittyui/core/package.json"),
+      )
+      .withFile(
+        "/app/src/shittyui/react/package.json",
+        source.file("src/shittyui/react/package.json"),
+      )
+      .withFile(
+        "/app/src/shittyui/project/package.json",
+        source.file("src/shittyui/project/package.json"),
+      )
+      .withFile(
+        "/app/src/shittyui/xterm/package.json",
+        source.file("src/shittyui/xterm/package.json"),
+      )
       .withFile("/app/pnpm-lock.yaml", source.file("pnpm-lock.yaml"))
       .withFile("/app/pnpm-workspace.yaml", source.file("pnpm-workspace.yaml"))
       .withExec(["mise", "trust", "/app/mise.toml"])
@@ -138,6 +164,7 @@ export class Ci {
     const cargoGit = dag.cacheVolume("shitty-cargo-git");
     const cargoRegistry = dag.cacheVolume("shitty-cargo-registry");
     const cargoTarget = dag.cacheVolume("shitty-cargo-target");
+    const goCache = dag.cacheVolume("shitty-go-cache");
     const miseData = dag.cacheVolume("shitty-rust-mise-data");
     const miseInstaller = dag.http(
       "https://github.com/jdx/mise/releases/download/v2026.11.12/install.sh",
@@ -183,19 +210,24 @@ export class Ci {
       .withMountedCache("/usr/local/cargo/git", cargoGit)
       .withMountedCache("/usr/local/cargo/registry", cargoRegistry)
       .withMountedCache("/app/src-tauri/target", cargoTarget)
+      .withEnvVariable("GOMODCACHE", "/go-cache/mod")
+      .withEnvVariable("GOCACHE", "/go-cache/build")
+      .withMountedCache("/go-cache", goCache)
       .withMountedCache("/mise", miseData)
       .withFile("/tmp/install-mise.sh", miseInstaller)
       .withExec(["/bin/sh", "/tmp/install-mise.sh"])
       .withFile("/app/mise.toml", source.file("mise.toml"))
       .withFile("/app/mise.lock", source.file("mise.lock"))
       .withExec(["mise", "trust", "/app/mise.toml"])
-      .withExec(["mise", "install", "--locked", "zig"])
+      .withExec(["mise", "install", "--locked", "zig", "go"])
       .withDirectory("/app", source, {
-        // Rust embeds the shell bootstrap and reads shared VT test fixtures.
+        // Rust embeds the shell bootstrap and reads fixtures shared with the UI.
         include: [
           "src-tauri/**",
           "bootstrap/**",
           "test-fixtures/**",
+          "src/shittyui/fixtures/**",
+          "netbird/**",
           ".cargo/**",
         ],
         exclude: SOURCE_EXCLUDES,

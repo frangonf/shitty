@@ -202,6 +202,7 @@ internal class ServerVault(private val context: Context, private val deviceKeys:
         .put("id", key.getString("id"))
         .put("name", key.getString("name"))
         .put("fingerprint", key.getString("fingerprint"))
+        .put("publicKey", key.opt("publicKey"))
         .put("needsPassphrase", key.getBoolean("needsPassphrase"))
 
     fun keyInfo(): List<JSONObject> = if (unlocked()) records(read(), "keys").map(::keyMetadata) else emptyList()
@@ -215,6 +216,7 @@ internal class ServerVault(private val context: Context, private val deviceKeys:
             .put("name", key.getString("name"))
             .put("fingerprint", key.getString("fingerprint"))
             .put("privateKey", key.getString("privateKey"))
+            .put("publicKey", key.opt("publicKey"))
             .put("needsPassphrase", key.getBoolean("needsPassphrase"))
         update { payload ->
             val list = records(payload, "keys")
@@ -222,6 +224,14 @@ internal class ServerVault(private val context: Context, private val deviceKeys:
             payload.put("keys", JSONArray(list + record))
         }
         return keyMetadata(record)
+    }
+
+    fun renameKey(id: String, name: String) {
+        update { payload ->
+            val list = records(payload, "keys")
+            check(list.none { it.getString("id") != id && it.getString("name").equals(name, true) })
+            checkNotNull(find(list, id)).put("name", name)
+        }
     }
 
     fun deleteKey(id: String): Boolean {

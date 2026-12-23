@@ -67,7 +67,7 @@ PI_IMAGE_PROTOCOL=none pi --tui-mode fullscreen
 ```
 
 Fullscreen mode enters the alternate screen. Alternate-screen applications
-remain on the rigid Canvas for the MVP and never enter ShittyUI history.
+keep a rigid HTML grid in ShittyUI and never enter command history.
 Explicit Terminal selection remains available for regular mode if the HTML
 surface fails.
 
@@ -113,8 +113,7 @@ bracketed-paste, modified-key and Kitty-keyboard requests. A focused Ghostty
 probe confirmed that shitty recognized alternate screen and mouse tracking,
 encoded `Shift+Enter` as `CSI 13;2 u` and kept plain Enter as carriage return.
 
-Fullscreen mode therefore remains the rigid Canvas fallback and a useful
-control case, not the desired regular-mode ShittyUI presentation.
+Fullscreen mode serves as a control case for the full-grid renderer.
 
 ## Required implementation behavior
 
@@ -151,7 +150,7 @@ Input behavior depends on lifecycle state:
 ### Alternate-screen fallback
 
 If Pi runs with `--tui-mode fullscreen`, or another application enters the
-alternate screen, shitty automatically presents the existing rigid Canvas.
+alternate screen, ShittyUI automatically presents the full HTML grid.
 Leaving alternate screen restores the same selected ShittyUI mode and feed
 position.
 
@@ -178,9 +177,9 @@ session. Use a synthetic home and harmless deterministic content.
 
 ### 2. Live VT renderer
 
-Status: complete. Grouped HTML runs and the cursorless reflow are implemented
-in `src/terminal/liveVtModel.ts`, `LiveVtSurface.tsx` and
-`ReflowedVtSurface.tsx` with fixture-backed tests.
+The default renderer groups HTML runs for the complete live screen in
+`src/terminal/liveVtModel.ts` and `LiveVtSurface.tsx`. Cursorless reflow
+is available for comparison with the `legacyLiveLayout` flag.
 
 Grouped HTML runs were built incrementally with TDD against that fixture: one
 failing assertion for each behavior (styles, wide cells, cursor, erase, resize,
@@ -227,7 +226,7 @@ scrolling is insufficient.
 - Remote OSC clipboard writes remain denied.
 - Kitty and other inline image rendering remains deferred.
 - Hyperlink activation is not an MVP requirement.
-- Alternate-screen applications remain Canvas-rendered.
+- Terminal mode remains available for canvas rendering.
 - ShittyUI does not label Pi messages or tool calls semantically.
 - Persistent zmx session UX remains part of the later transport milestone.
 
@@ -257,7 +256,7 @@ scrolling is insufficient.
 ### Fallback
 
 - [ ] Launch fullscreen Pi and confirm alternate screen automatically uses the
-      rigid Canvas.
+      full HTML grid in ShittyUI and the canvas in Terminal.
 - [ ] Exit fullscreen Pi and confirm the current session's ShittyUI feed returns.
 - [ ] Confirm explicit Terminal mode remains usable for regular Pi.
 
@@ -266,14 +265,13 @@ scrolling is insufficient.
 The MVP passes when:
 
 1. Regular-mode Pi works as one live HTML VT block without Pi-specific parsing.
-2. Ordinary linear output reflows, cursor-addressed live state preserves
-   terminal geometry, and a cursor-hidden frame reflows one line per terminal
-   row.
+2. Completed linear output reflows. Live frames retain terminal geometry
+   with both visible and hidden cursors.
 3. Only actual scrollback and current state are retained.
 4. Gboard input, `Shift+Enter`, exit and resize work on the Motorola.
 5. Exiting Pi restores the exact feed position in the same SSH session.
-6. Fullscreen Pi and other alternate-screen applications retain rigid Canvas
-   correctness.
+6. Fullscreen Pi and other alternate-screen applications retain their grid
+   geometry and input behavior in both renderers.
 7. React parses no VT bytes and Ghostty remains terminal authority.
 8. zmx persistence and broader SSH session UX remain explicitly deferred.
 

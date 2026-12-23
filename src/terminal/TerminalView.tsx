@@ -16,7 +16,9 @@ import {
   type GridSize,
 } from "./gridRenderer";
 import { ROW_DIRTY, type Snapshot } from "./snapshot";
-import { clipRefreshBounds, type RefreshBounds } from "./booxRefresh";
+import { TerminalGrid } from "./LiveVtSurface";
+import { deriveLiveVtModel } from "./liveVtModel";
+import { clipRefreshBounds, type RefreshBounds } from "./refreshBounds";
 import {
   TERMINAL_FONT_FAMILY,
   TERMINAL_FONT_SIZE,
@@ -36,6 +38,7 @@ import {
 
 interface TerminalViewProps {
   snapshot: Snapshot | null;
+  htmlGrid?: { cellWidth: number; cellHeight: number } | null;
   /**
    * Kept mounted and measured while the ShittyUI feed is presented, but
    * hidden and non-interactive so the feed owns the content area.
@@ -53,6 +56,7 @@ interface TerminalViewProps {
 
 export function TerminalView({
   snapshot,
+  htmlGrid = null,
   inactive = false,
   theme = "dark",
   onGridSize,
@@ -61,6 +65,13 @@ export function TerminalView({
   onScroll,
   onRefreshRegion,
 }: TerminalViewProps) {
+  const screen = useMemo(
+    () =>
+      htmlGrid && snapshot
+        ? deriveLiveVtModel(snapshot, { fullScreen: true })
+        : null,
+    [snapshot, htmlGrid],
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const paintedSnapshot = useRef<Snapshot | null>(null);
@@ -205,7 +216,15 @@ export function TerminalView({
       theme,
       cursorRepairRow,
     );
-    if (onRefreshRegion && !inactive && !repaintAll && !snapshot.fullDamage) {
+    // Dirty rows describe one frame. Repainting it for another reason must not
+    // refresh those rows on the panel again.
+    if (
+      onRefreshRegion &&
+      !inactive &&
+      snapshot !== previous &&
+      !repaintAll &&
+      !snapshot.fullDamage
+    ) {
       let first = snapshot.rows;
       let last = -1;
       for (let row = 0; row < snapshot.rows; row += 1) {
@@ -335,13 +354,25 @@ export function TerminalView({
   return (
     <div
       ref={containerRef}
-      className={`min-h-0 flex-1 overflow-hidden bg-[var(--workspace-background)] p-2 ${
+      className={`relative min-h-0 flex-1 overflow-hidden bg-[var(--workspace-background)] p-2 ${
         inactive ? "pointer-events-none opacity-0" : ""
       }`}
     >
+      {/* Keep the measured canvas as the single input and gesture target. */}
+      {screen && htmlGrid && (
+        <div className="terminal-font pointer-events-none absolute top-2 left-2">
+          <TerminalGrid
+            model={screen}
+            cellWidth={htmlGrid.cellWidth}
+            cellHeight={htmlGrid.cellHeight}
+            theme={theme}
+          />
+        </div>
+      )}
       <canvas
         ref={canvasRef}
-        className={`max-w-none touch-none ${snapshot ? "" : "hidden"}`}
+        aria-hidden={!!screen || inactive}
+        className={`max-w-none touch-none ${snapshot ? "" : "hidden"} ${screen ? "opacity-0" : ""}`}
         role="img"
         aria-label={
           snapshot

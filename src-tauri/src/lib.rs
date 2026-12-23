@@ -5,17 +5,21 @@
 //! frontend only renders versioned binary snapshots and never parses escape
 //! bytes. See `docs/ADR-0001-architecture.md` for the full decision record.
 
+mod agent;
 pub mod blocks;
 mod display_refresh;
 pub mod engine;
 pub mod key_store;
+mod netbird;
 pub mod osc;
+mod potty;
+mod provision;
 mod server_bookmarks;
 mod server_profiles;
 mod session_indicator;
 pub mod ssh;
 
-use blocks::ShittyUiSnapshot;
+use blocks::SemanticUpdate;
 use engine::ghostty::{KeyInput, MouseInput};
 use engine::snapshot::Snapshot;
 use ssh::known_hosts::KnownHosts;
@@ -64,6 +68,8 @@ fn demo_snapshot() -> tauri::ipc::Response {
 
 #[tauri::command]
 async fn session_connect(
+    workspace: Option<String>,
+    transport: Option<crate::ssh::session::Transport>,
     options: ConnectOptions,
     events: tauri::ipc::Channel<SessionEvent>,
     manager: tauri::State<'_, SessionManager>,
@@ -80,7 +86,12 @@ async fn session_connect(
         })
     });
     let (session_id, receiver) = manager
-        .connect(options, Some(unlock))
+        .connect_workspace(
+            options,
+            Some(unlock),
+            workspace,
+            transport.unwrap_or_default(),
+        )
         .await
         .map_err(|error| error.to_string())?;
     forward_session_events(app, session_id, receiver, events);
@@ -102,6 +113,10 @@ fn forward_session_events(
                     active = connected;
                     session_indicator::set_active(&app, session_id, active).await;
                 }
+            }
+            if matches!(event, SessionEvent::LongCommandFinished) {
+                session_indicator::report(&app, session_id, session_indicator::Notice::Command);
+                continue;
             }
             if events.send(event).is_err() {
                 break;
@@ -127,11 +142,12 @@ async fn session_frame(
 
 #[tauri::command]
 async fn session_ui_snapshot(
+    after: Option<u64>,
     session_id: u64,
     manager: tauri::State<'_, SessionManager>,
-) -> Result<ShittyUiSnapshot, String> {
+) -> Result<SemanticUpdate, String> {
     manager
-        .ui_snapshot(session_id)
+        .ui_update(session_id, after)
         .await
         .map_err(|error| error.to_string())
 }
@@ -271,6 +287,14 @@ async fn session_disconnect(
 }
 
 #[tauri::command]
+async fn key_share(id: String, store: tauri::State<'_, key_store::KeyStore>) -> Result<(), String> {
+    key_store::validate_id(&id)?;
+    store
+        .call("sharePublicKey", serde_json::json!({"id":id}))
+        .await
+}
+
+#[tauri::command]
 async fn key_store_list(
     store: tauri::State<'_, key_store::KeyStore>,
 ) -> Result<key_store::KeyListing, String> {
@@ -305,6 +329,7 @@ pub fn run() {
             let data_dir = app.path().app_data_dir()?;
             let known_hosts_path = data_dir.join("known-hosts.json");
             let known_hosts = KnownHosts::load(&known_hosts_path)?;
+            app.manage(agent::Agents::default());
             app.manage(SessionManager::new(known_hosts, Some(known_hosts_path)));
             app.manage(std::sync::Arc::new(server_bookmarks::BookmarkStore::new(
                 data_dir.join("server-bookmarks.json"),
@@ -312,9 +337,21 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            potty::potty_jobs,
+            potty::potty_result,
+            agent::agent_open,
+            agent::agent_action,
             app_info_cmd,
             server_bookmarks::server_bookmarks,
             server_bookmarks::server_bookmarks_update,
+            netbird::netbird_status,
+            netbird::netbird_vault_status,
+            netbird::netbird_save,
+            netbird::netbird_reconnect,
+            netbird::netbird_forget,
+            netbird::netbird_peers,
+            netbird::netbird_join,
+            netbird::netbird_leave,
             server_profiles::server_vault_status,
             server_profiles::server_vault_unlock,
             server_profiles::server_vault_lock,
@@ -322,15 +359,21 @@ pub fn run() {
             server_profiles::server_profile_save,
             server_profiles::server_profile_delete,
             server_profiles::session_connect_profile,
+            key_store::key_generate,
+            key_store::key_rename,
+            key_share,
+            provision::install_public_key,
             key_store_list,
             key_store_save,
             key_store_delete,
             demo_snapshot,
+            ssh::manager::terminate_workspace,
             display_refresh::display_refresh_available,
             display_refresh::refresh_display,
             display_refresh::update_display,
             session_connect,
             session_indicator::session_minimize,
+            session_indicator::share_result,
             session_frame,
             session_ui_snapshot,
             session_key,

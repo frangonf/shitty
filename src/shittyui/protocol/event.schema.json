@@ -1,0 +1,260 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ShittyUI feed event",
+  "definitions": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "command": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "command"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "output": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 1048576
+          },
+          "maxItems": 2000
+        },
+        "outputTruncated": {
+          "type": "boolean"
+        },
+        "phase": {
+          "enum": ["editing", "running", "completed"]
+        },
+        "command": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "commandTruncated": {
+          "type": "boolean"
+        },
+        "workingDirectory": {
+          "type": ["string", "null"],
+          "maxLength": 65536
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cursorOffset": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "exitStatus": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "const": null
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "output",
+        "outputTruncated",
+        "phase",
+        "command",
+        "commandTruncated",
+        "workingDirectory",
+        "cursorOffset",
+        "exitStatus"
+      ]
+    },
+    "shellOutput": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "shellOutput"
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "output": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 1048576
+          },
+          "maxItems": 2000
+        },
+        "outputTruncated": {
+          "type": "boolean"
+        }
+      },
+      "required": ["kind", "id", "output", "outputTruncated"]
+    },
+    "feed": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 2
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "integration": {
+          "enum": ["active", "pending", "unavailable"]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/command"
+              },
+              {
+                "$ref": "#/definitions/shellOutput"
+              }
+            ]
+          },
+          "maxItems": 201
+        }
+      },
+      "required": ["version", "revision", "integration", "items"]
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "session": {
+          "$ref": "#/definitions/identifier"
+        },
+        "epoch": {
+          "$ref": "#/definitions/identifier"
+        },
+        "type": {
+          "const": "snapshot"
+        },
+        "feed": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/feed"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "retained": false
+              }
+            }
+          ]
+        }
+      },
+      "required": ["version", "session", "epoch", "type", "feed"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "session": {
+          "$ref": "#/definitions/identifier"
+        },
+        "epoch": {
+          "$ref": "#/definitions/identifier"
+        },
+        "type": {
+          "const": "update"
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "feed": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/feed"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "retained": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "maxItems": 2,
+                  "minItems": 2
+                }
+              },
+              "required": ["retained"]
+            }
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "session",
+        "epoch",
+        "type",
+        "baseRevision",
+        "feed"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "session": {
+          "$ref": "#/definitions/identifier"
+        },
+        "epoch": {
+          "$ref": "#/definitions/identifier"
+        },
+        "type": {
+          "const": "end"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reason": {
+          "enum": ["exited", "disconnected"]
+        }
+      },
+      "required": ["version", "session", "epoch", "type", "revision", "reason"],
+      "additionalProperties": false
+    }
+  ]
+}

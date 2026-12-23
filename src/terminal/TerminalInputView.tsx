@@ -10,6 +10,7 @@ import {
 import { activateTerminalInput } from "./terminalFocus";
 import {
   diffImeText,
+  isPlainEnter,
   keyboardEventToInput,
   makeKeyInput,
   type KeyInput,
@@ -106,13 +107,15 @@ export const TerminalInput = forwardRef<
     event: ReactKeyboardEvent<HTMLTextAreaElement>,
     released: boolean,
   ): void => {
+    // Candidate selection belongs to the IME until compositionend commits it.
+    if (composing.current || event.nativeEvent.isComposing) return;
     const input = keyboardEventToInput(
       event.nativeEvent,
       released ? "release" : undefined,
     );
     if (!input) return;
     event.preventDefault();
-    if (input.code.kind === "enter") {
+    if (isPlainEnter(input)) {
       if (!released) onNewline();
     } else {
       onKey(input);

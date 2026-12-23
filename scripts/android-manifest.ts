@@ -17,6 +17,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -83,7 +84,29 @@ class MainActivity : TauriActivity() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       configureWorkspaceAutofill(webView, Build.MANUFACTURER, Build.VERSION.SDK_INT)
     }
+    webView.addJavascriptInterface(SystemBars(), "ShittySystemBars")
     workspaceWebView = webView
+  }
+
+  /** The page owns the theme. It can only pick one of the three backgrounds here. */
+  private inner class SystemBars {
+    @JavascriptInterface
+    fun setTheme(theme: String) {
+      val background = when (theme) {
+        "eink" -> Color.WHITE
+        "light" -> Color.rgb(250, 250, 250)
+        else -> Color.rgb(10, 10, 10)
+      }
+      val light = theme == "eink" || theme == "light"
+      runOnUiThread {
+        if (isDestroyed) return@runOnUiThread
+        findViewById<View>(android.R.id.content).setBackgroundColor(background)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+          isAppearanceLightStatusBars = light
+          isAppearanceLightNavigationBars = light
+        }
+      }
+    }
   }
 
   fun reportServerVaultLocked() {
@@ -346,6 +369,16 @@ export function hardenAndroidManifest(manifest: string): string {
   return configured;
 }
 
+const BOOX_SDK = {
+  group: "com.onyx.android.sdk",
+  name: "onyxsdk-device",
+  version: "1.3.7",
+  sha256: {
+    aar: "d313a58f2f5acaf8ac4b4879bedf7e3b2f9f9fea10a1c51be0a9cb5c01c44895",
+    module: "d8c95d535febf2615c2920749809d8b0b76597abf7c9da8af0f25911496caf66",
+    pom: "5aa1e41045395700a3f7dbdcb1920dc0d7ac860b8330f860825aae3a1be48f6d",
+  },
+} as const;
 const BOOX_ANDROID_GRADLE_BLOCK =
   /\n\/\/ BEGIN ShittyUI BOOX trial\n[\s\S]*?\/\/ END ShittyUI BOOX trial\n/u;
 const BOOX_ANDROID_GRADLE = `
@@ -365,11 +398,11 @@ repositories {
         forRepository {
             maven { url = uri("https://repo.boox.com/repository/maven-public/") }
         }
-        filter { includeModule("com.onyx.android.sdk", "onyxsdk-device") }
+        filter { includeModule("${BOOX_SDK.group}", "${BOOX_SDK.name}") }
     }
 }
 dependencies {
-    add("debugImplementation", "com.onyx.android.sdk:onyxsdk-device:1.3.7")
+    add("debugImplementation", "${BOOX_SDK.group}:${BOOX_SDK.name}:${BOOX_SDK.version}")
 }
 // END ShittyUI BOOX trial
 `;
@@ -384,16 +417,51 @@ function booxDebugManifest(debugManifest: string): string {
     (permission) =>
       `    <uses-permission android:name="android.permission.${permission}" tools:node="remove" />`,
   );
-  return debugManifest
-    .replace(
-      "<manifest ",
-      '<manifest xmlns:tools="http://schemas.android.com/tools" ',
-    )
-    .replace(
+  let manifest = debugManifest;
+  for (const [anchor, replacement] of [
+    ["<manifest ", '<manifest xmlns:tools="http://schemas.android.com/tools" '],
+    [
       "    <application>",
       `${permissionRemovals.join("\n")}\n    <application android:allowBackup="false" tools:replace="android:allowBackup">`,
-    );
+    ],
+  ] as const) {
+    // A silent miss would ship the SDK's permissions and allow backups.
+    if (manifest.split(anchor).length !== 2)
+      throw new Error(`Expected one "${anchor.trim()}" in the debug manifest.`);
+    manifest = manifest.replace(anchor, replacement);
+  }
+  return manifest;
 }
+
+/**
+ * Pin the one artifact that comes from the BOOX repository. Everything else
+ * keeps Gradle's default behavior.
+ */
+const BOOX_DEPENDENCY_VERIFICATION = `<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
+    <configuration>
+        <verify-metadata>true</verify-metadata>
+        <verify-signatures>false</verify-signatures>
+        <trusted-artifacts>
+            <trust group="^(?!com[.]onyx([.]|$)).*" regex="true"/>
+        </trusted-artifacts>
+    </configuration>
+    <components>
+        <component group="${BOOX_SDK.group}" name="${BOOX_SDK.name}" version="${BOOX_SDK.version}">
+${Object.entries(BOOX_SDK.sha256)
+  .map(
+    ([
+      extension,
+      hash,
+    ]) => `            <artifact name="${BOOX_SDK.name}-${BOOX_SDK.version}.${extension}">
+                <sha256 value="${hash}" origin="Artifact used for the BOOX Go check"/>
+            </artifact>`,
+  )
+  .join("\n")}
+        </component>
+    </components>
+</verification-metadata>
+`;
 
 /**
  * Post-process the Tauri-generated Android project after `tauri android
@@ -438,6 +506,17 @@ export function configureGeneratedAndroidProject(
       ? gradle.replace(BOOX_ANDROID_GRADLE_BLOCK, BOOX_ANDROID_GRADLE)
       : gradle + BOOX_ANDROID_GRADLE;
     if (gradle !== originalGradle) writeFileSync(gradlePath, gradle);
+    const verificationPath = resolve(
+      projectRoot,
+      "src-tauri/gen/android/gradle/verification-metadata.xml",
+    );
+    if (
+      !existsSync(verificationPath) ||
+      readFileSync(verificationPath, "utf8") !== BOOX_DEPENDENCY_VERIFICATION
+    ) {
+      mkdirSync(dirname(verificationPath), { recursive: true });
+      writeFileSync(verificationPath, BOOX_DEPENDENCY_VERIFICATION);
+    }
   }
 
   const debugManifest = readFileSync(

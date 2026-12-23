@@ -13,3 +13,11 @@ tags:
 - assertVisible: Host
 - assertVisible: Password
 - assertVisible: Connect
+- tapOn: Use NetBird
+- assertVisible: Peer IPv4
+- tapOn: Use NetBird
+- assertVisible: Host
+- tapOn: "NetBird .*Join a network"
+- assertVisible: Management URL
+- assertVisible: NetBird setup key
+- assertVisible: Join NetBird

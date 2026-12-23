@@ -25,6 +25,8 @@ await test("CI skips only Rust for isolated frontend changes", () => {
     "src-tauri/src/lib.rs",
     "bootstrap/zsh.zsh",
     "test-fixtures/vt/foo",
+    "src/shittyui/fixtures/commands.json",
+    "netbird/main.go",
     "pnpm-lock.yaml",
     "ci/src/index.ts",
     ".github/workflows/ci.yml",

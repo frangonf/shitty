@@ -1,8 +1,11 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 
 import {
   SemanticSnapshotDecodeError,
+  mergeSemanticUpdate,
   completionChoices,
+  completionOptions,
   decodeShittyUiSnapshot,
   formatCopyCommand,
   formatCopyOutput,
@@ -190,6 +193,25 @@ describe("completion insertion planning", () => {
     outputTruncated: false,
   };
 
+  it("bounds completion controls and blocks hidden or stale input", () => {
+    const options = completionOptions([
+      Array.from({ length: 300 }, (_, i) => String(i)).join("  "),
+    ]);
+    expect(options.choices).toHaveLength(256);
+    expect(options.truncated).toBe(true);
+    expect(
+      planCompletionInsertion(
+        { ...editing, output: ["bad\nname"] },
+        "bad\nname",
+      ),
+    ).toBeNull();
+    expect(
+      planCommandReuse({ ...editing, phase: "running" }, "pwd"),
+    ).toBeNull();
+    for (const value of ["", "ls\r", "ls\n", "text\u001b", "x".repeat(65537)])
+      expect(planCommandReuse(editing, value)).toBeNull();
+  });
+
   it("appends after whitespace and never includes an execution action", () => {
     expect(planCompletionInsertion(editing, "file1")).toEqual({
       clearWord: false,
@@ -260,4 +282,44 @@ describe("command reuse planning", () => {
       ),
     ).toEqual({ clearDraft: true, command: "git status" });
   });
+});
+
+it("retains history in freeze order and requests resync for missing bases", () => {
+  const items = [5, 3, 7].map((id) => ({
+    kind: "shellOutput" as const,
+    id,
+    output: ["history"],
+    outputTruncated: false,
+  }));
+  const base = snapshotWith(items);
+  const update = { ...snapshotWith([]), retained: [3, 7] };
+  const next = mergeSemanticUpdate(base, update);
+  expect(next?.items).toEqual(items.slice(1));
+  expect(next?.items[0]).toBe(items[1]);
+  expect(mergeSemanticUpdate(null, update)).toBeNull();
+  expect(mergeSemanticUpdate(base, { ...update, retained: [2, 7] })).toBeNull();
+  expect(mergeSemanticUpdate(base, snapshotWith([]))?.items).toEqual([]);
+});
+
+it("rejects malformed or ambiguous feed updates from a host", () => {
+  const item = {
+    kind: "shellOutput" as const,
+    id: 1,
+    output: ["hello"],
+    outputTruncated: false,
+  };
+  const base = snapshotWith([item]);
+  for (const invalid of [
+    { ...base, revision: -1 },
+    { ...base, integration: "unknown" },
+    { ...base, items: [item, item] },
+    { ...base, items: [{ ...item, id: 1.5 }] },
+    { ...base, items: [{ ...item, output: [null] }] },
+    { ...base, items: [{ ...item, kind: "command" }] },
+  ])
+    expect(() => decodeShittyUiSnapshot(invalid)).toThrow(
+      SemanticSnapshotDecodeError,
+    );
+  expect(mergeSemanticUpdate(base, { ...base, retained: [1, 1] })).toBeNull();
+  expect(mergeSemanticUpdate(base, { ...base, revision: 0 })).toBeNull();
 });

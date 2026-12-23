@@ -17,8 +17,16 @@ import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
 
 /** No plaintext files or exportable wrapping keys. Each crypto operation requires device auth. */
-class DeviceKeyVault(private val context: Context) {
-    private val directory get() = File(context.noBackupFilesDir, "ssh-keys")
+class DeviceKeyVault(private val context: Context, private val purpose: Purpose = Purpose.SSH) {
+    // Separate storage and wrapping keys so NetBird can never be listed,
+    // migrated to saved servers or unlocked as an SSH key.
+    enum class Purpose(val folder: String, val prefix: String) {
+        SSH("ssh-keys", "shitty.ssh."),
+        NETBIRD("netbird", "shitty.netbird."),
+    }
+
+    private val directory get() = File(context.noBackupFilesDir, purpose.folder)
+    private fun alias(id: String) = purpose.prefix + id
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     fun available(): Boolean = Build.VERSION.SDK_INT >= 30 &&
@@ -53,7 +61,7 @@ class DeviceKeyVault(private val context: Context) {
     fun delete(id: String) {
         val target = file(id)
         // Deleting the wrapping key first makes any ciphertext left by an I/O failure useless.
-        keyStore().deleteEntry("shitty.ssh.$id")
+        keyStore().deleteEntry(alias(id))
         AtomicFile(target).delete()
         check(!target.exists()) { "Could not delete saved key." }
     }
@@ -64,7 +72,7 @@ class DeviceKeyVault(private val context: Context) {
         check(target.length() <= 2 * 1024 * 1024)
         val record = JSONObject(AtomicFile(target).openRead().bufferedReader().use { it.readText() })
         require(record.getInt("version") == 1 && record.getString("id") == id)
-        val key = keyStore().getKey("shitty.ssh.$id", null)
+        val key = keyStore().getKey(alias(id), null)
             ?: error("Saved key is unavailable. Delete and import it again.")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, Base64.decode(record.getString("iv"), Base64.NO_WRAP)))
@@ -102,9 +110,10 @@ class DeviceKeyVault(private val context: Context) {
         require(name.isNotBlank() && name.toByteArray().size <= 100 && name.none { it.isISOControl() })
         require(privateKey.isNotEmpty() && privateKey.toByteArray().size <= 1024 * 1024)
         require(fingerprint.length <= 100)
-        check(list().size < 20) { "Delete a saved key before adding another (limit 20)." }
+        if (purpose == Purpose.NETBIRD) check(list().isEmpty())
+        else check(list().size < 20) { "Delete a saved key before adding another (limit 20)." }
         val id = UUID.randomUUID().toString()
-        val alias = "shitty.ssh.$id"
+        val alias = alias(id)
         try {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
             generator.init(KeyGenParameterSpec.Builder(alias,
@@ -158,7 +167,7 @@ class DeviceKeyVault(private val context: Context) {
         }
         override fun close() {
             plaintext.fill(0)
-            if (!saved) keyStore().deleteEntry("shitty.ssh.$id")
+            if (!saved) keyStore().deleteEntry(alias(id))
         }
     }
 }

@@ -7,25 +7,12 @@ import {
   sameLiveGrid,
   type RefreshFrame,
 } from "./cleanRefresh";
-import type { ShittyUiSnapshot } from "./semanticSnapshot";
-
-export type RefreshBounds = Pick<DOMRect, "left" | "top" | "right" | "bottom">;
+import type { ShittyUiSnapshot } from "@shittyui/core";
+import { clipRefreshBounds, type RefreshBounds } from "./refreshBounds";
 
 const SCROLL_REPORT_INTERVAL_MS = 90;
 const REGION_BATCH_INTERVAL_MS = 65;
 const CLEAN_REFRESH_IDLE_MS = 200;
-
-export function clipRefreshBounds(
-  area: RefreshBounds,
-  clip: RefreshBounds,
-): RefreshBounds {
-  return {
-    left: Math.max(area.left, clip.left),
-    top: Math.max(area.top, clip.top),
-    right: Math.min(area.right, clip.right),
-    bottom: Math.min(area.bottom, clip.bottom),
-  };
-}
 
 export function useBooxRefresh(fastScroll: boolean, regional: boolean) {
   const lastScroll = useRef(-Infinity);

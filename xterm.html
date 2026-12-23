@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>ShittyUI × xterm.js</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="brand">❯_</span>
+        <h1>ShittyUI × xterm.js</h1>
+      </header>
+      <p class="intro">
+        Select a sample job to find its original terminal line. Clearing
+        scrollback keeps the captured results. This example runs no shell.
+      </p>
+      <div id="examples"></div>
+      <section class="pane">
+        <div class="heading">
+          <h2>Terminal</h2>
+          <button id="clear" disabled>Clear scrollback</button>
+        </div>
+        <div id="terminal"></div>
+      </section>
+    </main>
+    <script type="module" src="/src/shittyui/xterm/main.tsx"></script>
+  </body>
+</html>

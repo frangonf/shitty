@@ -34,6 +34,7 @@ hk = { version = "2.13.0", workflow = "release.yml" }
 "github:zizmorcore/zizmor" = "1.33.1"
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
+go = "1.26.10"
 
 [tasks."setup:linux"]
 description = "Install Linux packages for desktop builds and the Android emulator (Debian/Ubuntu)"
@@ -339,6 +340,22 @@ run = "pnpm test:web"
 description = "Run repository tooling unit tests"
 run = "pnpm test:tooling"
 
+[tasks."test:netbird"]
+description = "Test the native NetBird bridge"
+run = """
+cd netbird
+test -z "$(gofmt -l .)"
+CGO_ENABLED=1 go test -mod=readonly .
+"""
+
+[tasks."test:netbird:relay"]
+description = "Run SSH and stock Mosh through two temporary NetBird peers on Linux"
+run = """
+command -v mosh-server >/dev/null || { echo "Install mosh-server first."; exit 1; }
+cd netbird
+SHITTY_NETBIRD_LAB=1 CGO_ENABLED=1 go test -mod=readonly -count=1 -timeout 8m -v ./lab
+"""
+
 [tasks."test:rust"]
 description = "Run Rust unit and integration tests"
 run = "cargo test --manifest-path src-tauri/Cargo.toml --locked"
@@ -348,12 +365,64 @@ description = "Run all unit and integration tests"
 run = """
 mise run test:web
 mise run test:tooling
+mise run test:netbird
 mise run test:rust
 """
 
 [tasks."build:web"]
 description = "Build the React frontend"
 run = "pnpm build:web"
+
+[tasks."build:playground"]
+description = "Build the standalone recording and xterm examples outside the mobile bundle"
+run = "pnpm exec vite build --mode playground --outDir target/playground"
+
+[tasks."build:shittyui"]
+description = "Build the private ShittyUI embedding module with React supplied by its host"
+run = "node scripts/build-shittyui.ts"
+
+[tasks."pack:shittyui"]
+description = "Pack private ShittyUI libraries and declarations for external hosts"
+run = "node scripts/pack-shittyui.ts"
+
+[tasks."build:reader"]
+description = "Build the standalone React example from the private tarballs"
+depends = ["pack:shittyui"]
+run = "node scripts/build-reader.ts"
+
+[tasks."dev:reader"]
+description = "Preview the independent two-reader example on loopback"
+depends = ["build:reader"]
+run = "pnpm exec vite preview src/shittyui/consumer --outDir ../../../target/reader --host 127.0.0.1 --port 1422 --strictPort"
+
+[tasks."build:potty"]
+description = "Build the optional browser guest with the local Potty SDK"
+depends = ["build:shittyui"]
+run = "node scripts/build-potty.ts"
+
+[tasks."dev:potty"]
+description = "Serve the browser-only guest on the LAN at port 5190"
+depends = ["build:potty"]
+run = "pnpm exec vite preview --outDir target/potty --host 0.0.0.0 --port 5190 --strictPort"
+
+[tasks."test:potty"]
+description = "Check Potty and ShittyUI in a disposable browser guest"
+depends = ["build:potty"]
+run = "node scripts/smoke-potty.ts"
+
+[tasks."build:project"]
+description = "Build the optional project reader against the private Potty session and React packages"
+run = "node scripts/build-project.ts"
+
+[tasks."dev:project"]
+description = "Serve the host-connected project reader on loopback only"
+depends = ["build:project"]
+run = "pnpm exec vite preview target --outDir project --host 127.0.0.1 --port 5191 --strictPort"
+
+[tasks."test:project"]
+description = "Exercise the reader against a clean foreground Potty project"
+depends = ["build:project"]
+run = "node scripts/smoke-project.ts"
 
 [tasks."build:rust"]
 description = "Build the Rust/Tauri desktop binary"

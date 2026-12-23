@@ -32,14 +32,19 @@ interpret VT, while React renders decoded logical output and live grid regions.
    history; React only presents decoded contracts.
 5. **Geometry follows terminal behavior.** Linear primary-screen output may
    reflow. Live cursor-addressed regions preserve rows and columns until PTY
-   resize lets the application repaint. Alternate-screen applications remain
-   rigid Canvas grids for the MVP.
+   resize lets the application repaint. Alternate-screen applications retain
+   the full grid in both ShittyUI and Terminal.
 6. **Compatibility is explicit.** Terminal presentation and untouched-shell
    startup remain available when ShittyUI integration cannot be established.
 7. **Mobile interaction is primary.** Every interaction must work with touch,
    limited vertical space and Gboard before desktop convenience is considered.
 
-## MVP shell contract
+## Preview shell contract
+
+Ordinary SSH requests the configured login shell. Only explicit
+`VITE_SHITTYUI_PREVIEW=1` builds use the following startup behavior for
+ordinary SSH connections. Named workspaces and Mosh use separate paths.
+See the [review plan](review.md).
 
 Zsh is the only active ShittyUI shell integration during the MVP. After SSH
 authentication, shitty probes for zsh and launches an instrumented interactive
@@ -60,12 +65,10 @@ uses classic Terminal behavior.
 The current implementation provides the full-height conversation workspace.
 Editing, running and completed commands share one chronological DOM feed,
 output streams into the running command and the remote zsh prompt appears as a
-shell-owned composer. A running primary-screen command renders from the
-decoded terminal snapshot: a visible cursor keeps terminal coordinates as
-HTML, and a cursor-hidden frame reflows one line per terminal row. The
-primary-screen Canvas stays measured but hidden in
-integrated ShittyUI and remains the complete Terminal, alternate-screen and
-compatibility presentation.
+shell-owned composer. A running primary-screen command renders the full
+decoded terminal grid in HTML. Alternate screens, mouse tracking and missing
+prompt integration use a standalone HTML grid. The canvas remains measured
+and available by selecting Terminal. See the [presentation rule](shitty-ui-protocol.md#choose-the-live-view).
 
 The interaction layer includes touch selection and copy, collapse, safe command
 reuse, multiline composition, explicit Tab-completion choices and native zsh
@@ -79,18 +82,15 @@ acceptance checklist are specified in
 The fixture-backed generic live primary-screen VT surface is implemented inside
 the active block. The remaining combined MVP proof runs
 [regular-mode Pi inside ShittyUI](pi-mvp-acceptance.md) without Pi-specific
-semantics. Ordinary output reflows, Pi's cursor-hidden frames reflow one line
-per terminal row from the decoded snapshot, and fullscreen Pi remains the
-alternate-screen Canvas fallback. The journey still needs physical validation
-of Gboard input, resize and exact feed restoration after Pi exits. zmx remains
-the documented local VT-probing tool; persistent sessions and reconnect UX
-belong to the later transport milestone with mosh. Saved server profiles and
-key management have a separate, narrowly approved
-[connection-UX plan](server-key-management.md); they do not restore terminal
-sessions or change this workspace contract.
+semantics. Completed output reflows. Both cursor-hidden and fullscreen frames
+retain their original rows and columns. The journey still needs physical validation
+of Gboard input, resize and exact feed restoration after Pi exits.
 
-Renderer optimization remains measurement-led, and SSH expansion beyond that
-exception stays deferred until physical acceptance proves the ShittyUI MVP.
+The [roadmap](roadmap.md) now includes two optional modes. Named zmx
+workspaces reattach in Terminal. Structured Pi runs on its own SSH channel
+and uses the RPC protocol directly. Neither mode derives application events
+from VT cells. See the [connection plan](server-key-management.md) for keys
+and profiles.
 
 ## Non-goals
 

@@ -29,6 +29,8 @@
 !/icon-manifest.json
 !/hk.pkl
 !/index.html
+!/playground.html
+!/xterm.html
 !/mise.lock
 !/mise.toml
 !/package.json
@@ -45,6 +47,11 @@
 
 # Application and CI module sources. Sensitive extensions remain excluded below.
 !/src/**
+!/netbird/*.go
+!/netbird/lab/*.go
+!/netbird/go.mod
+!/netbird/go.sum
+!/netbird/LICENSE.netbird
 !/src-tauri/.mbx.toml
 !/src-tauri/Cargo.lock
 !/src-tauri/Cargo.toml

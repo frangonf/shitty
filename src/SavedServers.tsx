@@ -1,3 +1,5 @@
+import { HostField } from "./NetBird";
+import { copyTextToClipboard } from "./terminal/clipboard";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   useCallback,
@@ -22,7 +24,10 @@ export interface SavedServer {
     | { type: "key"; keyId: string; needsPassphrase: boolean; saved: boolean };
 }
 
-type VaultKey = SavedKey & { needsPassphrase: boolean | null };
+export type VaultKey = SavedKey & {
+  publicKey?: string | null;
+  needsPassphrase: boolean | null;
+};
 interface VaultStatus {
   available: boolean;
   exists: boolean;
@@ -32,6 +37,7 @@ interface VaultStatus {
 }
 
 type Page =
+  | { type: "keys" }
   | { type: "home" }
   | { type: "quick"; bookmark?: ServerBookmark }
   | { type: "bookmarks"; editing: ServerBookmark | null | undefined }
@@ -74,6 +80,7 @@ export function SavedServers({
   }, []);
 
   useEffect(() => {
+    if (!isTauri()) return;
     const request = ++operation.current;
     void invoke<VaultStatus>("server_vault_status")
       .then(async (status) => {
@@ -158,7 +165,12 @@ export function SavedServers({
     setBusy(true);
     setError(null);
     try {
-      const status = await invoke<VaultStatus>(command, args);
+      const status =
+        command === "key_store_delete"
+          ? await invoke(command, args).then(() =>
+              invoke<VaultStatus>("server_vault_status"),
+            )
+          : await invoke<VaultStatus>(command, args);
       if (operation.current !== request) return;
       setVault(status);
       setPage(next);
@@ -176,6 +188,21 @@ export function SavedServers({
     else void run("server_vault_unlock", undefined, editor);
   };
   const actionsDisabled = disabled || busy;
+  const keysPage: Page = { type: "keys" };
+  const keysButton = vault?.available && (
+    <button
+      type="button"
+      className={button}
+      disabled={actionsDisabled}
+      onClick={() =>
+        vault.unlocked
+          ? setPage(keysPage)
+          : void run("server_vault_unlock", undefined, keysPage)
+      }
+    >
+      Keys
+    </button>
+  );
   const bookmarksButton = isTauri() && (
     <button
       type="button"
@@ -217,6 +244,7 @@ export function SavedServers({
         {(vault?.available || bookmarksButton) && (
           <div className="flex shrink-0 items-center gap-2 px-3 py-1">
             {bookmarksButton}
+            {keysButton}
             {vault?.available && (
               <button
                 type="button"
@@ -294,6 +322,7 @@ export function SavedServers({
               Quick connect
             </button>
             {bookmarksButton}
+            {keysButton}
           </div>
           {(error || !vault?.available || confirmReset) &&
             (confirmReset ? (
@@ -332,6 +361,13 @@ export function SavedServers({
               </button>
             ))}
         </section>
+      ) : page.type === "keys" ? (
+        <KeyManager
+          keys={vault.keys}
+          disabled={actionsDisabled}
+          onClose={showHome}
+          onChange={(command, args) => run(command, args, keysPage)}
+        />
       ) : page.type === "edit" ? (
         <ServerEditor
           key={page.server?.id ?? "new"}
@@ -371,6 +407,7 @@ export function SavedServers({
               Quick connect
             </button>
             {bookmarksButton}
+            {keysButton}
             <button
               type="button"
               className={button}
@@ -586,17 +623,7 @@ function ServerEditor({
           />
         </label>
         <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
-          <label className="grid gap-1 text-sm">
-            Host
-            <input
-              className={field}
-              value={host}
-              onChange={(event) => setHost(event.currentTarget.value)}
-              required
-              autoCapitalize="none"
-              autoCorrect="off"
-            />
-          </label>
+          <HostField value={host} onChange={setHost} className={field} />
           <label className="grid gap-1 text-sm">
             Port
             <input
@@ -655,6 +682,7 @@ function ServerEditor({
               {keys.map((key) => (
                 <option key={key.id} value={key.id}>
                   {key.name}
+                  {key.publicKey && " · " + key.publicKey.split(" ", 1)[0]}
                 </option>
               ))}
             </select>
@@ -732,5 +760,219 @@ function ServerEditor({
         </div>
       </fieldset>
     </form>
+  );
+}
+
+const keyAlgorithms = [
+  {
+    id: "ssh-ed25519",
+    label: "Ed25519",
+    hint: "Compact and widely supported. Classical signature.",
+  },
+  {
+    id: "ecdsa-sha2-nistp384",
+    label: "ECDSA P-384",
+    hint: "Classical NIST curve. Requires ECDSA support on the server.",
+  },
+  {
+    id: "ssh-mldsa44-ed25519",
+    label: "ML-DSA-44 + Ed25519",
+    hint: "Experimental post-quantum composite. Requires ssh-mldsa44-ed25519 on the server.",
+  },
+  {
+    id: "ssh-mldsa87-p384",
+    label: "ML-DSA-87 + P-384",
+    hint: "Experimental post-quantum composite. Requires ssh-mldsa87-p384 on the server.",
+  },
+] as const;
+
+function KeyManager({
+  keys,
+  disabled,
+  onChange,
+  onClose,
+}: {
+  keys: VaultKey[];
+  disabled: boolean;
+  onChange: (command: string, args: Record<string, string>) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [algorithm, setAlgorithm] = useState<(typeof keyAlgorithms)[number]>(
+    keyAlgorithms[0],
+  );
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const duplicate = keys.some(
+    (k) =>
+      k.id !== editing && k.name.toLowerCase() === name.trim().toLowerCase(),
+  );
+  return (
+    <fieldset disabled={disabled} className="min-w-0 space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold">SSH keys</h2>
+        <button className={button} onClick={onClose}>
+          Done
+        </button>
+      </div>
+      <p className="text-sm text-zinc-300">
+        Keys stay on this device. Losing this installation or its vault means
+        losing access. Keep another way into your server.
+      </p>
+      <form
+        className="grid gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!name.trim() || duplicate) return;
+          void onChange(
+            editing ? "key_rename" : "key_generate",
+            editing ? { id: editing, name } : { name, algorithm: algorithm.id },
+          );
+          setEditing(null);
+          setName("");
+        }}
+      >
+        <input
+          aria-label="Key name"
+          className={field}
+          placeholder="Key name"
+          maxLength={100}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        {!editing && (
+          <>
+            <label className="grid gap-1 text-sm">
+              Key algorithm
+              <select
+                className={field}
+                value={algorithm.id}
+                aria-describedby="algorithm-hint"
+                onChange={(event) => {
+                  const choice = keyAlgorithms.find(
+                    (k) => k.id === event.target.value,
+                  );
+                  if (choice) setAlgorithm(choice);
+                }}
+              >
+                {keyAlgorithms.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p id="algorithm-hint" className="text-xs text-zinc-400">
+              {algorithm.hint}
+            </p>
+          </>
+        )}
+        {duplicate && <span role="alert">Choose a unique key name.</span>}
+        <button
+          type="submit"
+          className={primary}
+          disabled={duplicate || !name.trim()}
+        >
+          {editing ? "Save name" : `Generate ${algorithm.label} key`}
+        </button>
+        {editing && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => {
+              setName("");
+              setEditing(null);
+            }}
+          >
+            Cancel
+          </button>
+        )}
+      </form>
+      <p role="status">{note}</p>
+      {keys.map((key) => (
+        <article
+          key={key.id}
+          className="space-y-2 border-t border-zinc-700 pt-3"
+        >
+          <h3 className="font-medium break-all">{key.name}</h3>
+          <p className="font-mono text-xs break-all text-zinc-400">
+            {key.fingerprint}
+          </p>
+          {key.publicKey ? (
+            <code className="block rounded bg-zinc-900 p-2 text-xs break-all select-text">
+              {key.publicKey}
+            </code>
+          ) : (
+            <p className="text-xs">
+              Public line unavailable for this older import.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {key.publicKey && (
+              <>
+                <button
+                  className={button}
+                  onClick={() =>
+                    void copyTextToClipboard(key.publicKey!).then(
+                      () => setNote("Public key copied."),
+                      () => setNote("Copy unavailable. Select the key text."),
+                    )
+                  }
+                >
+                  Copy public key
+                </button>
+                <button
+                  className={button}
+                  onClick={() =>
+                    void invoke("key_share", { id: key.id }).catch(() =>
+                      setNote("Sharing unavailable."),
+                    )
+                  }
+                >
+                  Share
+                </button>
+              </>
+            )}
+            {key.needsPassphrase !== null && (
+              <button
+                className={button}
+                onClick={() => {
+                  setName(key.name);
+                  setEditing(key.id);
+                }}
+              >
+                Rename
+              </button>
+            )}
+            {removing === key.id ? (
+              <>
+                <p>
+                  Deleting a local key does not revoke it on remote servers.
+                </p>
+                <button
+                  className={button}
+                  onClick={() => {
+                    void onChange("key_store_delete", { id: key.id });
+                    setRemoving(null);
+                    setEditing(null);
+                    setName("");
+                  }}
+                >
+                  Confirm delete
+                </button>
+                <button className={button} onClick={() => setRemoving(null)}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button className={button} onClick={() => setRemoving(key.id)}>
+                Delete
+              </button>
+            )}
+          </div>
+        </article>
+      ))}
+    </fieldset>
   );
 }

@@ -162,6 +162,10 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
     assert.equal(mainActivity, ANDROID_MAIN_ACTIVITY);
     assert.match(mainActivity, /WindowInsetsCompat\.Type\.statusBars\(\)/);
     assert.match(mainActivity, /BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE/);
+    assert.match(
+      mainActivity,
+      /addJavascriptInterface\(SystemBars\(\), "ShittySystemBars"\)/,
+    );
     assert.doesNotMatch(
       mainActivity,
       /hide\(WindowInsetsCompat\.Type\.(systemBars|ime)\(\)\)/,
@@ -237,6 +241,31 @@ await test("configureGeneratedAndroidProject reports ungenerated projects and co
       readFileSync(join(appDir, "src/boox/AndroidManifest.xml"), "utf8"),
       booxManifest,
     );
+    const verification = readFileSync(
+      join(untouched, "src-tauri/gen/android/gradle/verification-metadata.xml"),
+      "utf8",
+    );
+    assert.match(
+      verification,
+      /<component group="com\.onyx\.android\.sdk" name="onyxsdk-device" version="1\.3\.7">/,
+    );
+    for (const extension of ["aar", "module", "pom"])
+      assert.match(
+        verification,
+        new RegExp(
+          `<artifact name="onyxsdk-device-1\\.3\\.7\\.${extension}">\\s+<sha256 value="[0-9a-f]{64}"`,
+        ),
+      );
+    // An SDK manifest rewrite that no longer applies must stop the build.
+    writeFileSync(
+      join(debugDir, "AndroidManifest.xml"),
+      debugManifest.replace("<application>", '<application android:label="x">'),
+    );
+    assert.throws(
+      () => configureGeneratedAndroidProject(untouched),
+      /Expected one "<application>"/,
+    );
+    writeFileSync(join(debugDir, "AndroidManifest.xml"), debugManifest);
     const otherGradleConfig = "// Local Gradle configuration\n";
     writeFileSync(
       gradlePath,

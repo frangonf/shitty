@@ -136,3 +136,57 @@ Physical Motorola/Gboard file-picker interaction, fingerprint authentication,
 lock invalidation and an actual saved-key SSH connection still need acceptance
 on the phone. Automated native tests use synthetic key text; Rust tests validate
 a generated, public test-only encrypted Ed25519 fixture.
+
+## Device-generated keys
+
+Open **Keys** and unlock the Android vault. Choose a unique name and
+algorithm, then tap **Generate**. Rust generates a fresh key using an
+OS-seeded cryptographic generator and sends the private key directly to
+native storage. This is a software SSH key protected by the
+vault. There is no export, sync or additional passphrase. Keep another way
+into the server before deleting the installation or its vault.
+
+| Choice              | SSH identifier        | Use                                     |
+| ------------------- | --------------------- | --------------------------------------- |
+| Ed25519             | `ssh-ed25519`         | Default for broad compatibility         |
+| ECDSA P-384         | `ecdsa-sha2-nistp384` | Classical ECDSA on the NIST P-384 curve |
+| ML-DSA-44 + Ed25519 | `ssh-mldsa44-ed25519` | Experimental post-quantum composite     |
+| ML-DSA-87 + P-384   | `ssh-mldsa87-p384`    | Experimental post-quantum composite     |
+
+[NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final) describes the transition
+from classical signatures to quantum-resistant algorithms.
+[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) standardizes ML-DSA.
+P-384 is a classical curve in [SP 800-186](https://csrc.nist.gov/pubs/sp/800/186/final).
+The earlier DSA algorithm is restricted to verification of existing signatures
+under [FIPS 186-5](https://csrc.nist.gov/news/2023/nist-releases-fips-186-5-and-sp-800-186).
+
+The [SSH composite draft](https://datatracker.ietf.org/doc/draft-ietf-sshm-composite-sigs/)
+pairs ML-DSA with a classical signature. Both signatures must verify.
+Check that the server permits the exact identifier before installing.
+[OpenSSH release notes](https://www.openssh.org/releasenotes.html) describe
+experimental opt-in support for the Ed25519 composite. The separate
+[standalone ML-DSA draft](https://datatracker.ietf.org/doc/draft-sfluhrer-ssh-mldsa/)
+uses different keys. This selector does not offer standalone ML-DSA.
+Selecting a key never substitutes a classical key after rejection.
+[Transport key exchange](https://www.openssh.org/pq.html) is negotiated
+independently. No FIPS module validation is claimed.
+
+Use **Copy public key** or **Share** to transfer the public OpenSSH line.
+Older imports can lack this metadata. A key referenced by a saved server
+must be removed from that profile before deletion. Local deletion does not
+revoke remote access. Physical acceptance remains pending.
+
+## Installing from a password connection
+
+On Android, unlock Saved servers, connect with a password, then choose
+**Settings → Install public key**. Check the user, host and fingerprint.
+Confirming sends the public line on a separate SSH channel. The server
+needs a POSIX-compatible login shell, standard Unix utilities and a writable
+home. This updates the owner's permissions on `.ssh` and `authorized_keys`
+to 700 and 600. Installation refuses symlinks, shared files and foreign owners.
+It preserves prior entries and skips keys already present with restrictions.
+
+A second SSH connection checks the same host key and attempts key login.
+A failure can leave a public key installed. Review the server before retrying.
+No profile changes automatically. Once verified, edit the saved profile to
+select the key. Keep independent recovery access.

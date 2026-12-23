@@ -23,16 +23,32 @@ class SessionIndicatorService : Service() {
         private val sessions = mutableSetOf<Long>()
         private var service: SessionIndicatorService? = null
         private var starting = false
+        private var latest: Pair<Long, Int>? = null
+
+        internal fun report(activity: MainActivity, id: Long, notice: String) {
+            if (id !in sessions || activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+            val label = when (notice) {
+                "command" -> R.string.session_command_finished
+                "agent" -> R.string.session_agent_finished
+                "question" -> R.string.session_agent_question
+                else -> return
+            }
+            if (latest == (id to label)) return
+            latest = id to label
+            refreshNotification()
+        }
 
         internal val hasSessions: Boolean get() = sessions.isNotEmpty()
 
         internal fun setActive(activity: MainActivity, id: Long, active: Boolean) {
             if (active && (activity.isFinishing || activity.isDestroyed)) return
             val changed = if (active) sessions.add(id) else sessions.remove(id)
+            if (!active && latest?.first == id) latest = null
             if (changed) sync(activity)
         }
 
         internal fun sync(activity: MainActivity) {
+            if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) latest = null
             activity.setSessionIndicatorActive(hasSessions)
             if (!hasSessions) {
                 stop()
@@ -67,6 +83,7 @@ class SessionIndicatorService : Service() {
         }
 
         internal fun clear() {
+            latest = null
             sessions.clear()
             starting = false
             stop()
@@ -123,7 +140,8 @@ class SessionIndicatorService : Service() {
         return builder
             .setSmallIcon(R.drawable.shitty_status_icon)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(resources.getQuantityString(R.plurals.active_ssh_sessions, count, count))
+            .setContentText(latest?.let { getString(it.second) }
+                ?: resources.getQuantityString(R.plurals.active_ssh_sessions, count, count))
             .setContentIntent(shortcut)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

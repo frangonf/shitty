@@ -1,18 +1,51 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import App from "./App";
+import * as snapshots from "./terminal/snapshot";
+import * as liveVt from "./terminal/liveVtModel";
 import type { ServerBookmark } from "./ServerBookmarks";
 import type { SessionEvent } from "./sessionState";
+
+const flags = vi.hoisted(() => ({ preview: true }));
+vi.mock("./terminal/rendererFlags", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./terminal/rendererFlags")>()),
+  get SHITTY_UI_PREVIEW() {
+    return flags.preview;
+  },
+}));
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
   invoke: vi.fn(),
-  isTauri: () => true,
+  isTauri: vi.fn(() => true),
 }));
-vi.mock("./terminal/TerminalView", () => ({ TerminalView: () => null }));
+vi.mock("./terminal/TerminalView", () => ({
+  TerminalView: ({
+    htmlGrid,
+    onScroll,
+    onMouse,
+  }: {
+    htmlGrid?: object;
+    onScroll: (rows: number) => void;
+    onMouse: (input: { action: string; button: string }) => void;
+  }) => (
+    <>
+      {htmlGrid ? <div data-html-screen /> : null}
+      <i data-scroll onClick={() => onScroll(2)} />
+      <i
+        data-wheel
+        onClick={() => onMouse({ action: "press", button: "five" })}
+      />
+      <i
+        data-press
+        onClick={() => onMouse({ action: "press", button: "left" })}
+      />
+    </>
+  ),
+}));
 vi.mock("./terminal/ConversationFeed", () => ({
   ConversationFeed: () => null,
 }));
@@ -36,10 +69,27 @@ beforeEach(async () => {
   vi.stubGlobal("matchMedia", undefined);
   window.localStorage.clear();
   vi.mocked(invoke).mockReset();
-  vi.mocked(invoke).mockImplementation((command) => {
-    if (command === "session_connect") return Promise.resolve(1);
+  vi.mocked(isTauri).mockReturnValue(true);
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (
+      command === "session_connect" ||
+      command === "session_connect_profile"
+    ) {
+      (
+        args as { events: { onmessage: (event: SessionEvent) => void } }
+      ).events.onmessage({ type: "status", status: "connected" });
+      return Promise.resolve(1);
+    }
     if (command === "key_store_list") {
       return Promise.resolve({ available: false, keys: [] });
+    }
+    if (command === "session_ui_snapshot") {
+      return Promise.resolve({
+        version: 2,
+        revision: 0,
+        integration: "pending",
+        items: [],
+      });
     }
     if (command === "demo_snapshot") {
       return Promise.reject(new Error("Browser demo"));
@@ -53,10 +103,13 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  flags.preview = true;
   act(() => root.unmount());
   host.remove();
   window.localStorage.clear();
   delete window.__SHITTY_IME_VISIBLE__;
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -126,6 +179,7 @@ it("minimizes live sessions from the header and the session list", async () => {
   vi.mocked(invoke).mockImplementation((command, args, options) => {
     if (command === "session_connect") {
       events = (args as { events: NonNullable<typeof events> }).events;
+      return Promise.resolve(1);
     }
     return fallback(command, args, options);
   });
@@ -183,13 +237,17 @@ it("starts in Terminal and remembers the default view for new connections", asyn
 it("defaults to dark without a system preference and follows system theme changes", async () => {
   expect(documentUsesLight()).toBe(false);
   const setSystemLight = mockSystemTheme(true);
+  const setTheme = vi.fn();
+  vi.stubGlobal("ShittySystemBars", { setTheme });
   await restartApp();
   expect(documentUsesLight()).toBe(true);
+  expect(setTheme).toHaveBeenLastCalledWith("light");
   expect(documentUsesEInk()).toBe(false);
   act(() => settings().click());
   expect(appearance().value).toBe("system");
   setSystemLight(false);
   expect(documentUsesLight()).toBe(false);
+  expect(setTheme).toHaveBeenLastCalledWith("dark");
   setSystemLight(true);
   expect(documentUsesLight()).toBe(true);
 });
@@ -197,6 +255,7 @@ it("defaults to dark without a system preference and follows system theme change
 it("uses System for a previous default and retains a previous E-ink opt-in", async () => {
   mockDisplayRefresh(true);
   mockSystemTheme(true);
+  localStorage.removeItem("shitty:appearance");
   localStorage.setItem("shitty:renderer:eInk", "0");
   await restartApp();
   act(() => settings().click());
@@ -206,10 +265,24 @@ it("uses System for a previous default and retains a previous E-ink opt-in", asy
 
   mockSystemTheme(false);
   localStorage.setItem("shitty:renderer:eInk", "1");
+  localStorage.removeItem("shitty:appearance");
   await restartApp();
   act(() => settings().click());
   await act(() => vi.waitFor(() => expect(appearance().value).toBe("eink")));
   expect(documentUsesEInk()).toBe(true);
+  expect(localStorage.getItem("shitty:appearance")).toBe("eink");
+  expect(localStorage.getItem("shitty:renderer:eInk")).toBeNull();
+});
+
+it("keeps the BOOX controls after a later support query fails", async () => {
+  mockDisplayRefresh(true);
+  await restartApp();
+  await act(() => Promise.resolve(settings().click()));
+  expect(host.textContent).toContain("Regional refresh");
+  closeSettings();
+  mockDisplayRefresh(false);
+  await act(() => Promise.resolve(settings().click()));
+  expect(host.textContent).toContain("Regional refresh");
 });
 
 it("remembers dark, light and E-ink choices and can return to System", async () => {
@@ -346,6 +419,29 @@ it("keeps the three BOOX refresh options independent across restarts", async () 
   expect(clean().checked).toBe(true);
 });
 
+it.each([
+  ["[data-scroll]", 1],
+  ["[data-wheel]", 1],
+  ["[data-press]", 0],
+])(
+  "asks a BOOX panel for a fast scroll only while scrolling: %s",
+  async (gesture, reports) => {
+    localStorage.setItem("shitty:renderer:booxFastScroll", "1");
+    mockDisplayRefresh(true);
+    await restartApp();
+    await connect();
+    await act(() => Promise.resolve());
+    act(() => host.querySelector<HTMLElement>(gesture)!.click());
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([command]) => command === "update_display"),
+    ).toEqual(
+      Array(reports).fill(["update_display", { update: { kind: "scroll" } }]),
+    );
+  },
+);
+
 it("keeps the display refresh action hidden when native support is unavailable", async () => {
   const fallback = vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation((command, args, options) =>
@@ -353,7 +449,7 @@ it("keeps the display refresh action hidden when native support is unavailable",
       ? Promise.resolve(false)
       : fallback(command, args, options),
   );
-  localStorage.setItem("shitty:renderer:eInk", "1");
+  localStorage.setItem("shitty:appearance", "eink");
   act(() => root.render(null));
   await act(() => Promise.resolve(root.render(<App />)));
   await act(() => Promise.resolve(settings().click()));
@@ -365,62 +461,145 @@ it("keeps the display refresh action hidden when native support is unavailable",
   expect(host.textContent).not.toContain("Clean refresh after large redraws");
 });
 
-it("unlocks saved servers and connects by profile ID without a saved secret in the request", async () => {
-  const fallback = vi.mocked(invoke).getMockImplementation()!;
-  const profiles = [
-    {
-      id: "2fac6921-5219-41e1-8d2e-abe0e8df9281",
-      name: "Home workstation",
-      host: "workstation.example",
-      port: 2222,
-      username: "fran",
-      authentication: { type: "password", saved: true },
-    },
-  ];
-  vi.mocked(invoke).mockImplementation((command, args, options) => {
-    if (command === "server_vault_status")
-      return Promise.resolve({
-        available: true,
-        exists: true,
-        unlocked: false,
-        profiles: [],
-      });
-    if (command === "server_vault_unlock")
-      return Promise.resolve({
-        available: true,
-        exists: true,
-        unlocked: true,
-        profiles,
-      });
-    if (command === "session_connect_profile") return Promise.resolve(1);
-    return fallback(command, args, options);
-  });
-  act(() => root.render(null));
-  await act(() => Promise.resolve(root.render(<App />)));
-  const savedServer = [...host.querySelectorAll("button")].find(
-    (button) =>
-      button.getAttribute("aria-label") === "Connect to Home workstation",
+function chooseMosh() {
+  const choice = host.querySelector<HTMLInputElement>(
+    "details input[type=checkbox]",
+  )!;
+  act(() => choice.click());
+  expect(host.querySelector('[aria-label="Remote workspace"]')).toBeNull();
+}
+it("keeps Mosh in Terminal, hides SSH-only tools and pauses input during roaming", async () => {
+  chooseMosh();
+  await connect();
+  const args = vi
+    .mocked(invoke)
+    .mock.calls.find(([cmd]) => cmd === "session_connect")![1] as {
+    events: { onmessage: (e: SessionEvent) => void };
+  };
+  expect(args).toMatchObject({ transport: "mosh", workspace: null });
+  expect(host.querySelector("header")?.textContent).toContain("Mosh");
+  act(() =>
+    args.events.onmessage({ type: "shittyUiAvailable", available: false }),
   );
-  expect(savedServer).toBeDefined();
-  await act(() => Promise.resolve(savedServer!.click()));
-  expect(
-    vi
-      .mocked(invoke)
-      .mock.calls.find(
-        ([command]) => command === "session_connect_profile",
-      )?.[1],
-  ).toMatchObject({
-    profileId: profiles[0]!.id,
-    secret: null,
-  });
-  expect(invoke).not.toHaveBeenCalledWith("session_connect", expect.anything());
-  expect(host.querySelector("header")?.textContent).toContain(
-    "workstation.example",
-  );
-  expect(host.querySelector('header [aria-pressed="true"]')?.textContent).toBe(
-    "Terminal",
-  );
+  const input = () =>
+    host.querySelector<HTMLTextAreaElement>('[aria-label="Terminal input"]')!;
+  act(() => args.events.onmessage({ type: "moshRoaming", waiting: true }));
+  expect(host.textContent).toContain("Waiting for Mosh");
+  expect(input().disabled).toBe(true);
+  act(() => args.events.onmessage({ type: "moshRoaming", waiting: false }));
+  expect(input().disabled).toBe(false);
+  act(() => settings().click());
+  expect(host.textContent).not.toContain("Start remote Pi");
+  expect(host.textContent).toContain("Disconnect");
 });
+it.each(["ssh", "zmx", "mosh"])(
+  "connects by profile ID without a saved secret (%s)",
+  async (mode) => {
+    const persistent = mode === "zmx";
+    const fallback = vi.mocked(invoke).getMockImplementation()!;
+    const profiles = [
+      {
+        id: "2fac6921-5219-41e1-8d2e-abe0e8df9281",
+        name: "Home workstation",
+        host: "workstation.example",
+        port: 2222,
+        username: "fran",
+        authentication: { type: "password", saved: true },
+      },
+    ];
+    vi.mocked(invoke).mockImplementation((command, args, options) => {
+      if (command === "server_vault_status")
+        return Promise.resolve({
+          available: true,
+          exists: true,
+          unlocked: false,
+          profiles: [],
+        });
+      if (command === "server_vault_unlock")
+        return Promise.resolve({
+          available: true,
+          exists: true,
+          unlocked: true,
+          profiles,
+        });
+
+      return fallback(command, args, options);
+    });
+    act(() => root.render(null));
+    await act(() => Promise.resolve(root.render(<App />)));
+    const savedServer = [...host.querySelectorAll("button")].find(
+      (button) =>
+        button.getAttribute("aria-label") === "Connect to Home workstation",
+    );
+    expect(savedServer).toBeDefined();
+    if (mode === "mosh") chooseMosh();
+    if (persistent) {
+      vi.useFakeTimers();
+      const field = host.querySelector<HTMLInputElement>(
+        '[aria-label="Remote workspace"]',
+      )!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(field, "dev");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await act(() => Promise.resolve(savedServer!.click()));
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.find(
+          ([command]) => command === "session_connect_profile",
+        )?.[1],
+    ).toMatchObject({
+      profileId: profiles[0]!.id,
+      workspace: persistent ? "dev" : null,
+      transport: mode === "mosh" ? "mosh" : "ssh",
+      secret: null,
+    });
+    expect(invoke).not.toHaveBeenCalledWith(
+      "session_connect",
+      expect.anything(),
+    );
+    expect(host.querySelector("header")?.textContent).toContain(
+      "workstation.example",
+    );
+    expect(
+      host.querySelector('header [aria-pressed="true"]')?.textContent,
+    ).toBe("Terminal");
+    const calls = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([cmd]) => cmd === "session_connect_profile");
+    const latest = () =>
+      (
+        calls().at(-1)![1] as {
+          events: { onmessage: (e: SessionEvent) => void };
+        }
+      ).events;
+    act(() => latest().onmessage({ type: "status", status: "disconnected" }));
+    if (!persistent) {
+      expect(host.textContent).not.toContain("Cancel reconnect");
+      return;
+    }
+    expect(host.textContent).toContain("Reconnecting to dev");
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(calls()).toHaveLength(2);
+    expect(calls()[1]![1]).toMatchObject({
+      secret: null,
+      workspace: "dev",
+      profileId: profiles[0]!.id,
+    });
+    act(() => {
+      latest().onmessage({ type: "exitStatus", status: 0 });
+      latest().onmessage({ type: "status", status: "disconnected" });
+    });
+    await act(() => vi.advanceTimersByTimeAsync(9000));
+    expect(calls()).toHaveLength(2);
+  },
+);
 
 it.each([false, true])(
   "creates, edits and uses bookmarks with no Android screen lock (existing vault: %s)",
@@ -606,6 +785,7 @@ it("follows native keyboard visibility and accepts hardware keys with the row hi
       new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true }),
     );
   });
+  await act(() => Promise.resolve());
   const sentKey = vi
     .mocked(invoke)
     .mock.calls.find(([command]) => command === "session_key");
@@ -632,6 +812,7 @@ it("switches two live sessions and disconnects only the selected connection", as
         args as { events: { onmessage: (event: SessionEvent) => void } }
       ).events;
       channels.set(id, channel);
+      channel.onmessage({ type: "status", status: "connected" });
       channel.onmessage({
         type: "title",
         title: id === 1 ? "First shell" : "Second shell",
@@ -662,7 +843,7 @@ it("switches two live sessions and disconnects only the selected connection", as
     });
     return event.defaultPrevented;
   };
-  const sendKey = () => {
+  const sendKey = async () => {
     act(() => {
       host.querySelector('[aria-label="Terminal input"]')!.dispatchEvent(
         new KeyboardEvent("keydown", {
@@ -672,6 +853,7 @@ it("switches two live sessions and disconnects only the selected connection", as
         }),
       );
     });
+    await act(() => Promise.resolve());
     return vi
       .mocked(invoke)
       .mock.calls.filter(([command]) => command === "session_key")
@@ -687,7 +869,7 @@ it("switches two live sessions and disconnects only the selected connection", as
   expect(back()).toBe(false);
   click("New connection");
   await connect();
-  expect(sendKey()).toMatchObject({ sessionId: 2 });
+  expect(await sendKey()).toMatchObject({ sessionId: 2 });
   act(() =>
     channels.get(2)?.onmessage({ type: "title", title: "First shell" }),
   );
@@ -698,7 +880,7 @@ it("switches two live sessions and disconnects only the selected connection", as
       (element) => element.textContent,
     ),
   ).toContain("ShittyUI");
-  expect(sendKey()).toMatchObject({ sessionId: 1 });
+  expect(await sendKey()).toMatchObject({ sessionId: 1 });
   act(() =>
     channels
       .get(2)
@@ -708,10 +890,407 @@ it("switches two live sessions and disconnects only the selected connection", as
   click("Sessions");
   click("Disconnect First shell");
   click("Second shell updated");
-  expect(sendKey()).toMatchObject({ sessionId: 2 });
+  expect(await sendKey()).toMatchObject({ sessionId: 2 });
   expect(
     vi
       .mocked(invoke)
       .mock.calls.filter(([command]) => command === "session_disconnect"),
   ).toEqual([["session_disconnect", { sessionId: 1 }]]);
 });
+
+it("waits for authentication before accepting input or timing out the integration", async () => {
+  vi.useFakeTimers();
+  let events!: { onmessage: (event: SessionEvent) => void };
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "session_connect") {
+      events = (args as { events: typeof events }).events;
+      return Promise.resolve(1);
+    }
+    return fallback(command, args, options);
+  });
+  await connect();
+  const input = host.querySelector<HTMLTextAreaElement>(
+    '[aria-label="Terminal input"]',
+  )!;
+  expect(input.disabled).toBe(true);
+  expect(host.textContent).toContain("Connecting…");
+  act(() => events.onmessage({ type: "status", status: "authenticating" }));
+  expect(host.textContent).toContain("Authenticating…");
+  expect(keyRow()).toBeNull();
+  act(() => {
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  });
+  expect(invoke).not.toHaveBeenCalledWith("session_key", expect.anything());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(12000);
+  });
+  act(() => events.onmessage({ type: "status", status: "connected" }));
+  expect(input.disabled).toBe(false);
+  const blocks = host.querySelector<HTMLButtonElement>(
+    'header [aria-pressed="false"]',
+  )!;
+  act(() => blocks.click());
+  expect(blocks.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(8000);
+  });
+  expect(blocks.disabled).toBe(true);
+  expect(host.querySelector('header [aria-pressed="true"]')?.textContent).toBe(
+    "Terminal",
+  );
+});
+
+it("routes modified Enter and keeps a live HTML screen if the shell feed disappears", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(snapshots, "decodeSnapshot").mockReturnValue(
+    snapshots.demoSnapshot(),
+  );
+  const derive = vi.spyOn(liveVt, "deriveLiveVtModel");
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "session_ui_snapshot")
+      return Promise.resolve({
+        version: 2,
+        revision: 1,
+        integration: "active",
+        items: [
+          {
+            kind: "command",
+            phase: "running",
+            id: 1,
+            command: "pi",
+            workingDirectory: null,
+            commandTruncated: false,
+            outputTruncated: false,
+            exitStatus: null,
+            cursorOffset: null,
+            output: [],
+          },
+        ],
+      });
+    return fallback(command, args, options);
+  });
+  await connect();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(32);
+  });
+  expect(derive).not.toHaveBeenCalled();
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>('header [aria-pressed="false"]')!
+      .click(),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(32);
+  });
+  expect(derive).toHaveBeenCalled();
+  expect(host.querySelector('[aria-label="Stop command"]')).not.toBeNull();
+  const shift = [...keyRow()!.querySelectorAll("button")].find(
+    (button) => button.textContent === "Shift",
+  )!;
+  const enter = keyRow()!.querySelector<HTMLButtonElement>(
+    '[aria-label="Enter"]',
+  )!;
+  act(() => shift.click());
+  act(() => enter.click());
+  const input = host.querySelector<HTMLTextAreaElement>(
+    '[aria-label="Terminal input"]',
+  )!;
+  act(() => {
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        shiftKey: true,
+      }),
+    );
+  });
+  await act(async () => {
+    enter.click();
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  const keys = vi
+    .mocked(invoke)
+    .mock.calls.filter(([cmd]) => cmd === "session_key")
+    .map(([, args]) => args);
+  expect(keys).toMatchObject(
+    [true, true, false].map((shift) => ({
+      sessionId: 1,
+      input: { code: { kind: "enter" }, modifiers: { shift } },
+    })),
+  );
+  const { events } = vi
+    .mocked(invoke)
+    .mock.calls.find(([cmd]) => cmd === "session_connect")![1] as {
+    events: { onmessage: (event: SessionEvent) => void };
+  };
+  act(() => events.onmessage({ type: "shittyUiAvailable", available: false }));
+  expect(host.querySelector('header [aria-pressed="true"]')?.textContent).toBe(
+    "ShittyUI",
+  );
+  expect(host.querySelector("[data-html-screen]")).not.toBeNull();
+  expect(host.querySelector('[aria-label="Command composer"]')).toBeNull();
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>('header [aria-pressed="false"]')!
+      .click(),
+  );
+  expect(host.querySelector("[data-html-screen]")).toBeNull();
+});
+
+it("keeps the web preview independent of native IPC", async () => {
+  act(() => root.render(null));
+  vi.mocked(isTauri).mockReturnValue(false);
+  vi.mocked(invoke).mockClear();
+  await act(() => Promise.resolve(root.render(<App />)));
+  expect(host.textContent).toContain("Browser preview");
+  expect(host.querySelector("fieldset")?.disabled).toBe(true);
+  const click = (name: string) =>
+    act(() => {
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === name)!
+        .click();
+    });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  click("Preview ShittyUI");
+  expect(host.querySelectorAll("article")).toHaveLength(4);
+  expect(host.textContent).toContain("Sample history");
+  expect(host.querySelector('a[href="/playground.html"]')).toBeTruthy();
+  expect(host.querySelector("form")).toBeNull();
+  click("Close preview");
+  expect(host.textContent).toContain("Browser preview");
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("waits for Pi state and keeps extension dialogs on their own live session", async () => {
+  await connect();
+  act(() => settings().click());
+  const click = async (label: string) => {
+    const button = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === label,
+    );
+    expect(button).toBeDefined();
+    await act(() => Promise.resolve(button!.click()));
+  };
+  await click("Start remote Pi");
+  const { events } = vi
+    .mocked(invoke)
+    .mock.calls.find(([cmd]) => cmd === "agent_open")![1] as {
+    events: { onmessage: (event: import("./agentState").AgentEvent) => void };
+  };
+  expect(host.textContent).toContain("Pi · starting");
+  act(() => events.onmessage({ kind: "idle" }));
+  const field = host.querySelector("textarea")!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(field, "hello");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("Send");
+  expect(invoke).toHaveBeenCalledWith("agent_action", {
+    sessionId: 1,
+    action: { type: "prompt", message: "hello" },
+  });
+  await click("Stop");
+  expect(invoke).toHaveBeenCalledWith("agent_action", {
+    sessionId: 1,
+    action: { type: "abort" },
+  });
+  await click("Terminal");
+  act(() =>
+    events.onmessage({
+      kind: "question",
+      id: "a",
+      title: "Continue?",
+      text: "Check review",
+      method: "confirm",
+      options: [],
+      timeout: null,
+      prefill: "",
+      overflow: false,
+    }),
+  );
+  await click("Pi · Answer");
+  expect(host.textContent).toContain("Continue?");
+  await click("Cancel");
+  expect(invoke).toHaveBeenCalledWith("agent_action", {
+    sessionId: 1,
+    action: { type: "cancel", id: "a" },
+  });
+  act(() => events.onmessage({ kind: "closed", text: "" }));
+  expect(host.textContent).toContain("Restart");
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "agent_open"),
+  ).toHaveLength(1);
+});
+
+it.each([
+  "ssh-ed25519",
+  "ecdsa-sha2-nistp384",
+  "ssh-mldsa44-ed25519",
+  "ssh-mldsa87-p384",
+])("requests the selected vault key algorithm %s", async (algorithm) => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  const status = {
+    exists: true,
+    unlocked: true,
+    available: true,
+    keys: [],
+    profiles: [],
+  };
+  vi.mocked(invoke).mockImplementation((cmd, args, opts) =>
+    cmd === "server_vault_status" || cmd === "key_generate"
+      ? Promise.resolve(status)
+      : fallback(cmd, args, opts),
+  );
+  act(() => root.render(null));
+  await act(() => Promise.resolve(root.render(<App />)));
+  act(() =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent === "Keys")!
+      .click(),
+  );
+  const choice = host.querySelector<HTMLSelectElement>(
+    '[aria-describedby="algorithm-hint"]',
+  )!;
+  expect(choice.value).toBe("ssh-ed25519");
+  act(() => {
+    choice.value = algorithm;
+    choice.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  if (algorithm.startsWith("ssh-mldsa"))
+    expect(host.querySelector("#algorithm-hint")?.textContent).toContain(
+      algorithm,
+    );
+  const name = host.querySelector<HTMLInputElement>('[aria-label="Key name"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(name, "Tablet");
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(() =>
+    Promise.resolve(
+      host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click(),
+    ),
+  );
+  expect(invoke).toHaveBeenCalledWith("key_generate", {
+    algorithm,
+    name: "Tablet",
+  });
+});
+
+it("uses the classic grid without pulling a feed or rewriting the preview preference", async () => {
+  flags.preview = false;
+  window.localStorage.setItem("shitty:default-view", "blocks");
+  vi.mocked(isTauri).mockReturnValue(false);
+  await act(() => Promise.resolve(root.render(<App key="classic" />)));
+  expect(host.textContent).not.toContain("Preview ShittyUI");
+  vi.mocked(isTauri).mockReturnValue(true);
+  await act(() => Promise.resolve(root.render(<App key="classic-native" />)));
+  await connect();
+  expect(host.querySelector("[data-html-screen]")).toBeNull();
+  expect(host.textContent).not.toContain("ShittyUI");
+  act(() => settings().click());
+  expect(host.querySelector('[aria-label="Default view"]')).toBeNull();
+  expect(host.textContent).not.toContain("Presentation");
+  expect(window.localStorage.getItem("shitty:default-view")).toBe("blocks");
+  expect(vi.mocked(invoke).mock.calls.map(([name]) => name)).not.toContain(
+    "session_ui_snapshot",
+  );
+});
+
+it.each(["missing zmx", "ended", "failed to end"])(
+  "reconnects a saved workspace only while it may still be running (%s)",
+  async (ending) => {
+    const fallback = vi.mocked(invoke).getMockImplementation()!;
+    const vault = {
+      available: true,
+      exists: true,
+      unlocked: true,
+      keys: [],
+      profiles: [
+        {
+          id: "2fac6921-5219-41e1-8d2e-abe0e8df9281",
+          name: "Home workstation",
+          host: "workstation.example",
+          port: 22,
+          username: "dev",
+          authentication: { type: "password", saved: true },
+        },
+      ],
+    };
+    vi.mocked(invoke).mockImplementation((command, args, options) => {
+      if (command === "server_vault_status") return Promise.resolve(vault);
+      if (command === "terminate_workspace" && ending === "failed to end")
+        return Promise.reject(new Error("Termination timed out."));
+      return fallback(command, args, options);
+    });
+    act(() => root.render(null));
+    await act(() => Promise.resolve(root.render(<App />)));
+    const type = (label: string, value: string) =>
+      act(() => {
+        const field = host.querySelector<HTMLInputElement>(
+          `[aria-label="${label}"]`,
+        )!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    type("Remote workspace", "dev");
+    await act(() =>
+      Promise.resolve(
+        host
+          .querySelector<HTMLButtonElement>(
+            '[aria-label="Connect to Home workstation"]',
+          )!
+          .click(),
+      ),
+    );
+    const { events } = vi
+      .mocked(invoke)
+      .mock.calls.find(
+        ([command]) => command === "session_connect_profile",
+      )![1] as { events: { onmessage: (event: SessionEvent) => void } };
+    if (ending === "missing zmx") {
+      act(() => {
+        events.onmessage({ type: "exitStatus", status: 127 });
+        events.onmessage({ type: "error", message: "Install zmx." });
+      });
+    } else {
+      act(() => settings().click());
+      type("Confirm workspace name", "dev");
+      await act(() =>
+        Promise.resolve(
+          [...host.querySelectorAll("button")]
+            .find((button) => button.textContent === "End workspace")!
+            .click(),
+        ),
+      );
+      expect(invoke).toHaveBeenCalledWith("terminate_workspace", {
+        sessionId: 1,
+        confirmedName: "dev",
+      });
+    }
+    act(() => events.onmessage({ type: "status", status: "disconnected" }));
+    expect(host.textContent.includes("Reconnecting to dev")).toBe(
+      ending === "failed to end",
+    );
+    if (ending === "missing zmx")
+      expect(host.textContent).toContain("Install zmx.");
+  },
+);

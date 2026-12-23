@@ -160,9 +160,6 @@ export function LiveVtSurface({
 
   if (model.altScreen) return null;
 
-  const palette = terminalPalette(model.defaultFg, model.defaultBg, theme);
-  const foreground = palette.foreground(DEFAULT_COLOR);
-  const background = palette.background(DEFAULT_COLOR);
   return (
     <div
       ref={observeCommit}
@@ -172,69 +169,103 @@ export function LiveVtSurface({
       onPointerCancel={cancelTap}
       onClick={endTap}
     >
-      <div
-        role="grid"
-        aria-label="Live primary-screen terminal"
-        aria-colcount={model.cols}
-        aria-rowcount={model.rows.length}
-        className="relative w-max select-text"
-        style={{
-          display: "grid",
-          gridTemplateColumns: `repeat(${model.cols}, ${cellWidth}px)`,
-          gridTemplateRows: `repeat(${model.rows.length}, ${cellHeight}px)`,
-          width: model.cols * cellWidth,
-          minHeight: model.rows.length * cellHeight,
-          color: foreground,
-          backgroundColor: background,
-          fontSize: 16,
-          fontVariantLigatures: "none",
-        }}
-      >
-        {model.rows.map((row, rowIndex) => (
-          <div
-            key={row.sourceRow}
-            role="row"
-            data-vt-row={row.sourceRow}
-            // Give each row a measurable box for regional panel refreshes.
-            style={{
-              display: "grid",
-              gridRow: rowIndex + 1,
-              gridColumn: "1 / -1",
-              gridTemplateColumns: "inherit",
-            }}
-          >
-            {row.runs.map((run) => (
-              <span
-                key={run.startCol}
-                role="gridcell"
-                aria-colindex={run.startCol + 1}
-                aria-colspan={run.columnSpan}
-                data-vt-run={`${row.sourceRow}:${run.startCol}`}
-                className={
-                  (run.flags & FLAG_BLINK) !== 0 ? "vt-blink" : undefined
-                }
-                style={runStyle(run, palette, cellHeight)}
-              >
-                {run.text}
-              </span>
-            ))}
-            {model.cursor?.row === rowIndex && (
-              <span
-                aria-hidden="true"
-                data-vt-cursor={cursorName(model.cursor.style)}
-                className="vt-cursor"
-                style={cursorStyle(
-                  model.cursor.style,
-                  model.cursor.col,
-                  cellHeight,
-                  foreground,
-                  theme,
-                )}
-              />
-            )}
-          </div>
-        ))}
-      </div>
+      <TerminalGrid
+        model={model}
+        cellWidth={cellWidth}
+        cellHeight={cellHeight}
+        theme={theme}
+      />
+    </div>
+  );
+}
+
+/** A decoded screen in fixed cell coordinates. The host chooses which screens to display. */
+export function TerminalGrid({
+  model,
+  cellWidth,
+  cellHeight,
+  fontSize = 16,
+  theme = "dark",
+}: {
+  model: LiveVtModel;
+  cellWidth: number;
+  cellHeight: number;
+  fontSize?: number;
+  theme?: TerminalTheme;
+}) {
+  const palette = terminalPalette(model.defaultFg, model.defaultBg, theme);
+  const foreground = palette.foreground(DEFAULT_COLOR);
+  const background = palette.background(DEFAULT_COLOR);
+  return (
+    <div
+      role="grid"
+      aria-label={
+        model.altScreen
+          ? "Live alternate-screen terminal"
+          : "Live primary-screen terminal"
+      }
+      data-sequence={model.sequence}
+      aria-colcount={model.cols}
+      aria-rowcount={model.rows.length}
+      className="relative w-max select-text"
+      style={{
+        display: "grid",
+        gridTemplateColumns: `repeat(${model.cols}, ${cellWidth}px)`,
+        gridTemplateRows: `repeat(${model.rows.length}, ${cellHeight}px)`,
+        width: model.cols * cellWidth,
+        minHeight: model.rows.length * cellHeight,
+        color: foreground,
+        backgroundColor: background,
+        fontSize,
+        fontVariantLigatures: "none",
+      }}
+    >
+      {model.rows.map((row, rowIndex) => (
+        <div
+          key={row.sourceRow}
+          role="row"
+          data-vt-row={row.sourceRow}
+          // Give each row a measurable box for regional panel refreshes.
+          style={{
+            display: "grid",
+            gridRow: rowIndex + 1,
+            gridColumn: "1 / -1",
+            gridTemplateColumns: "inherit",
+          }}
+        >
+          {row.runs.map((run) => (
+            <span
+              key={run.startCol}
+              role="gridcell"
+              aria-colindex={run.startCol + 1}
+              aria-colspan={run.columnSpan}
+              data-vt-run={`${row.sourceRow}:${run.startCol}`}
+              className={
+                (run.flags & FLAG_BLINK) !== 0 ? "vt-blink" : undefined
+              }
+              style={runStyle(run, palette, cellHeight)}
+            >
+              {(run.flags & FLAG_HIDDEN) !== 0
+                ? " ".repeat(run.columnSpan)
+                : run.text}
+            </span>
+          ))}
+          {model.cursor?.row === rowIndex && (
+            <span
+              aria-hidden="true"
+              data-vt-cursor={cursorName(model.cursor.style)}
+              className="vt-cursor"
+              style={cursorStyle(
+                model.cursor.style,
+                model.cursor.col,
+                cellHeight,
+                foreground,
+                theme,
+              )}
+            />
+          )}
+        </div>
+      ))}
     </div>
   );
 }

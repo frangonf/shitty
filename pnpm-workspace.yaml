@@ -1,5 +1,9 @@
 packages:
   - .
+  - src/shittyui/xterm
+  - src/shittyui/project
+  - src/shittyui/react
+  - src/shittyui/core
 
 minimumReleaseAge: 1440
 trustPolicy: no-downgrade

@@ -16,8 +16,8 @@ export function presentedTerminalViewMode(
 /**
  * Whether the full-height ShittyUI feed is the presented primary-screen view.
  * Alternate-screen applications, a known-missing shell integration, and a
- * pending integration that never confirms all fall back to Terminal while the
- * selected ShittyUI preference stays unchanged.
+ * pending integration that never confirms all require a full terminal grid.
+ * The selected ShittyUI preference stays unchanged.
  */
 export function presentsShittyUiFeed(
   selected: TerminalViewMode,

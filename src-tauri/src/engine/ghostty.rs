@@ -59,6 +59,7 @@ pub enum EngineEffect {
     Title(String),
     WorkingDirectory(String),
     ClipboardDenied,
+    LongCommandFinished,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
@@ -175,6 +176,7 @@ enum SemanticCapture {
         line_count: usize,
     },
     Executing {
+        started: std::time::Instant,
         output_start: TrackedGridRef,
         command: String,
         command_truncated: bool,
@@ -414,15 +416,30 @@ impl GhosttyEngine {
     /// bounded, immutable history.
     #[must_use]
     pub fn semantic_snapshot(&self) -> ShittyUiSnapshot {
-        let mut items: Vec<FeedItem> = self.blocks.items().to_vec();
+        self.semantic_update(None).snapshot
+    }
+
+    #[must_use]
+    pub fn semantic_update(&self, after: Option<u64>) -> crate::blocks::SemanticUpdate {
+        let history = self.blocks.items();
+        // Allocation order can differ from freeze order when background output
+        // arrives during editing. Only match the exact ID in current feed order.
+        let split = after
+            .and_then(|id| history.iter().position(|item| item.id() == id))
+            .map_or(0, |i| i + 1);
+        let retained = (split > 0).then(|| (history[0].id(), history[split - 1].id()));
+        let mut items = history[split..].to_vec();
         if let Some(item) = self.active_feed_item() {
             items.push(item);
         }
-        ShittyUiSnapshot {
-            version: SNAPSHOT_VERSION,
-            revision: self.semantic_revision,
-            integration: self.integration,
-            items,
+        crate::blocks::SemanticUpdate {
+            retained,
+            snapshot: ShittyUiSnapshot {
+                version: SNAPSHOT_VERSION,
+                revision: self.semantic_revision,
+                integration: self.integration,
+                items,
+            },
         }
     }
 
@@ -444,6 +461,7 @@ impl GhosttyEngine {
                         output: Vec::new(),
                         working_directory: None,
                         exit_status: None,
+                        duration_ms: None,
                         command_truncated: false,
                         output_truncated: false,
                     }));
@@ -460,11 +478,13 @@ impl GhosttyEngine {
                     output: completion,
                     working_directory: None,
                     exit_status: None,
+                    duration_ms: None,
                     command_truncated,
                     output_truncated,
                 }))
             }
             SemanticCapture::Executing {
+                started: _,
                 output_start,
                 command,
                 command_truncated,
@@ -488,6 +508,7 @@ impl GhosttyEngine {
                     output,
                     working_directory: working_directory.clone(),
                     exit_status: None,
+                    duration_ms: None,
                     command_truncated: *command_truncated,
                     output_truncated,
                 }))
@@ -500,6 +521,7 @@ impl GhosttyEngine {
                 output: Vec::new(),
                 working_directory: None,
                 exit_status: None,
+                duration_ms: None,
                 command_truncated: false,
                 output_truncated: false,
             })),
@@ -634,6 +656,7 @@ impl GhosttyEngine {
         });
         let working_directory = self.terminal.pwd().ok().and_then(decode_working_directory);
         self.capture = SemanticCapture::Executing {
+            started: std::time::Instant::now(),
             output_start,
             command,
             command_truncated,
@@ -645,6 +668,7 @@ impl GhosttyEngine {
     fn finish_execution(&mut self, exit_status: Option<i32>) {
         let previous = std::mem::replace(&mut self.capture, SemanticCapture::Idle);
         let SemanticCapture::Executing {
+            started,
             output_start,
             command,
             command_truncated,
@@ -656,6 +680,7 @@ impl GhosttyEngine {
         let Some(active) = self.active.take() else {
             return;
         };
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).ok();
         // Alternate-screen cells never enter the feed. If completion arrives
         // while the alternate screen is presented (recovery), the block still
         // freezes with unknown status and safely empty output.
@@ -665,6 +690,9 @@ impl GhosttyEngine {
         } else {
             Vec::new()
         };
+        if duration_ms.is_some_and(|ms| ms >= 10_000) && exit_status.is_some() {
+            self.effects.push(EngineEffect::LongCommandFinished);
+        }
         self.blocks.push_completed(CommandBlock {
             id: active.id,
             phase: Phase::Completed,
@@ -673,6 +701,7 @@ impl GhosttyEngine {
             output,
             working_directory,
             exit_status,
+            duration_ms,
             command_truncated,
             output_truncated: false,
         });

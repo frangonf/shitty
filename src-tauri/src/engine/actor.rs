@@ -34,6 +34,7 @@ pub enum TerminalEvent {
     Title(String),
     WorkingDirectory(String),
     ClipboardDenied,
+    LongCommandFinished,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +74,7 @@ enum TerminalCommand {
         reply: Reply<()>,
     },
     Frame(Reply<Vec<u8>>),
-    Semantic(Reply<ShittyUiSnapshot>),
+    Semantic(Option<u64>, Reply<crate::blocks::SemanticUpdate>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -228,6 +229,23 @@ impl TerminalActor {
         self.events.recv().await
     }
 
+    /// Keep draining effects while the command queue is full. A completed
+    /// feed returns None. Cancellation leaves the pending chunk untouched.
+    pub(crate) async fn next_event_or_feed(
+        &mut self,
+        pending: &mut Option<Bytes>,
+    ) -> Result<Option<TerminalEvent>, ActorError> {
+        tokio::select! {
+            event = self.events.recv() => event.map(Some)
+                .ok_or_else(|| ActorError::new("terminal event stream closed")),
+            permit = self.handle.commands.reserve(), if pending.is_some() => {
+                let permit = permit.map_err(|_| ActorError::new("terminal actor is closed"))?;
+                permit.send(TerminalCommand::Feed(pending.take().expect("pending feed")));
+                Ok(None)
+            }
+        }
+    }
+
     pub async fn close(mut self) -> Result<(), ActorError> {
         let handle = self.handle.clone();
         let shutdown = handle.shutdown();
@@ -329,8 +347,15 @@ impl TerminalHandle {
     }
 
     pub async fn semantic_snapshot(&self) -> Result<ShittyUiSnapshot, ActorError> {
+        Ok(self.semantic_update(None).await?.snapshot)
+    }
+
+    pub async fn semantic_update(
+        &self,
+        after: Option<u64>,
+    ) -> Result<crate::blocks::SemanticUpdate, ActorError> {
         let (reply, receive) = oneshot::channel();
-        self.send(TerminalCommand::Semantic(reply)).await?;
+        self.send(TerminalCommand::Semantic(after, reply)).await?;
         receive_reply(receive).await
     }
 
@@ -538,8 +563,8 @@ fn run(
             TerminalCommand::Frame(reply) => {
                 frame_waiters.push(reply);
             }
-            TerminalCommand::Semantic(reply) => {
-                let _ = reply.send(Ok(engine.semantic_snapshot()));
+            TerminalCommand::Semantic(after, reply) => {
+                let _ = reply.send(Ok(engine.semantic_update(after)));
                 ui_notified = false;
             }
             TerminalCommand::Shutdown(reply) => {
@@ -606,10 +631,41 @@ fn emit_effects(engine: &GhosttyEngine, events: &mpsc::Sender<TerminalEvent>) {
             EngineEffect::Bell => TerminalEvent::Bell,
             EngineEffect::Title(title) => TerminalEvent::Title(title),
             EngineEffect::WorkingDirectory(path) => TerminalEvent::WorkingDirectory(path),
+            EngineEffect::LongCommandFinished => TerminalEvent::LongCommandFinished,
             EngineEffect::ClipboardDenied => TerminalEvent::ClipboardDenied,
         };
         if events.blocking_send(event).is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn saturated_feed_drains_events_without_dropping_input() {
+        let mut actor = TerminalActor::spawn(40, 8, 100).unwrap();
+        let count = EVENT_CAPACITY + COMMAND_CAPACITY + 10;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            // Fill the event queue and block the actor before filling its command queue.
+            actor.feed(Bytes::from(vec![7; count])).await.unwrap();
+            for _ in 0..COMMAND_CAPACITY {
+                actor.feed(Bytes::from_static(b"x")).await.unwrap();
+            }
+            let mut bells = 0;
+            let mut pending = Some(Bytes::from_static(b"\x07"));
+            while pending.is_some() || bells < count + 1 {
+                if actor.next_event_or_feed(&mut pending).await.unwrap()
+                    == Some(TerminalEvent::Bell)
+                {
+                    bells += 1;
+                }
+            }
+            actor.close().await.unwrap();
+        })
+        .await
+        .expect("terminal stopped making progress");
     }
 }

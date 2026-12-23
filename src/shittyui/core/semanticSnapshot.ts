@@ -22,6 +22,7 @@ export interface CommandItem {
   output: string[];
   workingDirectory: string | null;
   exitStatus: number | null;
+  durationMs?: number;
   commandTruncated: boolean;
   outputTruncated: boolean;
 }
@@ -42,29 +43,127 @@ export interface ShittyUiSnapshot {
   items: FeedItem[];
 }
 
+function counter(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+// Rust retains 200 immutable items and appends at most one live command.
+// IDs reflect allocation order, which can differ from presentation order.
+function validItems(items: unknown): items is FeedItem[] {
+  if (!Array.isArray(items) || items.length > 201) return false;
+  const seen = new Set<number>();
+  for (const [index, raw] of items.entries()) {
+    if (!raw || typeof raw !== "object") return false;
+    const item = raw as Record<string, unknown>;
+    if (
+      !counter(item.id) ||
+      item.id === 0 ||
+      seen.has(item.id) ||
+      typeof item.outputTruncated !== "boolean" ||
+      !Array.isArray(item.output) ||
+      item.output.length > 2000 ||
+      !item.output.every((line) => typeof line === "string")
+    )
+      return false;
+    seen.add(item.id);
+    if (item.kind === "shellOutput") continue;
+    if (
+      item.kind !== "command" ||
+      typeof item.command !== "string" ||
+      item.command.length > 65536 ||
+      typeof item.commandTruncated !== "boolean" ||
+      (item.workingDirectory !== null &&
+        typeof item.workingDirectory !== "string") ||
+      (item.durationMs !== undefined && !counter(item.durationMs)) ||
+      (item.exitStatus !== null && !Number.isSafeInteger(item.exitStatus))
+    )
+      return false;
+    if (
+      item.phase !== "completed" &&
+      (index !== items.length - 1 ||
+        (item.phase !== "editing" && item.phase !== "running"))
+    )
+      return false;
+    if (
+      item.cursorOffset !== null &&
+      (item.phase !== "editing" ||
+        !counter(item.cursorOffset) ||
+        item.cursorOffset > Array.from(item.command).length)
+    )
+      return false;
+  }
+  return true;
+}
+
 export function decodeShittyUiSnapshot(value: unknown): ShittyUiSnapshot {
   if (typeof value !== "object" || value === null) {
     throw new SemanticSnapshotDecodeError(
       "semantic snapshot must be an object",
     );
   }
-  const snapshot = value as {
-    version?: unknown;
-    items?: unknown;
-    revision?: unknown;
-    integration?: unknown;
+  const { version, revision, integration, items } = value as Record<
+    string,
+    unknown
+  >;
+  if (version !== UI_SNAPSHOT_VERSION) {
+    throw new SemanticSnapshotDecodeError(
+      "unsupported semantic snapshot version",
+    );
+  }
+  if (
+    !counter(revision) ||
+    (integration !== "pending" &&
+      integration !== "active" &&
+      integration !== "unavailable") ||
+    !validItems(items)
+  ) {
+    throw new SemanticSnapshotDecodeError("invalid semantic snapshot");
+  }
+  return { version, revision, integration, items };
+}
+
+export function historyCursor(snapshot: ShittyUiSnapshot | null) {
+  const items = snapshot?.items;
+  if (!items) return null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === "shellOutput" || item.phase === "completed")
+      return item.id;
+  }
+  return null;
+}
+
+export function mergeSemanticUpdate(
+  previous: ShittyUiSnapshot | null,
+  value: unknown,
+): ShittyUiSnapshot | null {
+  const snapshot = decodeShittyUiSnapshot(value);
+  const retained = (value as { retained?: unknown }).retained;
+  if (previous && snapshot.revision < previous.revision) return null;
+  if (retained === undefined) return snapshot;
+  if (
+    !previous ||
+    !Array.isArray(retained) ||
+    retained.length !== 2 ||
+    retained[1] !== historyCursor(previous)
+  )
+    return null;
+  const start = previous.items.findIndex((item) => item.id === retained[0]);
+  const end = previous.items.findIndex((item) => item.id === retained[1]);
+  if (start < 0 || end < start) return null;
+  const history = previous.items.slice(start, end + 1);
+  const added = new Set(snapshot.items.map((item) => item.id));
+  if (
+    history.length + added.size > 201 ||
+    history.some((item) => added.has(item.id))
+  )
+    return null;
+  return {
+    version: snapshot.version,
+    revision: snapshot.revision,
+    integration: snapshot.integration,
+    items: [...history, ...snapshot.items],
   };
-  if (snapshot.version !== UI_SNAPSHOT_VERSION) {
-    throw new SemanticSnapshotDecodeError(
-      `unsupported semantic snapshot version ${String(snapshot.version)}`,
-    );
-  }
-  if (!Array.isArray(snapshot.items)) {
-    throw new SemanticSnapshotDecodeError(
-      "semantic snapshot items must be an array",
-    );
-  }
-  return snapshot as unknown as ShittyUiSnapshot;
 }
 
 export function isCommandItem(item: FeedItem): item is CommandItem {
@@ -109,17 +208,38 @@ export function runningCommandOwnsTerminal(
 
 const COMPLETION_TRUNCATION_LINE = "… completion list truncated …";
 
-/** Convert semantic completion columns into stable, individually tappable labels. */
-export function completionChoices(lines: string[]): string[] {
+/** Keep a single remote output line from expanding into thousands of controls. */
+export function completionOptions(lines: string[]) {
   const choices = new Set<string>();
+  let truncated = false;
   for (const line of lines) {
-    if (line === COMPLETION_TRUNCATION_LINE) continue;
+    if (line === COMPLETION_TRUNCATION_LINE) {
+      truncated = true;
+      continue;
+    }
     for (const choice of line.split(/\s{2,}/u)) {
       const label = choice.trim();
-      if (label !== "") choices.add(label);
+      if (!label || choices.has(label)) continue;
+      if (choices.size === 256)
+        return { choices: [...choices], truncated: true };
+      if (!isReusableCommand(label)) {
+        truncated = true;
+        continue;
+      }
+      choices.add(label);
     }
   }
-  return [...choices];
+  return { choices: [...choices], truncated };
+}
+
+export function completionChoices(lines: string[]): string[] {
+  return completionOptions(lines).choices;
+}
+
+export function isReusableCommand(command: string) {
+  return (
+    command.length > 0 && command.length <= 65536 && !/\p{Cc}/u.test(command)
+  );
 }
 
 export interface CursorSplit {
@@ -205,6 +325,8 @@ export function planCompletionInsertion(
   const slash = token.lastIndexOf("/");
   const directory = slash < 0 ? "" : token.slice(0, slash + 1);
   const label = candidate.replace(/[@*=>|]$/u, "");
+  if (!isReusableCommand(label) || !isReusableCommand(directory + label))
+    return null;
   const text = Array.from(`${directory}${label}`)
     .map((character) =>
       /^[\p{L}\p{N}._/+-]$/u.test(character) ? character : `\\${character}`,
@@ -218,6 +340,7 @@ export function planCommandReuse(
   editing: CommandItem | null,
   command: string,
 ): CommandReusePlan | null {
-  if (!editing) return null;
+  if (!editing || editing.phase !== "editing" || !isReusableCommand(command))
+    return null;
   return { clearDraft: editing.command !== "", command };
 }

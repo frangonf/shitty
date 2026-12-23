@@ -1,0 +1,54 @@
+/* "inherit" leaves the host palette and terminal font intact, including e-ink. */
+[data-shittyui="dark"] {
+  color-scheme: dark;
+  --color-zinc-100: #f4f4f5;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-500: #94949d;
+  --color-zinc-700: #44444c;
+  --color-zinc-800: #29292f;
+  --color-zinc-900: var(--shittyui-panel, #18181b);
+  --color-zinc-950: var(--shittyui-background, #09090b);
+  --color-amber-300: #fcd34d;
+  --color-amber-400: var(--shittyui-accent, #fbbf24);
+  --color-amber-500: var(--shittyui-accent, #f59e0b);
+  --color-amber-600: #d97706;
+  --color-amber-700: #92400e;
+  --color-amber-800: #854d0e;
+  --color-amber-950: #451a03;
+  --color-emerald-300: #6ee7b7;
+  --color-emerald-950: #022c22;
+  --color-red-300: #fca5a5;
+  --color-red-950: #450a0a;
+}
+
+[data-shittyui="light"] {
+  color-scheme: light;
+  --color-zinc-100: #18181b;
+  --color-zinc-200: #27272a;
+  --color-zinc-300: #34343b;
+  --color-zinc-400: #52525b;
+  --color-zinc-500: #60606a;
+  --color-zinc-700: #b6b6c0;
+  --color-zinc-800: #dcdce2;
+  --color-zinc-900: var(--shittyui-panel, #f4f4f5);
+  --color-zinc-950: var(--shittyui-background, #fff);
+  --color-amber-300: #78350f;
+  --color-amber-400: var(--shittyui-accent, #92400e);
+  --color-amber-500: var(--shittyui-accent, #b45309);
+  --color-amber-600: #b45309;
+  --color-amber-700: #92400e;
+  --color-amber-800: #f59e0b;
+  --color-amber-950: #fef3c7;
+  --color-emerald-300: #065f46;
+  --color-emerald-950: #d1fae5;
+  --color-red-300: #991b1b;
+  --color-red-950: #fee2e2;
+}
+
+[data-shittyui]:is([data-shittyui="dark"], [data-shittyui="light"])
+  .terminal-font {
+  font-family: var(--shittyui-mono, ui-monospace, monospace);
+  font-variant-ligatures: none;
+}

@@ -24,6 +24,7 @@ import javax.crypto.Cipher
 class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
     private val vault = DeviceKeyVault(activity)
     private val servers = ServerVault(activity, vault)
+    private val netbird = DeviceKeyVault(activity, DeviceKeyVault.Purpose.NETBIRD)
     private var cancelPending: (() -> Unit)? = null
 
     // Keys unlocked with device authentication during this app run. The plugin
@@ -115,6 +116,81 @@ class KeyStorePlugin(private val activity: Activity) : Plugin(activity) {
         val id = invoke.getArgs().getString("id")
         forget(id)
         if (!servers.deleteKey(id)) vault.delete(id)
+        invoke.resolve()
+    }
+
+    @Command
+    fun sharePublicKey(invoke: Invoke) = guarded(invoke) {
+        val key = checkNotNull(servers.key(invoke.getArgs().getString("id")))
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, key.getString("publicKey"))
+        }
+        activity.startActivity(Intent.createChooser(send, "Share public key"))
+        invoke.resolve()
+    }
+
+    @Command
+    fun keyGrant(invoke: Invoke) = guarded(invoke) {
+        reply(invoke, JSONObject().put("token", servers.token()))
+    }
+
+    @Command
+    fun generateKey(invoke: Invoke) = guarded(invoke) {
+        val args = invoke.getArgs()
+        check(servers.token() == args.getJSONObject("grant").getString("token"))
+        val key = args.getJSONObject("key")
+        check(servers.keyInfo().none { it.getString("name").equals(key.getString("name"), true) })
+        servers.saveKey(key)
+        reply(invoke, servers.status())
+    }
+
+    @Command
+    fun renameKey(invoke: Invoke) = guarded(invoke) {
+        val args = invoke.getArgs()
+        servers.renameKey(args.getString("id"), args.getString("name"))
+        reply(invoke, servers.status())
+    }
+
+    @Command
+    fun netbirdStatus(invoke: Invoke) = guarded(invoke) {
+        reply(invoke, JSONObject().put("available", netbird.available())
+            .put("saved", netbird.list().isNotEmpty()))
+    }
+
+    @Command
+    fun netbirdSave(invoke: Invoke) = guarded(invoke) {
+        check(cancelPending == null)
+        val identity = invoke.getArgs().getString("identity")
+        require(identity.length in 1..8192)
+        val pending = netbird.beginSave("NetBird", identity, "")
+        authenticate(invoke, "Remember NetBird on this device", null, pending.cipher, { pending.close() }) {
+            pending.finish()
+            invoke.resolve()
+        }
+    }
+
+    @Command
+    fun netbirdUnlock(invoke: Invoke) = guarded(invoke) {
+        check(cancelPending == null)
+        check(!activity.getSystemService(KeyguardManager::class.java).isDeviceLocked)
+        val pending = netbird.beginLoad(netbird.list().single().getString("id"))
+        authenticate(invoke, "Reconnect to NetBird", null, pending.cipher, {}) {
+            val identity = pending.finish()
+            try {
+                // Return only to the native Rust caller. Never cache unlocked NetBird credentials.
+                reply(invoke, JSONObject().put("identity", identity.toString(Charsets.UTF_8)))
+            } finally {
+                identity.fill(0)
+            }
+        }
+    }
+
+    @Command
+    fun netbirdForget(invoke: Invoke) = guarded(invoke) {
+        check(cancelPending == null)
+        check(!activity.getSystemService(KeyguardManager::class.java).isDeviceLocked)
+        netbird.list().forEach { netbird.delete(it.getString("id")) }
         invoke.resolve()
     }
 

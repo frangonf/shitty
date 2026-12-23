@@ -12,7 +12,7 @@ use crate::engine::snapshot::MAX_DIM;
 use crate::ssh::known_hosts::{HostKeyBroker, HostKeyPrompt, KnownHosts};
 use crate::ssh::session::{
     Authentication, ConnectOptions, DeferredAuthentication, SavedKeyUnlock, SessionError,
-    SessionEvent, run_session,
+    SessionEvent, Transport, run_session,
 };
 
 const SESSION_EVENT_CAPACITY: usize = 64;
@@ -24,9 +24,20 @@ const MAX_SCROLL_DELTA: u32 = 10_000;
 
 #[derive(Debug, Clone)]
 struct SessionEntry {
+    transport: Transport,
     terminal: TerminalHandle,
+    connected: Arc<std::sync::OnceLock<super::session::ConnectedHost>>,
     cancel: watch::Sender<bool>,
     host_key_decision: Arc<tokio::sync::Mutex<Option<oneshot::Sender<bool>>>>,
+}
+
+impl SessionEntry {
+    fn check_input(&self, text: &str) -> Result<(), ManagerError> {
+        if self.transport == Transport::Mosh && text.len() > 16 * 1024 {
+            return Err(ManagerError::new("Send at most 16 KiB at a time in Mosh."));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,8 +90,18 @@ impl SessionManager {
 
     pub async fn connect(
         &self,
+        options: ConnectOptions,
+        unlock: Option<SavedKeyUnlock>,
+    ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
+        self.connect_workspace(options, unlock, None, Transport::Ssh)
+            .await
+    }
+    pub(crate) async fn connect_workspace(
+        &self,
         mut options: ConnectOptions,
         unlock: Option<SavedKeyUnlock>,
+        workspace: Option<String>,
+        transport: Transport,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
         let authentication = if matches!(options.authentication, Authentication::SavedKey { .. }) {
@@ -95,15 +116,29 @@ impl SessionManager {
         } else {
             None
         };
-        self.connect_deferred(options, authentication).await
+        self.connect_deferred(options, authentication, workspace, transport)
+            .await
     }
 
     pub(crate) async fn connect_deferred(
         &self,
         options: ConnectOptions,
         authentication: Option<DeferredAuthentication>,
+        workspace: Option<String>,
+        transport: Transport,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
+        if transport == Transport::Mosh && workspace.is_some() {
+            return Err(ManagerError::new("Choose either Mosh or a zmx workspace."));
+        }
+        if workspace
+            .as_deref()
+            .is_some_and(|name| !valid_workspace(name))
+        {
+            return Err(ManagerError::new(
+                "Choose a workspace name of 1–48 letters, digits, hyphens or underscores, starting with a letter or digit.",
+            ));
+        }
         if matches!(options.authentication, Authentication::Deferred) != authentication.is_some() {
             return Err(ManagerError::new("Saved credentials are unavailable."));
         }
@@ -124,10 +159,13 @@ impl SessionManager {
         let (cancel, cancel_receiver) = watch::channel(false);
         let host_key_decision = Arc::new(tokio::sync::Mutex::new(None));
         let session_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let connected = Arc::new(std::sync::OnceLock::new());
         self.sessions.lock().await.insert(
             session_id,
             SessionEntry {
+                transport,
                 terminal: terminal_handle,
+                connected: connected.clone(),
                 cancel,
                 host_key_decision: Arc::clone(&host_key_decision),
             },
@@ -147,8 +185,13 @@ impl SessionManager {
                 broker,
                 session_events,
                 cancel_receiver,
-                integration_token,
-                authentication,
+                super::session::Launch {
+                    transport,
+                    workspace,
+                    token: integration_token,
+                    authentication,
+                    connected,
+                },
             )
             .await;
             prompt_task.abort();
@@ -157,11 +200,35 @@ impl SessionManager {
         Ok((session_id, event_receiver))
     }
 
+    pub(crate) async fn connected(
+        &self,
+        id: u64,
+    ) -> Result<Arc<std::sync::OnceLock<super::session::ConnectedHost>>, String> {
+        let entry = self.entry(id).await.map_err(|_| "Connection ended.")?;
+        if *entry.cancel.borrow() || entry.connected.get().is_none() {
+            return Err("Session unavailable.".into());
+        }
+        Ok(entry.connected)
+    }
+
     pub async fn frame(&self, session_id: u64) -> Result<Vec<u8>, ManagerError> {
         self.entry(session_id)
             .await?
             .terminal
             .frame()
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn ui_update(
+        &self,
+        session_id: u64,
+        after: Option<u64>,
+    ) -> Result<crate::blocks::SemanticUpdate, ManagerError> {
+        self.entry(session_id)
+            .await?
+            .terminal
+            .semantic_update(after)
             .await
             .map_err(Into::into)
     }
@@ -188,24 +255,18 @@ impl SessionManager {
         if text.len() > MAX_TEXT_BYTES {
             return Err(ManagerError::new("text input is too large"));
         }
-        self.entry(session_id)
-            .await?
-            .terminal
-            .text(text)
-            .await
-            .map_err(Into::into)
+        let entry = self.entry(session_id).await?;
+        entry.check_input(&text)?;
+        entry.terminal.text(text).await.map_err(Into::into)
     }
 
     pub async fn paste(&self, session_id: u64, text: String) -> Result<(), ManagerError> {
         if text.len() > MAX_PASTE_BYTES {
             return Err(ManagerError::new("paste is too large"));
         }
-        self.entry(session_id)
-            .await?
-            .terminal
-            .paste(text)
-            .await
-            .map_err(Into::into)
+        let entry = self.entry(session_id).await?;
+        entry.check_input(&text)?;
+        entry.terminal.paste(text).await.map_err(Into::into)
     }
 
     pub async fn reuse_command(
@@ -356,6 +417,66 @@ async fn forward_host_prompts(
             break;
         }
     }
+}
+
+fn valid_workspace(name: &str) -> bool {
+    name.len() <= 48
+        && name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+#[tauri::command]
+pub async fn terminate_workspace(
+    session_id: u64,
+    confirmed_name: String,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    let info = manager.connected(session_id).await?;
+    let host = info.get().ok_or("Connection ended.")?;
+    if !valid_workspace(&confirmed_name) || host.workspace.as_deref() != Some(&confirmed_name) {
+        return Err("Workspace name did not match.".into());
+    }
+    let mut channel = host.channel().await?;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        channel
+            .exec(true, format!("zmx kill {confirmed_name}"))
+            .await
+            .map_err(|_| "Termination request failed.")?;
+        while let Some(message) = channel.wait().await {
+            match message {
+                russh::ChannelMsg::ExitStatus { exit_status: 0 } => return Ok(()),
+                russh::ChannelMsg::ExitStatus { .. }
+                | russh::ChannelMsg::Failure
+                | russh::ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        Err("Termination was not confirmed.".to_owned())
+    })
+    .await
+    .map_err(|_| "Termination timed out.")?
+}
+
+#[test]
+fn workspace_names_are_single_non_option_arguments() {
+    for bad in [
+        "",
+        "--help",
+        "demo;ls",
+        "$(id)",
+        "x y",
+        "a/b",
+        "a\nb",
+        &"x".repeat(49),
+    ] {
+        assert!(!valid_workspace(bad));
+    }
+    assert!(valid_workspace("dev_1-work"));
 }
 
 /// Opaque per-session tag attached to the shell integration's OSC 133

@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
-import type { RefreshBounds } from "./booxRefresh";
-import { splitCommandAtCursor } from "./semanticSnapshot";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { splitCommandAtCursor } from "@shittyui/core";
+import type { RefreshBounds } from "./refreshBounds";
 
 export type ComposerPhase = "idle" | "editing" | "running";
 
@@ -10,6 +10,8 @@ export interface ComposerBarProps {
   cursorOffset: number;
   onFocus: () => void;
   onRun: () => void;
+  onMove?: (delta: number) => void;
+  onHistory?: (direction: "arrowUp" | "arrowDown") => void;
   onStop: () => void;
   onRefreshRegion?: ((region: RefreshBounds) => void) | undefined;
 }
@@ -30,14 +32,40 @@ export function ComposerBar({
   cursorOffset,
   onFocus,
   onRun,
+  onMove,
+  onHistory,
   onStop,
   onRefreshRegion,
 }: ComposerBarProps) {
+  const [expanded, setExpanded] = useState(false);
+  const caret = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const cursor = caret.current;
+    const line = cursor?.parentElement;
+    if (!cursor || !line) return;
+    const reveal = () => {
+      const bounds = line.getBoundingClientRect();
+      const position = cursor.getBoundingClientRect();
+      if (position.bottom > bounds.bottom)
+        line.scrollTop += position.bottom - bounds.bottom;
+      else if (position.top < bounds.top)
+        line.scrollTop -= bounds.top - position.top;
+      if (position.right > bounds.right)
+        line.scrollLeft += position.right - bounds.right;
+      else if (position.left < bounds.left)
+        line.scrollLeft -= bounds.left - position.left;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(line);
+    return () => observer.disconnect();
+  }, [phase, command, cursorOffset, expanded]);
   const composer = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (composer.current)
       onRefreshRegion?.(composer.current.getBoundingClientRect());
-  }, [phase, command, cursorOffset, onRefreshRegion]);
+  }, [phase, command, cursorOffset, expanded, onRefreshRegion]);
 
   if (phase === "running") {
     return (
@@ -89,10 +117,54 @@ export function ComposerBar({
       role="group"
       aria-label="Command composer"
     >
+      {expanded && phase === "editing" && (
+        <div className="mb-1 flex gap-2 text-sm text-zinc-300">
+          <button
+            className="min-h-10 rounded bg-zinc-800 px-3"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onHistory?.("arrowUp")}
+          >
+            Older
+          </button>
+          <button
+            className="min-h-10 rounded bg-zinc-800 px-3"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onHistory?.("arrowDown")}
+          >
+            Newer
+          </button>
+          <button
+            className="min-h-10 rounded bg-zinc-800 px-3"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onMove?.(-1)}
+          >
+            ←
+          </button>
+          <button
+            className="min-h-10 rounded bg-zinc-800 px-3"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onMove?.(1)}
+          >
+            →
+          </button>
+        </div>
+      )}
       <div className="flex items-stretch gap-2">
+        {phase === "editing" && (
+          <button
+            type="button"
+            aria-label="Expand composer"
+            aria-expanded={expanded}
+            className="size-11 rounded-full border border-zinc-700"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "−" : "+"}
+          </button>
+        )}
         <button
           type="button"
-          className={PILL}
+          className={expanded ? PILL + " rounded-lg" : PILL}
           onMouseDown={(event) => event.preventDefault()}
           onClick={onFocus}
           aria-label="Focus the command composer"
@@ -101,14 +173,43 @@ export function ComposerBar({
             ❯
           </span>
           {phase === "editing" ? (
-            <code className="terminal-font min-w-0 flex-1 truncate text-sm text-zinc-100">
-              <span data-composer-before-cursor>{beforeCursor}</span>
+            <code
+              className={
+                "terminal-font min-w-0 flex-1 text-sm text-zinc-100 " +
+                (expanded
+                  ? "max-h-[28vh] overflow-y-auto break-all whitespace-pre-wrap"
+                  : "overflow-hidden whitespace-pre")
+              }
+              onClick={(event) => {
+                if (!expanded || !onMove || !command) return;
+                const point = document.caretPositionFromPoint?.(
+                  event.clientX,
+                  event.clientY,
+                );
+                if (
+                  !point ||
+                  point.offsetNode.nodeType !== Node.TEXT_NODE ||
+                  !event.currentTarget.contains(point.offsetNode)
+                )
+                  return;
+                const range = document.createRange();
+                range.setStart(event.currentTarget, 0);
+                range.setEnd(point.offsetNode, point.offset);
+                const delta =
+                  Array.from(range.toString()).length - cursorOffset;
+                if (delta) onMove(delta);
+              }}
+            >
+              <span data-composer-before-cursor>
+                {expanded ? beforeCursor : beforeCursor.replaceAll("\n", "↵")}
+              </span>
               <span
+                ref={caret}
                 aria-hidden="true"
                 className="inline-block h-[1.05em] w-0.5 translate-y-[0.15em] bg-amber-300 motion-safe:animate-pulse"
               />
               <span className="text-zinc-500">
-                {afterCursor}
+                {expanded ? afterCursor : afterCursor.replaceAll("\n", "↵")}
                 {command === "" ? "type to run…" : ""}
               </span>
             </code>

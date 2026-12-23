@@ -2,7 +2,9 @@
 
 ![shitty app icon](src-tauri/icons/128x128.png)
 
-A hybrid SSH terminal: Rust core, Warp-style blocks, webbish UI
+A mobile SSH terminal with a Rust core and a React frontend.
+See the [review plan](docs/review.md) for the frozen test build, optional
+ShittyUI reader and pending device checks.
 
 > [!WARNING]
 > Full vibe-coded slop with high-level supervision and human QA, made to explore tauri mobile dev, libghostty and vt shenanigans. Provided as-is, not for production, breaking changes, shitty-experiment.
@@ -13,8 +15,9 @@ shitty is a desktop and Android SSH terminal built on pinned
 [libghostty-vt](https://github.com/ghostty-org/ghostty), Ghostty's terminal
 emulation library. The Rust core manages SSH, feeds terminal output to Ghostty,
 tracks the shell lifecycle and encodes input. [React](https://react.dev) renders
-versioned snapshots in either the classic **Terminal** grid or **ShittyUI**, a
-conversation-style workspace for commands and results on supported zsh sessions.
+versioned snapshots in the classic **Terminal** grid. Ordinary SSH starts
+the server's login shell. The conversation view and its zsh integration
+are an experimental build option.
 
 Two projects inform the design. [Warp](https://github.com/warpdotdev/warp) is
 the behavioral reference for command blocks and their lifecycle.
@@ -32,12 +35,20 @@ grid.
 
 You can switch between live SSH sessions and
 [save server profiles on Android or server bookmarks on desktop and Android](docs/ssh-keys.md).
-In **Settings**, choose a **Default view** and set **Appearance** to System,
-Dark or Light. On BOOX hardware, Android debug builds also offer **E-ink**
-with a manual **Refresh display** action. Fast scrolling, regional refresh
-and clean refresh after large redraws are independent experiments that start
-off. Firmware support varies.
-See the [roadmap](docs/roadmap.md) for MVP acceptance and deferred transport work.
+In **Settings**, set **Appearance** to System, Dark or Light. On BOOX
+hardware, Android debug builds also offer **E-ink** with a manual **Refresh
+display** action. Fast scrolling, regional refresh and clean refresh after
+large redraws are independent experiments that start off. Firmware support
+varies.
+
+ShittyUI supports history search, pins and result actions. Android also
+supports generating and installing public keys. You can
+[join NetBird inside the Android app](docs/netbird.md), remember the device
+and select peers by name for SSH and Mosh. Choose a named zmx session for
+remote persistence, enable **Mosh roaming** for network changes during
+a live session, or open **Settings → Pi coding agent** over SSH for a separate
+structured Pi conversation. See the [roadmap](docs/roadmap.md) for remote
+requirements, recovery behavior and pending device acceptance.
 
 ## Run locally
 
@@ -50,6 +61,23 @@ mise run install
 ```
 
 Run `mise run dev` to open the desktop app at the SSH connection screen.
+To explore ShittyUI independently, run `mise run dev:reader` and open
+[the two-reader example](http://127.0.0.1:1422/). It runs from
+[private packages](docs/shittyui-extraction.md) using local sample data.
+
+Use `mise run dev:web` for the SSH client frontend.
+Open [ShittyUI Playground](http://127.0.0.1:1420/playground.html) while
+that server is running to replay a session, inspect events or test missing
+updates. It accepts [local JSON recordings](docs/shitty-ui-protocol.md).
+SSH connections and saved credentials require the desktop or Android app.
+
+To exercise the experimental integration, launch a separate build with
+`VITE_SHITTYUI_PREVIEW=1 mise run dev`. This opts into both the view selector
+and the remote zsh bootstrap. Normal builds leave saved preview preferences
+untouched. In preview builds, tap the current view on narrow screens to switch between
+**Terminal** and **ShittyUI**. The header shows **Terminal** during fallback.
+For multiline input in a running app such as Pi, tap **Shift** then **Enter**
+on the key row.
 
 For Android, run `mise run android:init` once before using an emulator or phone.
 

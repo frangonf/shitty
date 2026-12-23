@@ -20,11 +20,14 @@ describe("terminal settings", () => {
     act(() => {
       root.render(
         <TerminalSettings
+          presentation
           session={{
             host: "example.com",
+            status: "connected",
             mode: "blocks",
             modeDisabled: false,
             onMode,
+            stopRecovery: vi.fn(),
             onDisconnect,
           }}
           defaultView="terminal"

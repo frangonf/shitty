@@ -20,6 +20,7 @@ pub struct VaultStatus {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct VaultKey {
+    public_key: Option<String>,
     id: String,
     name: String,
     fingerprint: String,
@@ -279,7 +280,10 @@ pub async fn server_profile_delete(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Tauri IPC arguments and injected state
 pub async fn session_connect_profile(
+    workspace: Option<String>,
+    transport: Option<crate::ssh::session::Transport>,
     profile_id: String,
     secret: Option<String>,
     grid: ConnectionGrid,
@@ -329,7 +333,12 @@ pub async fn session_connect_profile(
         }
     });
     let (session_id, receiver) = manager
-        .connect_deferred(options, Some(authentication))
+        .connect_deferred(
+            options,
+            Some(authentication),
+            workspace,
+            transport.unwrap_or_default(),
+        )
         .await
         .map_err(|error| error.to_string())?;
     crate::forward_session_events(app, session_id, receiver, events);

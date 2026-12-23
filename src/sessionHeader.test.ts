@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
-
+import { expect, it } from "vitest";
 import { sessionHeaderLabel } from "./sessionHeader";
 
-describe("session header", () => {
-  it("keeps connection identity on one compact line", () => {
-    expect(sessionHeaderLabel("example.com")).toBe("connected · example.com");
-    expect(sessionHeaderLabel(null)).toBe("mobile SSH terminal");
-  });
+it("puts the host first and identifies nonstandard ports", () => {
+  expect(sessionHeaderLabel({ host: "example.com", port: 22 })).toBe(
+    "example.com",
+  );
+  expect(sessionHeaderLabel({ host: "example.com", port: 2222 })).toBe(
+    "example.com:2222",
+  );
+  expect(sessionHeaderLabel({ host: "::1", port: 2222 })).toBe("[::1]:2222");
 });

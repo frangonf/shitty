@@ -1,4 +1,4 @@
-import type { CommandItem, ShittyUiSnapshot } from "./semanticSnapshot";
+import type { CommandItem, ShittyUiSnapshot } from "@shittyui/core";
 import { ROW_DIRTY, type Snapshot } from "./snapshot";
 
 export type RefreshFrame = Pick<

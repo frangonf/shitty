@@ -20,13 +20,17 @@
     "test:tooling": "node --test scripts/*.test.ts",
     "test:web": "vitest run",
     "test:web:watch": "vitest",
-    "typecheck": "tsc -b --pretty false"
+    "typecheck": "tsc -p src/shittyui/core --pretty false && tsc -b --pretty false"
   },
   "engines": {
     "node": ">=26.13.1 <27",
     "pnpm": ">=12.23.0 <13"
   },
   "dependencies": {
+    "@shittyui/core": "workspace:*",
+    "@shittyui/potty": "workspace:*",
+    "@shittyui/react": "workspace:*",
+    "@shittyui/xterm": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -38,9 +42,12 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "@xterm/xterm": "6.0.0",
+    "ajv": "8.20.0",
     "jsdom": "31.3.0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.1.2000",
+    "playwright-core": "1.65.1",
     "prettier": "3.10.3",
     "prettier-plugin-tailwindcss": "0.8.1",
     "tailwindcss": "4.3.5",

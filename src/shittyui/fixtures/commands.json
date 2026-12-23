@@ -1,0 +1,63 @@
+{
+  "version": 2,
+  "revision": 4,
+  "integration": "active",
+  "items": [
+    {
+      "kind": "command",
+      "phase": "completed",
+      "id": 1,
+      "cursorOffset": null,
+      "workingDirectory": "~/projects/world-clock",
+      "commandTruncated": false,
+      "outputTruncated": false,
+      "command": "git status --short",
+      "output": [" M src/clock.ts", " M test/clock.test.ts"],
+      "exitStatus": 0,
+      "durationMs": 42
+    },
+    {
+      "kind": "command",
+      "phase": "completed",
+      "id": 2,
+      "cursorOffset": null,
+      "workingDirectory": "~/projects/world-clock",
+      "commandTruncated": false,
+      "outputTruncated": false,
+      "command": "pnpm test",
+      "output": [
+        "FAIL test/clock.test.ts",
+        "Expected 12:00 UTC, received 13:00 UTC",
+        "1 failed · 36 passed"
+      ],
+      "exitStatus": 1,
+      "durationMs": 1250
+    },
+    {
+      "kind": "command",
+      "phase": "completed",
+      "id": 3,
+      "cursorOffset": null,
+      "workingDirectory": "~/projects/world-clock",
+      "commandTruncated": false,
+      "outputTruncated": false,
+      "command": "git diff -- src/clock.ts",
+      "output": ["- return date.getHours()", "+ return date.getUTCHours()"],
+      "exitStatus": 0,
+      "durationMs": 29
+    },
+    {
+      "kind": "command",
+      "phase": "completed",
+      "id": 4,
+      "cursorOffset": null,
+      "workingDirectory": "~/projects/world-clock",
+      "commandTruncated": false,
+      "outputTruncated": false,
+      "command": "pnpm test",
+      "output": ["PASS test/clock.test.ts", "37 passed"],
+      "exitStatus": 0,
+      "durationMs": 1190
+    }
+  ]
+}

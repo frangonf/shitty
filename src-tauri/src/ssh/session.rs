@@ -11,16 +11,26 @@ use crate::engine::actor::{TerminalActor, TerminalEvent};
 use crate::engine::snapshot::MAX_DIM;
 use crate::ssh::known_hosts::HostKeyBroker;
 
+mod mosh;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Transport {
+    #[default]
+    Ssh,
+    Mosh,
+}
+
 const MAX_HOST_BYTES: usize = 1024;
 const MAX_USERNAME_BYTES: usize = 256;
 const MAX_PASSWORD_BYTES: usize = 64 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 1024 * 1024;
 const MAX_CELL_PIXELS: u32 = 16 * 1024;
 
-// Zsh is the single ShittyUI shell integration for the MVP. Set this to false
-// to restore untouched login-shell startup. The Bash integration remains
-// available in bootstrap/ for a future user-selectable shell policy.
-const LAUNCH_ZSH_FOR_SHITTY_UI: bool = true;
+// Only explicit preview builds may probe or replace the remote login shell.
+fn preview_enabled(value: Option<&str>) -> bool {
+    value == Some("1")
+}
 const ZSH_PROBE_COMMAND: &str = "zsh --version";
 
 #[derive(Zeroize, ZeroizeOnDrop, serde::Deserialize)]
@@ -92,6 +102,7 @@ impl ConnectOptions {
         if self.host.len() > MAX_HOST_BYTES {
             return Err(SessionError::new("host is too long"));
         }
+        crate::netbird::address(&self.host).map_err(SessionError::new)?;
         if self.username.trim().is_empty() {
             return Err(SessionError::new("username is required"));
         }
@@ -165,6 +176,9 @@ pub enum SessionEvent {
     Status {
         status: SessionStatus,
     },
+    MoshRoaming {
+        waiting: bool,
+    },
     FrameReady,
     UiRevision,
     ShittyUiAvailable {
@@ -185,6 +199,7 @@ pub enum SessionEvent {
         path: String,
     },
     ClipboardDenied,
+    LongCommandFinished,
     ExitStatus {
         status: u32,
     },
@@ -210,7 +225,8 @@ impl std::fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
-struct ClientHandler {
+pub(crate) struct ClientHandler {
+    observed: Arc<std::sync::OnceLock<String>>,
     host: String,
     port: u16,
     broker: HostKeyBroker,
@@ -226,11 +242,42 @@ impl client::Handler for ClientHandler {
         let public_key = server_key.public_key();
         let algorithm = public_key.algorithm().to_string();
         let fingerprint = public_key.fingerprint(Default::default()).to_string();
+        let _ = self.observed.set(fingerprint.clone());
         Ok(self
             .broker
             .verify(&self.host, self.port, &algorithm, &fingerprint)
             .await)
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct ConnectedHost {
+    pub peer: crate::netbird::Peer,
+    pub workspace: Option<String>,
+    pub client: std::sync::Weak<client::Handle<ClientHandler>>,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub fingerprint: String,
+    pub password_login: bool,
+}
+
+impl ConnectedHost {
+    pub async fn channel(&self) -> Result<russh::Channel<client::Msg>, String> {
+        let client = self.client.upgrade().ok_or("Connection ended.")?;
+        tokio::time::timeout(Duration::from_secs(12), client.channel_open_session())
+            .await
+            .map_err(|_| "Channel open timed out.")?
+            .map_err(|_| "Could not open a channel.".into())
+    }
+}
+
+pub(crate) struct Launch {
+    pub transport: Transport,
+    pub workspace: Option<String>,
+    pub token: String,
+    pub authentication: Option<DeferredAuthentication>,
+    pub connected: Arc<std::sync::OnceLock<ConnectedHost>>,
 }
 
 pub(crate) async fn run_session(
@@ -239,8 +286,7 @@ pub(crate) async fn run_session(
     broker: HostKeyBroker,
     events: mpsc::Sender<SessionEvent>,
     mut cancel: watch::Receiver<bool>,
-    integration_token: String,
-    authentication: Option<DeferredAuthentication>,
+    launch: Launch,
 ) -> Result<(), SessionError> {
     let result = run_connected(
         &mut options,
@@ -248,8 +294,7 @@ pub(crate) async fn run_session(
         broker,
         &events,
         &mut cancel,
-        &integration_token,
-        authentication,
+        launch,
     )
     .await;
     if let Err(error) = &result {
@@ -274,8 +319,7 @@ async fn run_connected(
     broker: HostKeyBroker,
     events: &mpsc::Sender<SessionEvent>,
     cancel: &mut watch::Receiver<bool>,
-    integration_token: &str,
-    authentication: Option<DeferredAuthentication>,
+    launch: Launch,
 ) -> Result<(), SessionError> {
     options.validate()?;
     send_status(events, SessionStatus::Connecting).await?;
@@ -285,16 +329,17 @@ async fn run_connected(
         nodelay: true,
         ..<_>::default()
     };
+    let observed = Arc::new(std::sync::OnceLock::new());
     let handler = ClientHandler {
+        observed: observed.clone(),
         host: options.host.clone(),
         port: options.port,
         broker,
     };
-    let address = (options.host.as_str(), options.port);
-    let stream = tokio::select! {
+    let (stream, peer) = tokio::select! {
         result = tokio::time::timeout(
             Duration::from_secs(30),
-            tokio::net::TcpStream::connect(address),
+            crate::netbird::connect(&options.host, options.port),
         ) => result
             .map_err(|_| SessionError::new("SSH connection timed out"))?
             .map_err(display_error)?,
@@ -309,7 +354,7 @@ async fn run_connected(
 
     send_status(events, SessionStatus::Authenticating).await?;
     // Resolve device credentials only after the host key has been accepted.
-    if let Some(authentication) = authentication {
+    if let Some(authentication) = launch.authentication {
         options.authentication = tokio::select! {
             result = authentication => result.map_err(SessionError::new)?,
             _ = cancellation(cancel) => return Err(SessionError::new("SSH authentication cancelled")),
@@ -353,12 +398,18 @@ async fn run_connected(
         } => result?,
         _ = cancellation(cancel) => return Err(SessionError::new("SSH authentication cancelled")),
     };
+    let password_login = matches!(options.authentication, Authentication::Password { .. });
     options.authentication.zeroize();
     if !authentication.success() {
         return Err(SessionError::new("SSH authentication failed"));
     }
 
-    let zsh_available = if LAUNCH_ZSH_FOR_SHITTY_UI {
+    if launch.transport == Transport::Mosh {
+        return mosh::run(client, peer, options, terminal, events, cancel).await;
+    }
+
+    let preview = preview_enabled(option_env!("VITE_SHITTYUI_PREVIEW"));
+    let zsh_available = if preview && launch.workspace.is_none() {
         tokio::select! {
             available = remote_has_zsh(&client) => available,
             _ = cancellation(cancel) => return Err(SessionError::new("SSH setup cancelled")),
@@ -366,7 +417,7 @@ async fn run_connected(
     } else {
         false
     };
-    let launch_zsh = should_launch_zsh_for_shitty_ui(LAUNCH_ZSH_FOR_SHITTY_UI, zsh_available);
+    let launch_zsh = should_launch_zsh_for_shitty_ui(preview, zsh_available);
     let mut channel = tokio::select! {
         result = client.channel_open_session() => result.map_err(display_error)?,
         _ = cancellation(cancel) => return Err(SessionError::new("SSH setup cancelled")),
@@ -399,12 +450,31 @@ async fn run_connected(
         .set_env(false, "COLORTERM", "truecolor")
         .await
         .map_err(display_error)?;
-    if launch_zsh {
+    if let Some(name) = &launch.workspace {
         channel
-            .exec(
-                shell_start_wants_reply(),
-                zsh_launch_command(integration_token),
-            )
+            .exec(true, format!("exec zmx attach {name}"))
+            .await
+            .map_err(display_error)?;
+        let started = async {
+            loop {
+                if let Some(accepted) = request_reply(channel.wait().await.as_ref()) {
+                    break accepted;
+                }
+            }
+        };
+        let started = tokio::select! {
+            result = started => result,
+            _ = tokio::time::sleep(Duration::from_secs(15)) => return Err(SessionError::new("Workspace attach timed out")),
+            _ = cancellation(cancel) => return Err(SessionError::new("Attach cancelled")),
+        };
+        if !started {
+            return Err(SessionError::new(
+                "Could not start zmx. Check that zmx is installed and on PATH.",
+            ));
+        }
+    } else if launch_zsh {
+        channel
+            .exec(shell_start_wants_reply(), zsh_launch_command(&launch.token))
             .await
             .map_err(display_error)?;
     } else {
@@ -420,9 +490,24 @@ async fn run_connected(
         },
     )
     .await?;
+    let client = Arc::new(client);
+    let _ = launch.connected.set(ConnectedHost {
+        peer,
+        workspace: launch.workspace.clone(),
+        client: Arc::downgrade(&client),
+        host: options.host.clone(),
+        port: options.port,
+        username: options.username.clone(),
+        fingerprint: observed
+            .get()
+            .cloned()
+            .ok_or_else(|| SessionError::new("Missing verified host key"))?,
+        password_login,
+    });
     send_status(events, SessionStatus::Connected).await?;
 
     let mut exit_status = None;
+    let mut pending = None;
     loop {
         tokio::select! {
             changed = cancel.changed() => {
@@ -430,10 +515,10 @@ async fn run_connected(
                     break;
                 }
             }
-            message = channel.wait() => {
+            message = channel.wait(), if pending.is_none() => {
                 match message {
                     Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        terminal.feed(data).await.map_err(display_error)?;
+                        pending = Some(data);
                     }
                     Some(ChannelMsg::ExitStatus { exit_status: status }) => {
                         exit_status = Some(status);
@@ -443,11 +528,9 @@ async fn run_connected(
                     _ => {}
                 }
             }
-            event = terminal.next_event() => {
-                let Some(event) = event else { break };
+            event = terminal.next_event_or_feed(&mut pending) => {
+                let Some(event) = event.map_err(display_error)? else { continue };
                 match event {
-                    TerminalEvent::FrameReady => send_event(events, SessionEvent::FrameReady).await?,
-                    TerminalEvent::ShittyUiRevision => send_event(events, SessionEvent::UiRevision).await?,
                     TerminalEvent::TransportWrite(bytes) => {
                         channel.data(bytes.as_slice()).await.map_err(display_error)?;
                     }
@@ -459,26 +542,51 @@ async fn run_connected(
                             pixel_height,
                         ).await.map_err(display_error)?;
                     }
-                    TerminalEvent::Bell => send_event(events, SessionEvent::Bell).await?,
-                    TerminalEvent::Title(title) => send_event(events, SessionEvent::Title { title }).await?,
-                    TerminalEvent::WorkingDirectory(path) => {
-                        send_event(events, SessionEvent::WorkingDirectory { path }).await?;
-                    }
-                    TerminalEvent::ClipboardDenied => {
-                        send_event(events, SessionEvent::ClipboardDenied).await?;
-                    }
+                    event => forward_event(events, event).await?,
                 }
             }
         }
     }
 
+    // Report the exit first. Without it the client treats the end as a lost
+    // connection and retries a workspace that cannot start.
     if let Some(status) = exit_status {
         send_event(events, SessionEvent::ExitStatus { status }).await?;
+    }
+    if launch.workspace.is_some() && exit_status == Some(127) {
+        return Err(SessionError::new(
+            "Remote zmx is unavailable. Install it or select ordinary SSH.",
+        ));
     }
     let _ = channel.close().await;
     let _ = client
         .disconnect(Disconnect::ByApplication, "", "English")
         .await;
+    Ok(())
+}
+
+async fn forward_event(
+    events: &mpsc::Sender<SessionEvent>,
+    event: TerminalEvent,
+) -> Result<(), SessionError> {
+    match event {
+        TerminalEvent::FrameReady => send_event(events, SessionEvent::FrameReady).await?,
+        TerminalEvent::ShittyUiRevision => send_event(events, SessionEvent::UiRevision).await?,
+        TerminalEvent::Bell => send_event(events, SessionEvent::Bell).await?,
+        TerminalEvent::Title(title) => send_event(events, SessionEvent::Title { title }).await?,
+        TerminalEvent::WorkingDirectory(path) => {
+            send_event(events, SessionEvent::WorkingDirectory { path }).await?;
+        }
+        TerminalEvent::LongCommandFinished => {
+            send_event(events, SessionEvent::LongCommandFinished).await?;
+        }
+        TerminalEvent::ClipboardDenied => {
+            send_event(events, SessionEvent::ClipboardDenied).await?;
+        }
+        TerminalEvent::TransportWrite(_) | TerminalEvent::WindowChange { .. } => {
+            unreachable!("transport handles I/O")
+        }
+    }
     Ok(())
 }
 
@@ -508,6 +616,15 @@ async fn cancellation(cancel: &mut watch::Receiver<bool>) {
 
 fn display_error(error: impl std::fmt::Display) -> SessionError {
     SessionError::new(error.to_string())
+}
+
+/// Whether the server accepted a channel request, or None to keep waiting.
+/// OpenSSH grows the channel window before it confirms an exec request.
+fn request_reply(message: Option<&ChannelMsg>) -> Option<bool> {
+    match message {
+        Some(ChannelMsg::WindowAdjusted { .. }) => None,
+        message => Some(matches!(message, Some(ChannelMsg::Success))),
+    }
 }
 
 // Some mobile test servers close channels when shell/exec requests ask for a
@@ -577,6 +694,26 @@ mod tests {
         ZSH_PROBE_COMMAND, shell_start_wants_reply, should_launch_zsh_for_shitty_ui,
         zsh_launch_command,
     };
+
+    #[test]
+    fn window_growth_is_not_a_reply_to_a_channel_request() {
+        use super::{ChannelMsg, request_reply};
+        let grown = ChannelMsg::WindowAdjusted {
+            new_size: 2_097_152,
+        };
+        assert_eq!(request_reply(Some(&grown)), None);
+        assert_eq!(request_reply(Some(&ChannelMsg::Success)), Some(true));
+        assert_eq!(request_reply(Some(&ChannelMsg::Failure)), Some(false));
+        assert_eq!(request_reply(None), Some(false));
+    }
+
+    #[test]
+    fn ssh_uses_login_shell_unless_the_preview_is_explicit() {
+        for setting in [None, Some(""), Some("0"), Some("true")] {
+            assert!(!super::preview_enabled(setting));
+        }
+        assert!(super::preview_enabled(Some("1")));
+    }
 
     #[test]
     fn zsh_first_policy_is_guarded_and_independent_of_the_login_shell() {

@@ -21,7 +21,9 @@ interface KeyBarHarness {
   unmount: () => void;
 }
 
-function renderKeyBar(): KeyBarHarness {
+function renderKeyBar(
+  extraKeys: import("./shortcuts").Shortcut[] = [],
+): KeyBarHarness {
   const onKey = vi.fn<(input: KeyInput) => void>();
   const onOpenSettings = vi.fn();
   const host = document.createElement("div");
@@ -32,6 +34,7 @@ function renderKeyBar(): KeyBarHarness {
     const [modifiers, setModifiers] = useState<KeyModifiers>(NO_MODIFIERS);
     return (
       <KeyBar
+        extraKeys={extraKeys}
         modifiers={modifiers}
         onToggleModifier={(modifier) =>
           setModifiers((current) => ({
@@ -129,4 +132,23 @@ describe("terminal key bar", () => {
 
     harness.unmount();
   });
+});
+
+it("sends optional shortcuts as encoded key inputs", () => {
+  const harness = renderKeyBar(["Ctrl+R", "Home"]);
+  harness.mount();
+  const click = (label: string) =>
+    act(() =>
+      [...harness.host.querySelectorAll("button")]
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  click("Ctrl+R");
+  click("Home");
+  expect(harness.onKey.mock.calls[0]?.[0]).toMatchObject({
+    code: { kind: "character", value: "r" },
+    modifiers: { control: true },
+  });
+  expect(harness.onKey.mock.calls[1]?.[0].code).toEqual({ kind: "home" });
+  harness.unmount();
 });

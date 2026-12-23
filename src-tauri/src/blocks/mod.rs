@@ -7,7 +7,7 @@
 //! snapshot on demand, so a block keeps one identity across its lifecycle.
 
 /// Version of the frontend-facing semantic snapshot contract. Bump together
-/// with `src/terminal/semanticSnapshot.ts` on any breaking change.
+/// with `src/shittyui/core/semanticSnapshot.ts` on any breaking change.
 pub const SNAPSHOT_VERSION: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -29,6 +29,9 @@ pub struct CommandBlock {
     pub output: Vec<String>,
     pub working_directory: Option<String>,
     pub exit_status: Option<i32>,
+    /// Elapsed time between command and finish markers observed by this client.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
     pub command_truncated: bool,
     pub output_truncated: bool,
 }
@@ -66,6 +69,27 @@ pub struct ShittyUiSnapshot {
     pub revision: u64,
     pub integration: Integration,
     pub items: Vec<FeedItem>,
+}
+
+/// The optional retained range references immutable items in this session only.
+/// A client without a matching base requests a full snapshot by omitting the cursor.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticUpdate {
+    #[serde(flatten)]
+    pub snapshot: ShittyUiSnapshot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retained: Option<(u64, u64)>,
+}
+
+impl FeedItem {
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        match self {
+            Self::Command(item) => item.id,
+            Self::ShellOutput(item) => item.id,
+        }
+    }
 }
 
 const MAX_ITEMS: usize = 200;

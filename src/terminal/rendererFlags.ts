@@ -26,8 +26,9 @@ export const RENDERER_FLAGS = {
     queryParam: "legacyCursorlessGrid",
     localStorageKey: "shitty:renderer:legacyCursorlessGrid",
   },
-  eInk: {
-    localStorageKey: "shitty:renderer:eInk",
+  legacyLiveLayout: {
+    queryParam: "legacyLiveLayout",
+    localStorageKey: "shitty:renderer:legacyLiveLayout",
   },
   eInkPreview: {
     queryParam: "eInkPreview",
@@ -67,3 +68,7 @@ function flagEnabled(def: FlagDef): boolean {
 export function getRendererFlag(name: RendererFlagName): boolean {
   return flagEnabled(RENDERER_FLAGS[name]);
 }
+
+// Build-time opt-in shared with the Rust SSH launcher. A URL or a saved
+// default view must never change which shell a remote connection starts.
+export const SHITTY_UI_PREVIEW = import.meta.env.VITE_SHITTYUI_PREVIEW === "1";

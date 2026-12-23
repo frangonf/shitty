@@ -25,7 +25,7 @@ import {
   UI_SNAPSHOT_VERSION,
   type CommandItem,
   type ShittyUiSnapshot,
-} from "./semanticSnapshot";
+} from "@shittyui/core";
 import { decodeSnapshot, demoSnapshot, type Snapshot } from "./snapshot";
 
 (
@@ -252,6 +252,7 @@ describe("ShittyUI conversation feed", () => {
   });
 
   afterEach(() => {
+    window.localStorage.removeItem("shitty:renderer:legacyLiveLayout");
     const current = harness;
     harness = null;
     resizeFeed = null;
@@ -301,7 +302,7 @@ describe("ShittyUI conversation feed", () => {
     expect(markup).toContain("git status");
   });
 
-  it("reflows stable Pi output while preserving its mutable cursor region", () => {
+  it("keeps every running row in the same grid, including rows above the cursor", () => {
     renderFeed(
       snapshotWith([
         commandItem({
@@ -326,7 +327,10 @@ describe("ShittyUI conversation feed", () => {
       '[aria-label="Live primary-screen terminal"]',
     );
     expect(live).not.toBeNull();
-    expect(live?.textContent).not.toContain("Pi regular");
+    expect(live?.textContent).toContain("Pi regular");
+    expect(harness!.container.textContent?.match(/Pi regular/g)).toHaveLength(
+      1,
+    );
     expect(live?.textContent).toContain("> draft text");
     expect(live?.textContent).toContain("status: working");
     expect(harness!.container.textContent).toContain("Pi regular");
@@ -379,10 +383,13 @@ describe("ShittyUI conversation feed", () => {
       new DOMRect(0, 40, 320, 20),
     );
     const frame = current.liveVtFrame!;
-    const cursor = frame.model.cursor!;
+    const cursor = frame.fullModel.cursor!;
     current.liveVtFrame = {
       ...frame,
-      model: { ...frame.model, cursor: { ...cursor, col: cursor.col + 1 } },
+      fullModel: {
+        ...frame.fullModel,
+        cursor: { ...cursor, col: cursor.col + 1 },
+      },
     };
     rerender(ui);
     await Promise.resolve();
@@ -395,7 +402,8 @@ describe("ShittyUI conversation feed", () => {
     expect(report).toHaveBeenCalledExactlyOnceWith(bounds);
   });
 
-  it("reflows a cursor-hidden running frame instead of the rigid grid", () => {
+  it("still supports cursorless reflow with the legacy layout enabled", () => {
+    window.localStorage.setItem("shitty:renderer:legacyLiveLayout", "1");
     const snapshot = loadPiSnapshot();
     Object.defineProperty(snapshot, "cursorVisible", { value: false });
     renderFeed(
@@ -427,31 +435,30 @@ describe("ShittyUI conversation feed", () => {
     expect(reflow?.textContent).toContain("tool: tests passed");
   });
 
-  it("keeps the rigid cursorless grid when the legacy flag is set", () => {
+  it("keeps the whole rigid grid by default when the cursor is hidden", () => {
     const snapshot = loadPiSnapshot();
     Object.defineProperty(snapshot, "cursorVisible", { value: false });
-    window.localStorage.setItem("shitty:renderer:legacyCursorlessGrid", "1");
-    try {
-      renderFeed(
-        snapshotWith([
-          commandItem({
-            id: 3,
-            phase: "running",
-            command: "pi --tui-mode regular",
-            output: ["Pi regular", "assistant: ready"],
-          }),
-        ]),
-        snapshot,
-      );
+    renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 3,
+          phase: "running",
+          command: "pi --tui-mode regular",
+          output: ["Pi regular", "assistant: ready"],
+        }),
+      ]),
+      snapshot,
+    );
 
-      expect(
-        harness!.container.querySelector(
-          '[aria-label="Live primary-screen terminal"]',
-        ),
-      ).not.toBeNull();
-    } finally {
-      window.localStorage.removeItem("shitty:renderer:legacyCursorlessGrid");
-    }
+    expect(
+      harness!.container.querySelector(
+        '[aria-label="Live primary-screen terminal"]',
+      ),
+    ).not.toBeNull();
+    expect(harness!.container.querySelector("[data-vt-reflow]")).toBeNull();
+    expect(harness!.container.querySelectorAll("[data-vt-row]")).toHaveLength(
+      snapshot.rows,
+    );
   });
 
   it("fills the feed viewport with the running command card", () => {
@@ -729,6 +736,35 @@ describe("ShittyUI conversation feed", () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it("offers copy-only references and individual logical lines on timed results", () => {
+    const line = "Details https://example.test/a, ./file javascript:alert(1)";
+    const { container, onCopy } = renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 1,
+          phase: "completed",
+          output: [line, "./file"],
+          durationMs: 2100,
+        }),
+      ]),
+    );
+    const button = (name: string) =>
+      [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === name,
+      )!;
+    expect(container.textContent).toContain("2.1 s");
+    click(buttonByLabel("Result actions"));
+    click(button("Lines & links"));
+    click(button("Copy line"));
+    expect(onCopy).toHaveBeenLastCalledWith(line);
+    click(button("https://example.test/a"));
+    expect(onCopy).toHaveBeenLastCalledWith("https://example.test/a");
+    expect(button("javascript:alert(1)")).toBeUndefined();
+    expect(container.querySelector("a")).toBeNull();
+    click(button("./file"));
+    expect(onCopy).toHaveBeenLastCalledWith("./file");
+  });
+
   it("copies command, output and complete result through the deterministic formatters", () => {
     renderFeed(
       snapshotWith([
@@ -742,6 +778,8 @@ describe("ShittyUI conversation feed", () => {
       ]),
     );
 
+    expect(harness!.container.textContent).not.toContain("Copy command");
+    click(buttonByLabel("Result actions"));
     click(
       Array.from(harness!.container.querySelectorAll("button")).find(
         (button) => button.textContent === "Copy command",
@@ -851,6 +889,7 @@ describe("ShittyUI conversation feed", () => {
         ),
       ).toBeNull();
 
+      click(buttonByLabel("Result actions"));
       click(
         Array.from(container.querySelectorAll("button")).find(
           (button) => button.textContent === "Copy command",

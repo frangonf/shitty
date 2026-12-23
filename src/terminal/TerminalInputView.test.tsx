@@ -198,3 +198,31 @@ describe("terminal input view", () => {
     expect(onNewline).toHaveBeenCalledOnce();
   });
 });
+
+it("leaves Enter and navigation to the IME until the candidate is committed", () => {
+  const { textarea, onNewline, onKey, onText } = renderInput();
+  act(() => {
+    textarea.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    textarea.value = "漢";
+    for (const key of ["ArrowDown", "Enter"]) {
+      for (const type of ["keydown", "keyup"]) {
+        const event = new KeyboardEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          isComposing: true,
+          key,
+        });
+        textarea.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+    }
+    textarea.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true, data: "漢" }),
+    );
+  });
+  expect(onText).toHaveBeenCalledExactlyOnceWith("漢");
+  expect(onNewline).not.toHaveBeenCalled();
+  expect(onKey).not.toHaveBeenCalled();
+});

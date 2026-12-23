@@ -6,7 +6,7 @@ import {
   UI_SNAPSHOT_VERSION,
   type CommandItem,
   type ShittyUiSnapshot,
-} from "./semanticSnapshot";
+} from "@shittyui/core";
 
 function frame({
   dirty = 0,

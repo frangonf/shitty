@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  afterPrompt,
   deriveLiveVtModel,
   findLiveSurfaceStartRow,
   populatedLiveRowCount,
@@ -249,4 +250,13 @@ describe("live VT HTML model", () => {
   it("uses the full viewport when the running prompt has scrolled away", () => {
     expect(findLiveSurfaceStartRow({ rows: 4, rowFlags: () => 0 })).toBe(0);
   });
+});
+
+it("shares grouped rows across whole-screen and prompt-cut views", () => {
+  const full = deriveLiveVtModel(loadPiSnapshot(), { fullScreen: true });
+  expect(afterPrompt(full, 0)).toBe(full);
+  const cut = afterPrompt(full, 2);
+  expect(cut.rows[0]).toBe(full.rows[2]);
+  expect(cut.cursor?.row).toBe(full.cursor!.row - 2);
+  expect(afterPrompt(full, 5).cursor).toBeNull();
 });

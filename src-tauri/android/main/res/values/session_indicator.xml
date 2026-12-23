@@ -5,4 +5,7 @@
         <item quantity="one">%d active SSH session</item>
         <item quantity="other">%d active SSH sessions</item>
     </plurals>
+    <string name="session_command_finished">A long command finished</string>
+    <string name="session_agent_finished">A Pi turn finished</string>
+    <string name="session_agent_question">Pi has a question</string>
 </resources>

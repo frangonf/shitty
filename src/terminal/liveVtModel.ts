@@ -106,7 +106,7 @@ function visualCells(snapshot: Snapshot, row: number): VisualCell[] {
   return cells;
 }
 
-function groupedRuns(cells: VisualCell[]): LiveVtRun[] {
+export function groupedRuns(cells: readonly LiveVtRun[]): LiveVtRun[] {
   const runs: LiveVtRun[] = [];
   for (const cell of cells) {
     const previous = runs.at(-1);
@@ -247,5 +247,23 @@ export function deriveLiveVtModel(
     defaultBg: snapshot.defaultBg,
     cellCount: snapshot.cols * rows.length,
     runCount,
+  };
+}
+
+/** Derive the prompt-cut view without regrouping the same decoded cells. */
+export function afterPrompt(full: LiveVtModel, startRow: number): LiveVtModel {
+  if (startRow === 0) return full;
+  const rows = full.rows.slice(startRow);
+  const cursor =
+    full.cursor && full.cursor.row >= startRow
+      ? { ...full.cursor, row: full.cursor.row - startRow }
+      : null;
+  return {
+    ...full,
+    startRow,
+    rows,
+    cursor,
+    cellCount: full.cols * rows.length,
+    runCount: rows.reduce((n, row) => n + row.runs.length, 0),
   };
 }

@@ -1,4 +1,10 @@
-import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { SHITTY_UI_PREVIEW } from "./terminal/rendererFlags";
+import { NetBird } from "./NetBird";
+import { demoTerminal, tauriTerminal } from "./tauriTerminal";
+import { copyTextToClipboard } from "./terminal/clipboard";
+import { ShittyUiPreview } from "./ShittyUiPreview";
+import { makeKeyInput } from "./terminal/terminalInput";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import shittyLogo from "../src-tauri/icons/128x128.png";
 import {
   useCallback,
@@ -13,44 +19,33 @@ import {
   type SetStateAction,
 } from "react";
 
+import { Agent } from "./Agent";
+import { useAgents } from "./useAgents";
 import { sessionHeaderLabel } from "./sessionHeader";
-import {
-  initialSessionState,
-  reduceSessionEvent,
-  type HostKeyPrompt,
-  type SessionEvent,
-  type SessionUiState,
-} from "./sessionState";
-import {
-  ConversationFeed,
-  type ConversationFeedHandle,
-} from "./terminal/ConversationFeed";
+import { initialSessionState, type HostKeyPrompt } from "./sessionState";
+import { ConversationFeed } from "./terminal/ConversationFeed";
 import { ComposerBar } from "./terminal/ComposerBar";
-import { copyTextToClipboard } from "./terminal/clipboard";
+import { loadShortcuts, shortcutStorageKey } from "./terminal/shortcuts";
 import { KeyBar } from "./terminal/KeyBar";
-import type { LiveVtFrame } from "./terminal/LiveVtSurface";
-import { deriveLiveVtModel } from "./terminal/liveVtModel";
-import { RendererMetrics, skippedFrameCount } from "./terminal/renderMetrics";
 import { getRendererFlag, RENDERER_FLAGS } from "./terminal/rendererFlags";
 import {
-  parseAppearance,
+  applyTheme,
+  loadAppearance,
   readSystemLightTheme,
   resolveTheme,
+  saveAppearance,
   subscribeToSystemTheme,
   type AppearancePreference,
   type TerminalTheme,
 } from "./terminal/appearance";
 import { useBooxRefresh, useCleanDisplayRefresh } from "./terminal/booxRefresh";
-import { newlineInputForShittyUi } from "./terminal/shittyUiInput";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
 import {
   TerminalSettings,
   type BooxRefreshSettings,
 } from "./terminal/TerminalSettings";
-import {
-  TerminalInput,
-  type TerminalInputHandle,
-} from "./terminal/TerminalInputView";
+import { TerminalInput } from "./terminal/TerminalInputView";
+import { useTerminalSnapshots } from "./terminal/useTerminalSnapshots";
 import { TerminalView } from "./terminal/TerminalView";
 import {
   detectLayoutOrientation,
@@ -67,49 +62,29 @@ import {
   readImeVisibility,
   subscribeToImeVisibility,
 } from "./terminal/keyRowVisibility";
-import type { KeyInput, MouseInput } from "./terminal/terminalInput";
+import { useTerminalActions } from "./terminal/useTerminalActions";
 import {
   DEFAULT_VIEW_STORAGE_KEY,
   modeAfterHeaderSwipe,
   parseDefaultView,
-  presentedTerminalViewMode,
   presentsShittyUiFeed,
-  shouldRevealLiveFeedForInput,
   type TerminalViewMode,
 } from "./terminal/terminalViewMode";
 import { resolveTerminalViewport } from "./terminal/viewportLayout";
 import {
-  decodeShittyUiSnapshot,
   isCommandItem,
-  liveEditingItem,
-  planCommandReuse,
-  planCompletionInsertion,
+  liveSurface,
   runningCommandOwnsTerminal,
   type CommandItem,
   type ShittyUiSnapshot,
-} from "./terminal/semanticSnapshot";
-import { splitModifiedText } from "./terminal/inputModifiers";
+} from "@shittyui/core";
 import {
-  makeCharacterInput,
-  makeKeyInput,
-  NO_MODIFIERS,
-  type KeyModifiers,
-} from "./terminal/terminalInput";
-import {
-  decodeSnapshot,
-  demoSnapshot,
-  type Snapshot,
-} from "./terminal/snapshot";
-
-import { SavedServers, type SavedServer } from "./SavedServers";
-import {
-  DEFAULT_GRID,
-  type GridDimensions,
-  type ConnectOptions,
-} from "./connection";
-
-type ConnectionRequest =
-  ConnectOptions | { profile: SavedServer; secret: string | null };
+  useSessionNavigation,
+  type ConnectionRequest,
+  type LiveSession,
+} from "./useSessionNavigation";
+import { SavedServers } from "./SavedServers";
+import { DEFAULT_GRID, type GridDimensions } from "./connection";
 
 /**
  * If integrated zsh launches but never confirms a first prompt, fall back to
@@ -146,29 +121,7 @@ function activeComposerItem(
   return null;
 }
 
-interface LiveSession {
-  id: number;
-  host: string;
-  port: number;
-  username: string;
-  startedAt: number;
-  state: SessionUiState;
-  viewMode: TerminalViewMode;
-}
-
-interface SessionNavigation {
-  screen: "connect" | "sessions" | number;
-  sessions: LiveSession[];
-  error: string | null;
-}
-
 function App() {
-  const [navigation, setNavigation] = useState<SessionNavigation>({
-    screen: "connect",
-    sessions: [],
-    error: null,
-  });
-  const [connecting, setConnecting] = useState(false);
   const [booxFastScroll, setBooxFastScroll] = useState(() =>
     getRendererFlag("booxFastScroll"),
   );
@@ -198,9 +151,7 @@ function App() {
   }, [booxFastScroll, booxRegionalRefresh, booxCleanRefresh]);
   const [appearance, setAppearance] = useState(() => {
     try {
-      return parseAppearance(
-        window.localStorage.getItem(RENDERER_FLAGS.eInk.localStorageKey),
-      );
+      return loadAppearance(window.localStorage);
     } catch {
       return "system";
     }
@@ -210,26 +161,16 @@ function App() {
     readSystemLightTheme,
   );
   const theme = resolveTheme(appearance, systemLight);
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.toggleAttribute("data-eink", theme === "eink");
-    root.toggleAttribute("data-light", theme === "light");
-    return () => {
-      root.removeAttribute("data-eink");
-      root.removeAttribute("data-light");
-    };
-  }, [theme]);
+  useLayoutEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
     try {
-      window.localStorage.setItem(
-        RENDERER_FLAGS.eInk.localStorageKey,
-        appearance === "eink" ? "1" : appearance,
-      );
+      saveAppearance(window.localStorage, appearance);
     } catch {
       // Keep the preference usable for this app run if storage is denied.
     }
   }, [appearance]);
-  const [defaultView, setDefaultView] = useState(() => {
+  const [defaultView, setDefaultView] = useState<TerminalViewMode>(() => {
+    if (!SHITTY_UI_PREVIEW) return "terminal";
     try {
       return parseDefaultView(
         window.localStorage.getItem(DEFAULT_VIEW_STORAGE_KEY),
@@ -239,153 +180,53 @@ function App() {
     }
   });
   useEffect(() => {
+    if (!SHITTY_UI_PREVIEW) return;
     try {
       window.localStorage.setItem(DEFAULT_VIEW_STORAGE_KEY, defaultView);
     } catch {
       // Keep the preference usable for this app run if storage is denied.
     }
   }, [defaultView]);
+  const agents = useAgents();
+  const {
+    screen,
+    sessions,
+    error,
+    current,
+    retry,
+    cancelRetry,
+    connecting,
+    hasActiveSession,
+    openSessions,
+    navigate,
+    updateSession,
+    connect,
+    disconnect,
+    stopRecovery,
+    minimize,
+  } = useSessionNavigation(defaultView, agents.forget);
   const checkedStartupVault = useRef(false);
   const takeStartupUnlock = useCallback(() => {
     if (checkedStartupVault.current) return false;
     checkedStartupVault.current = true;
     return true;
   }, []);
-  const connectionAttempt = useRef<{ openOnConnect: boolean } | null>(null);
-  const { screen, sessions, error } = navigation;
-  const current = sessions.find((session) => session.id === screen) ?? null;
-  const hasActiveSession =
-    isTauri() &&
-    sessions.some((session) => session.state.status === "connected");
-
-  const navigate = useCallback((screen: SessionNavigation["screen"]): void => {
-    if (connectionAttempt.current)
-      connectionAttempt.current.openOnConnect = false;
-    setNavigation((state) => ({ ...state, screen, error: null }));
-  }, []);
-  const openSessions = useCallback(() => navigate("sessions"), [navigate]);
-  const minimize = (): void => {
-    void invoke("session_minimize").catch((error) =>
-      setNavigation((state) => ({ ...state, error: String(error) })),
-    );
-  };
-
-  const updateSession = (
-    id: number,
-    update: (session: LiveSession) => LiveSession,
-  ): void => {
-    setNavigation((state) => ({
-      ...state,
-      sessions: state.sessions.map((session) =>
-        session.id === id ? update(session) : session,
-      ),
-    }));
-  };
-
-  const connect = async (
-    request: ConnectionRequest,
-    grid: GridDimensions,
-  ): Promise<void> => {
-    if (connectionAttempt.current) return;
-    const attempt = { openOnConnect: true };
-    connectionAttempt.current = attempt;
-    setConnecting(true);
-    setNavigation((state) => ({ ...state, error: null }));
-    const startedAt = performance.now();
-    let id: number | null = null;
-    let initialState: SessionUiState = {
-      ...initialSessionState,
-      status: "connecting",
-    };
-    const events = new Channel<SessionEvent>();
-    events.onmessage = (event) => {
-      const sessionId = id;
-      if (sessionId === null) {
-        initialState = reduceSessionEvent(initialState, event);
-        return;
-      }
-      if (event.type === "status" && event.status === "disconnected") {
-        setNavigation((state) => {
-          const ended = state.sessions.find(
-            (session) => session.id === sessionId,
-          );
-          const remaining = state.sessions.filter(
-            (session) => session.id !== sessionId,
-          );
-          return {
-            ...state,
-            sessions: remaining,
-            screen:
-              state.screen === sessionId
-                ? remaining.length
-                  ? "sessions"
-                  : "connect"
-                : state.screen,
-            error:
-              state.screen === sessionId || state.screen === "sessions"
-                ? (ended?.state.error ?? state.error)
-                : state.error,
-          };
-        });
-        return;
-      }
-      updateSession(sessionId, (session) => ({
-        ...session,
-        state: reduceSessionEvent(session.state, event),
-      }));
-    };
-    try {
-      const destination = "profile" in request ? request.profile : request;
-      const sessionId =
-        "profile" in request
-          ? await invoke<number>("session_connect_profile", {
-              profileId: request.profile.id,
-              secret: request.secret,
-              grid,
-              events,
-            })
-          : await invoke<number>("session_connect", {
-              options: { ...request, ...grid },
-              events,
-            });
-      if (initialState.status === "disconnected") {
-        setNavigation((state) => ({ ...state, error: initialState.error }));
-        return;
-      }
-      const session: LiveSession = {
-        id: sessionId,
-        host: destination.host,
-        port: destination.port,
-        username: destination.username,
-        state: initialState,
-        startedAt,
-        viewMode: defaultView,
-      };
-      id = sessionId;
-      const openOnConnect = attempt.openOnConnect;
-      setNavigation((state) => ({
-        ...state,
-        sessions: [...state.sessions, session],
-        screen: openOnConnect ? sessionId : state.screen,
-      }));
-    } catch (error) {
-      setNavigation((state) => ({ ...state, error: String(error) }));
-    } finally {
-      connectionAttempt.current = null;
-      setConnecting(false);
-    }
-  };
-
-  const disconnect = (sessionId: number): void => {
-    void invoke("session_disconnect", { sessionId }).catch((error) =>
-      setNavigation((state) => ({ ...state, error: String(error) })),
-    );
-  };
-
   useEffect(() => {
     if (screen === "sessions") document.title = "Sessions — shitty";
   }, [screen]);
 
+  if (retry)
+    return (
+      <main className="fixed inset-0 grid place-content-center gap-4 bg-zinc-950 p-4 text-zinc-100">
+        <p role="status">Reconnecting to {retry.workspace}…</p>
+        <button
+          className="min-h-11 rounded border border-zinc-700"
+          onClick={cancelRetry}
+        >
+          Cancel reconnect
+        </button>
+      </main>
+    );
   if (screen === "sessions") {
     const entries = sessions.map((session) => {
       const address = `${session.username}@${session.host}${session.port === 22 ? "" : `:${session.port}`}`;
@@ -426,6 +267,7 @@ function App() {
               );
               const number = repeatedLabel ? `Session ${session.id}` : null;
               const accessibleName = number ? `${label} · ${number}` : label;
+              const pi = agents.states.get(session.id);
               const detailsId = `session-details-${session.id}`;
               const status = session.state.hostKeyPrompt
                 ? "Verify host key"
@@ -449,15 +291,32 @@ function App() {
                       {number ? `${number} · ` : ""}
                       {session.state.title ? `${address} · ` : ""}
                       {status}
+                      {session.transport === "mosh" &&
+                        (session.state.moshWaiting
+                          ? " · Mosh waiting"
+                          : " · Mosh")}
+                      {session.workspace ? " · " + session.workspace : ""}
+                      {session.unread ? " · New output" : ""}
                     </span>
                   </button>
+                  {pi && (
+                    <button
+                      className="min-h-11 rounded border border-amber-700 px-2 text-xs text-amber-400"
+                      onClick={() => {
+                        navigate(session.id);
+                        agents.show(session.id);
+                      }}
+                    >
+                      Pi · {pi.questions.length ? "Answer" : pi.phase}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    aria-label={`Disconnect ${accessibleName}`}
+                    aria-label={`${session.workspace ? "Detach" : "Disconnect"} ${accessibleName}`}
                     className="min-h-11 shrink-0 rounded border border-zinc-700 px-2 text-xs text-zinc-300 active:bg-zinc-800"
                     onClick={() => disconnect(session.id)}
                   >
-                    Disconnect
+                    {session.workspace ? "Detach" : "Disconnect"}
                   </button>
                 </li>
               );
@@ -468,10 +327,23 @@ function App() {
     );
   }
 
+  if (current && agents.view === current.id)
+    return (
+      <Agent
+        key={current.id}
+        sessionId={current.id}
+        destination={current.username + "@" + sessionHeaderLabel(current)}
+        agents={agents}
+      />
+    );
   return (
     <TerminalWorkspace
       key={current?.id ?? "connect"}
       liveSession={current}
+      agent={current ? agents.states.get(current.id) : undefined}
+      openAgent={(directory) => {
+        if (current) void agents.open(current.id, directory);
+      }}
       error={error}
       connecting={connecting}
       defaultView={defaultView}
@@ -492,6 +364,7 @@ function App() {
       onOpenSessions={sessions.length || connecting ? openSessions : undefined}
       onMinimize={hasActiveSession ? minimize : undefined}
       onDisconnect={disconnect}
+      stopRecovery={stopRecovery}
       onViewMode={(mode) => {
         if (current)
           updateSession(current.id, (session) => ({
@@ -527,6 +400,8 @@ function SessionMinimizeButton({ onMinimize }: { onMinimize: () => void }) {
 }
 
 interface TerminalWorkspaceProps {
+  agent: import("./agentState").AgentState | undefined;
+  openAgent: (directory: string) => void;
   liveSession: LiveSession | null;
   error: string | null;
   connecting: boolean;
@@ -544,12 +419,15 @@ interface TerminalWorkspaceProps {
   onOpenSessions: (() => void) | undefined;
   onMinimize: (() => void) | undefined;
   onDisconnect: (sessionId: number) => void;
+  stopRecovery: (sessionId: number) => () => void;
   onViewMode: Dispatch<SetStateAction<TerminalViewMode>>;
   onHostKeyDecision: (prompt: HostKeyPrompt) => void;
 }
 
 function TerminalWorkspace({
   liveSession,
+  agent,
+  openAgent,
   error,
   connecting,
   defaultView,
@@ -563,17 +441,32 @@ function TerminalWorkspace({
   onOpenSessions,
   onMinimize,
   onDisconnect,
+  stopRecovery,
   onViewMode: setViewMode,
   onHostKeyDecision,
 }: TerminalWorkspaceProps) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [liveVtFrame, setLiveVtFrame] = useState<LiveVtFrame | null>(null);
-  const [uiSnapshot, setUiSnapshot] = useState<ShittyUiSnapshot | null>(null);
   const viewMode = liveSession?.viewMode ?? defaultView;
-  const connectedHost = liveSession?.host ?? null;
+  const legacyLiveLayout = useMemo(
+    () => getRendererFlag("legacyLiveLayout"),
+    [],
+  );
+
   const sessionId = liveSession?.id ?? null;
-  const startedAt = liveSession?.startedAt;
+  const [preview, setPreview] = useState(false);
+  const connectedAt = liveSession?.connectedAt;
   const session = liveSession?.state ?? initialSessionState;
+  const withFeed =
+    SHITTY_UI_PREVIEW &&
+    session.shittyUiAvailable !== false &&
+    liveSession?.transport !== "mosh";
+  const host = useMemo(
+    () =>
+      sessionId === null ? demoTerminal : tauriTerminal(sessionId, withFeed),
+    [sessionId, withFeed],
+  );
+  const [workspace, setWorkspace] = useState("");
+  const [mosh, setMosh] = useState(false);
+  const target = mosh ? { transport: "mosh" as const } : { workspace };
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [displayRefreshAvailable, setDisplayRefreshAvailable] = useState(false);
   const eInkPreview = useMemo(() => getRendererFlag("eInkPreview"), []);
@@ -585,6 +478,7 @@ function TerminalWorkspace({
   );
   const [headerVisibility, setHeaderVisibility] =
     useState<HeaderVisibilityPreferences>(loadStoredHeaderVisibility);
+  const [extraKeys, setExtraKeys] = useState(loadShortcuts);
   const [keyRowVisibility, setKeyRowVisibility] = useState(() => {
     try {
       return parseKeyRowVisibility(
@@ -598,13 +492,11 @@ function TerminalWorkspace({
     subscribeToImeVisibility,
     readImeVisibility,
   );
-  const activeWorkspace = useRef(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const connectError = actionError ?? session.error ?? error;
   const [toast, setToast] = useState<string | null>(null);
   const seenBell = useRef(session.bellCount);
   const seenClipboardDenial = useRef(session.clipboardDeniedCount);
-  const [keyModifiers, setKeyModifiers] = useState<KeyModifiers>(NO_MODIFIERS);
   const [viewport, setViewport] = useState(() =>
     isTauri()
       ? null
@@ -615,62 +507,101 @@ function TerminalWorkspace({
     useState<GridDimensions>(DEFAULT_GRID);
   const pendingResize = useRef<GridDimensions | null>(null);
   const resizeInFlight = useRef(false);
-  const terminalInput = useRef<TerminalInputHandle | null>(null);
-  const feed = useRef<ConversationFeedHandle | null>(null);
-  const uiSnapshotRef = useRef<ShittyUiSnapshot | null>(null);
   const headerSwipe = useRef<{
     pointerId: number;
     x: number;
     y: number;
   } | null>(null);
-  const wantedFrame = useRef(0);
-  const pulledFrame = useRef(0);
-  const framePulling = useRef(false);
-  const wantedUiRevision = useRef(0);
-  const pulledUiRevision = useRef(0);
-  const uiPulling = useRef(false);
-  const [rendererMetrics] = useState(() => new RendererMetrics());
-  const connected = sessionId !== null;
+  const {
+    feedFailed,
+    snapshot,
+    uiSnapshot,
+    uiSnapshotRef,
+    rendererMetrics,
+    liveVtFrame,
+  } = useTerminalSnapshots(
+    host,
+    session,
+    viewMode === "blocks" && !!host.readFeed,
+    setActionError,
+  );
+  const hasSession = sessionId !== null;
+  const connected = session.status === "connected";
+  const inputReady =
+    connected &&
+    !!host.controls &&
+    !session.hostKeyPrompt &&
+    !session.moshWaiting;
   const alternateScreen = snapshot?.altScreen === true;
   const selectedHeaderVisible = isHeaderVisible(
     layoutOrientation,
     headerVisibility,
   );
   const showTopBar = shouldShowTopBar(
-    connected,
+    hasSession,
     layoutOrientation,
     headerVisibility,
   );
   const showKeyRow =
-    connected &&
+    inputReady &&
     (keyRowVisibility === "always" ||
       (keyRowVisibility === "with-keyboard" && imeVisible));
-  const presentedViewMode = presentedTerminalViewMode(
-    viewMode,
-    alternateScreen,
-  );
-
   const integrationActive = uiSnapshot?.integration === "active";
   useEffect(() => {
-    if (startedAt === undefined || integrationActive) return;
+    if (!withFeed || connectedAt == null || integrationActive) return;
     const timer = window.setTimeout(
       () => setIntegrationWaitElapsed(true),
       Math.max(
         0,
-        startedAt + SHITTY_UI_INTEGRATION_TIMEOUT_MS - performance.now(),
+        connectedAt + SHITTY_UI_INTEGRATION_TIMEOUT_MS - performance.now(),
       ),
     );
     return () => window.clearTimeout(timer);
-  }, [integrationActive, startedAt]);
+  }, [integrationActive, connectedAt, withFeed]);
   const integrationTimedOut = !integrationActive && integrationWaitElapsed;
 
-  const feedPresented = presentsShittyUiFeed(
-    viewMode,
+  const feedAvailable = presentsShittyUiFeed(
+    "blocks",
     alternateScreen,
-    session.shittyUiAvailable,
+    !!host.readFeed && !feedFailed && uiSnapshot?.integration !== "unavailable",
     integrationTimedOut,
   );
-  const appendOnlyInput = runningCommandOwnsTerminal(uiSnapshot);
+  const surface = liveSurface(feedAvailable ? uiSnapshot : null, snapshot);
+  const modeDisabled =
+    !SHITTY_UI_PREVIEW || (!feedAvailable && (legacyLiveLayout || !snapshot));
+  const showingShittyUi = viewMode === "blocks" && !modeDisabled;
+  const feedPresented =
+    showingShittyUi &&
+    feedAvailable &&
+    (legacyLiveLayout || surface !== "grid");
+  const htmlScreen = showingShittyUi && !feedPresented;
+  const presentedViewMode = showingShittyUi ? "blocks" : "terminal";
+  const appendOnlyInput = htmlScreen || runningCommandOwnsTerminal(uiSnapshot);
+  const {
+    terminalInput,
+    feed,
+    keyModifiers,
+    sendKey,
+    sendBarKey,
+    sendInputNewline,
+    submitCommand,
+    moveCursor,
+    stopCommand,
+    toggleKeyModifier,
+    clearKeyModifiers,
+    sendText,
+    sendPaste,
+    reuseCommand,
+    insertCompletion,
+    sendMouse,
+    scrollTerminal,
+    scrollTerminalToBottom,
+  } = useTerminalActions(
+    inputReady && host.controls ? host.controls : null,
+    feedPresented,
+    uiSnapshotRef,
+    setActionError,
+  );
   const composerItem = activeComposerItem(uiSnapshot);
   const composerPhase =
     composerItem === null
@@ -679,6 +610,7 @@ function TerminalWorkspace({
         ? "running"
         : "editing";
 
+  const activeWorkspace = useRef(true);
   useEffect(() => {
     activeWorkspace.current = true;
     return () => {
@@ -699,17 +631,19 @@ function TerminalWorkspace({
   useEffect(() => {
     // Resolve at startup so the Appearance label is already correct when the
     // settings sheet opens.
-    if (!isTauri()) return;
+    // Support cannot disappear while the app runs, so a later failed query must
+    // not hide the controls. Ask again on reopening only while it is unknown.
+    if (!isTauri() || displayRefreshAvailable) return;
     let active = true;
     void invoke<boolean>("display_refresh_available")
       .catch(() => false)
       .then((available) => {
-        if (active) setDisplayRefreshAvailable(available === true);
+        if (active && available === true) setDisplayRefreshAvailable(true);
       });
     return () => {
       active = false;
     };
-  }, [settingsOpen, fastScroll, regional, clean]);
+  }, [settingsOpen, displayRefreshAvailable]);
 
   useEffect(() => {
     const onBack = (event: Event): void => {
@@ -769,6 +703,7 @@ function TerminalWorkspace({
 
   useEffect(() => {
     try {
+      window.localStorage.setItem(shortcutStorageKey, extraKeys.join(","));
       window.localStorage.setItem(
         KEY_ROW_VISIBILITY_STORAGE_KEY,
         keyRowVisibility,
@@ -776,14 +711,14 @@ function TerminalWorkspace({
     } catch {
       // A denied WebView store must not block the terminal.
     }
-  }, [keyRowVisibility]);
+  }, [keyRowVisibility, extraKeys]);
 
   useEffect(() => {
     if (keyRowVisibility !== "with-keyboard") return;
     return subscribeToImeVisibility(() => {
-      if (!readImeVisibility()) setKeyModifiers(NO_MODIFIERS);
+      if (!readImeVisibility()) clearKeyModifiers();
     });
-  }, [keyRowVisibility]);
+  }, [keyRowVisibility, clearKeyModifiers]);
 
   useEffect(() => {
     document.getElementById("splash")?.remove();
@@ -818,141 +753,18 @@ function TerminalWorkspace({
     };
   }, []);
 
-  const decodeTerminalFrame = useCallback(
-    (bytes: ArrayBuffer): { snapshot: Snapshot; liveFrame: LiveVtFrame } => {
-      const decoded = rendererMetrics.measure("decode", () =>
-        decodeSnapshot(bytes),
-      );
-      const model = rendererMetrics.measure("derive", () =>
-        deriveLiveVtModel(decoded),
-      );
-      const fullModel = rendererMetrics.measure("derive", () =>
-        deriveLiveVtModel(decoded, { fullScreen: true }),
-      );
-      return {
-        snapshot: decoded,
-        liveFrame: { model, fullModel, readyAt: performance.now() },
-      };
-    },
-    [rendererMetrics],
-  );
-
-  useEffect(() => {
-    if (sessionId !== null) return;
-    let active = true;
-    void invoke<ArrayBuffer>("demo_snapshot")
-      .then((bytes) => {
-        if (active) {
-          const decoded = decodeTerminalFrame(bytes);
-          setSnapshot(decoded.snapshot);
-          setLiveVtFrame(decoded.liveFrame);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          const decoded = demoSnapshot();
-          const model = rendererMetrics.measure("derive", () =>
-            deriveLiveVtModel(decoded),
-          );
-          setSnapshot(decoded);
-          setLiveVtFrame({
-            model,
-            fullModel: rendererMetrics.measure("derive", () =>
-              deriveLiveVtModel(decoded, { fullScreen: true }),
-            ),
-            readyAt: performance.now(),
-          });
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [decodeTerminalFrame, rendererMetrics, sessionId]);
-
-  useEffect(() => {
-    wantedFrame.current = session.frameRevision;
-    if (sessionId === null || framePulling.current) return;
-    requestAnimationFrame(() => {
-      if (!activeWorkspace.current || framePulling.current) return;
-      framePulling.current = true;
-      const pull = async (): Promise<void> => {
-        do {
-          const revision = wantedFrame.current;
-          try {
-            const bytes = await invoke<ArrayBuffer>("session_frame", {
-              sessionId,
-            });
-            if (!activeWorkspace.current) return;
-            const skipped = skippedFrameCount(pulledFrame.current, revision);
-            if (skipped > 0) rendererMetrics.frameSkipped(skipped);
-            const decoded = decodeTerminalFrame(bytes);
-            rendererMetrics.frameReceived(decoded.snapshot.sequence);
-            setSnapshot(decoded.snapshot);
-            setLiveVtFrame(decoded.liveFrame);
-            pulledFrame.current = revision;
-          } catch (error) {
-            if (activeWorkspace.current) {
-              setActionError(String(error));
-            }
-            return;
-          }
-        } while (
-          pulledFrame.current < wantedFrame.current &&
-          activeWorkspace.current
-        );
-      };
-      void pull().finally(() => {
-        framePulling.current = false;
-      });
-    });
-  }, [decodeTerminalFrame, rendererMetrics, session.frameRevision, sessionId]);
-
-  useEffect(() => {
-    wantedUiRevision.current = session.uiRevision;
-    if (sessionId === null || uiPulling.current) return;
-    requestAnimationFrame(() => {
-      if (!activeWorkspace.current || uiPulling.current) return;
-      uiPulling.current = true;
-      const pull = async (): Promise<void> => {
-        do {
-          const revision = wantedUiRevision.current;
-          try {
-            const value = await invoke<unknown>("session_ui_snapshot", {
-              sessionId,
-            });
-            if (!activeWorkspace.current) return;
-            const decoded = decodeShittyUiSnapshot(value);
-            uiSnapshotRef.current = decoded;
-            setUiSnapshot(decoded);
-            pulledUiRevision.current = revision;
-          } catch (error) {
-            if (activeWorkspace.current) {
-              setActionError(String(error));
-            }
-            return;
-          }
-        } while (
-          pulledUiRevision.current < wantedUiRevision.current &&
-          activeWorkspace.current
-        );
-      };
-      void pull().finally(() => {
-        uiPulling.current = false;
-      });
-    });
-  }, [session.uiRevision, sessionId]);
-
   useEffect(() => {
     document.title =
       session.title === "" ? "shitty" : `${session.title} — shitty`;
   }, [session.title]);
 
   useEffect(() => {
-    if (sessionId === null) return;
+    const controls = host.controls;
+    if (!inputReady || !controls) return;
     const reportFocus = (focused: boolean): void => {
-      void invoke("session_focus", { sessionId, focused }).catch((error) =>
-        setActionError(String(error)),
-      );
+      void controls
+        .focus(focused)
+        .catch((error) => setActionError(String(error)));
     };
     const gained = (): void => reportFocus(true);
     const lost = (): void => reportFocus(false);
@@ -964,183 +776,7 @@ function TerminalWorkspace({
       window.removeEventListener("blur", lost);
       reportFocus(false);
     };
-  }, [sessionId]);
-
-  const sendKey = useCallback(
-    (input: KeyInput): void => {
-      if (sessionId === null) return;
-      if (shouldRevealLiveFeedForInput(feedPresented)) {
-        feed.current?.revealLive();
-      }
-      void invoke("session_key", { sessionId, input }).catch((error) =>
-        setActionError(String(error)),
-      );
-    },
-    [feedPresented, sessionId],
-  );
-
-  const sendInputNewline = useCallback((): void => {
-    setKeyModifiers(NO_MODIFIERS);
-    sendKey(newlineInputForShittyUi(feedPresented, uiSnapshotRef.current));
-  }, [feedPresented, sendKey]);
-
-  const submitCommand = useCallback((): void => {
-    terminalInput.current?.reset();
-    sendKey(makeKeyInput("enter"));
-  }, [sendKey]);
-
-  const stopCommand = useCallback((): void => {
-    terminalInput.current?.reset();
-    sendKey(makeCharacterInput("c", { control: true }));
-  }, [sendKey]);
-
-  const sendPlainText = useCallback(
-    (text: string): void => {
-      if (sessionId === null || text === "") return;
-      if (shouldRevealLiveFeedForInput(feedPresented)) {
-        feed.current?.revealLive();
-      }
-      void invoke("session_text", { sessionId, text }).catch((error) =>
-        setActionError(String(error)),
-      );
-    },
-    [feedPresented, sessionId],
-  );
-
-  const toggleKeyModifier = useCallback(
-    (modifier: "control" | "alt" | "shift"): void => {
-      // Arming a modifier only makes sense with the IME open, and Android drops
-      // the keyboard when focus drifts: keep the sink focused so the next typed
-      // character can pick the modifier up.
-      if (!keyModifiers[modifier]) terminalInput.current?.focus();
-      setKeyModifiers((current) => ({
-        ...current,
-        [modifier]: !current[modifier],
-      }));
-    },
-    [keyModifiers],
-  );
-
-  const clearKeyModifiers = useCallback((): void => {
-    setKeyModifiers(NO_MODIFIERS);
-  }, []);
-
-  const sendText = useCallback(
-    (text: string): void => {
-      if (sessionId === null || text === "") return;
-      const armed =
-        keyModifiers.control || keyModifiers.alt || keyModifiers.shift;
-      if (armed) {
-        setKeyModifiers(NO_MODIFIERS);
-        const { key, rest } = splitModifiedText(text, keyModifiers);
-        if (key !== null) {
-          sendKey(makeCharacterInput(key, keyModifiers));
-        }
-        if (rest !== "") sendPlainText(rest);
-        return;
-      }
-      sendPlainText(text);
-    },
-    [keyModifiers, sendKey, sendPlainText, sessionId],
-  );
-
-  const sendPaste = useCallback(
-    (text: string): void => {
-      if (sessionId === null || text === "") return;
-      if (shouldRevealLiveFeedForInput(feedPresented)) {
-        feed.current?.revealLive();
-      }
-      void invoke("session_paste", { sessionId, text }).catch((error) =>
-        setActionError(String(error)),
-      );
-    },
-    [feedPresented, sessionId],
-  );
-
-  const copy = useCallback((text: string): void => {
-    void copyTextToClipboard(text).catch((error) =>
-      setActionError(String(error)),
-    );
-  }, []);
-
-  // Reuse pastes a historical command into the live zsh buffer without
-  // executing it. An existing draft is replaced in place; zsh keeps the killed
-  // draft in its kill ring, so Ctrl-Y can restore it. Enter is never sent.
-  const reuseCommand = useCallback(
-    (command: string): void => {
-      if (sessionId === null || command === "") return;
-      const plan = planCommandReuse(
-        liveEditingItem(uiSnapshotRef.current),
-        command,
-      );
-      if (!plan) return;
-      feed.current?.revealLive();
-      terminalInput.current?.focus();
-      void invoke("session_reuse_command", {
-        sessionId,
-        text: plan.command,
-        clearDraft: plan.clearDraft,
-      }).catch((error) => setActionError(String(error)));
-    },
-    [sessionId],
-  );
-
-  const insertCompletion = useCallback(
-    (candidate: string): void => {
-      const plan = planCompletionInsertion(
-        liveEditingItem(uiSnapshotRef.current),
-        candidate,
-      );
-      if (sessionId === null || plan === null) return;
-      feed.current?.revealLive();
-      const paste = (): Promise<void> =>
-        invoke("session_paste", { sessionId, text: plan.text });
-      const insert = plan.clearWord
-        ? invoke("session_key", {
-            sessionId,
-            input: makeCharacterInput("w", { control: true }),
-          }).then(paste)
-        : paste();
-      void insert.catch((error) => setActionError(String(error)));
-    },
-    [sessionId],
-  );
-
-  const sendMouse = useCallback(
-    (input: MouseInput): void => {
-      terminalInput.current?.reset();
-      if (sessionId === null) return;
-      if (
-        input.action === "press" &&
-        (input.button === "four" || input.button === "five")
-      ) {
-        reportScroll?.();
-      }
-      void invoke("session_mouse", { sessionId, input }).catch((error) =>
-        setActionError(String(error)),
-      );
-    },
-    [reportScroll, sessionId],
-  );
-
-  const scrollTerminal = useCallback(
-    (deltaRows: number): void => {
-      if (sessionId === null || deltaRows === 0) return;
-      reportScroll?.();
-      void invoke("session_scroll", {
-        sessionId,
-        deltaRows,
-      }).catch((error) => setActionError(String(error)));
-    },
-    [reportScroll, sessionId],
-  );
-
-  const scrollTerminalToBottom = useCallback((): void => {
-    if (sessionId === null) return;
-    void invoke("session_scroll_bottom", { sessionId }).catch((error) =>
-      setActionError(String(error)),
-    );
-  }, [sessionId]);
+  }, [inputReady, host]);
 
   const drainResize = useCallback(async (): Promise<void> => {
     if (resizeInFlight.current) return;
@@ -1149,12 +785,9 @@ function TerminalWorkspace({
       while (pendingResize.current !== null) {
         const dimensions = pendingResize.current;
         pendingResize.current = null;
-        if (sessionId === null) continue;
+        if (!host.controls) continue;
         try {
-          await invoke("session_resize", {
-            sessionId,
-            ...dimensions,
-          });
+          await host.controls.resize(dimensions);
         } catch (error) {
           setActionError(String(error));
         }
@@ -1162,7 +795,7 @@ function TerminalWorkspace({
     } finally {
       resizeInFlight.current = false;
     }
-  }, [sessionId]);
+  }, [host]);
 
   const onGridSize = useCallback(
     (dimensions: GridDimensions): void => {
@@ -1221,7 +854,7 @@ function TerminalWorkspace({
   };
 
   const beginHeaderSwipe = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (!connected || alternateScreen || event.pointerType !== "touch") return;
+    if (!connected || modeDisabled || event.pointerType !== "touch") return;
     headerSwipe.current = {
       pointerId: event.pointerId,
       x: event.clientX,
@@ -1250,6 +883,8 @@ function TerminalWorkspace({
     }
   };
 
+  if (SHITTY_UI_PREVIEW && preview)
+    return <ShittyUiPreview onClose={() => setPreview(false)} />;
   const settingsButton = (
     <button
       type="button"
@@ -1270,35 +905,92 @@ function TerminalWorkspace({
       }
     >
       {showTopBar && (
-        <header className="flex shrink-0 items-center gap-2 border-b border-zinc-800 px-2 py-0.5">
+        <header className="flex shrink-0 items-center gap-1 border-b border-zinc-800 px-1 py-0.5 sm:gap-2 sm:px-2">
           {onMinimize && <SessionMinimizeButton onMinimize={onMinimize} />}
           <div
             className="flex min-w-0 flex-1 touch-pan-y items-baseline gap-2 select-none"
-            title="Swipe horizontally to switch terminal presentation"
+            title={
+              SHITTY_UI_PREVIEW
+                ? "Swipe horizontally to switch terminal presentation"
+                : undefined
+            }
             onPointerDown={beginHeaderSwipe}
             onPointerUp={finishHeaderSwipe}
             onPointerCancel={() => {
               headerSwipe.current = null;
             }}
           >
-            <h1 className="shrink-0 text-sm leading-none font-semibold tracking-tight">
-              shitty
-            </h1>
-            <p className="truncate text-xs leading-none text-zinc-500">
-              {sessionHeaderLabel(connected ? connectedHost : null)}
-            </p>
+            {liveSession ? (
+              <h1
+                className="min-w-0 text-sm font-semibold"
+                title={sessionHeaderLabel(liveSession)}
+              >
+                <span className="block truncate">
+                  {sessionHeaderLabel(liveSession)}
+                </span>
+                <span className="block truncate text-xs font-normal text-zinc-400">
+                  {liveSession.username} ·{" "}
+                  {liveSession.transport === "mosh" && "Mosh · "}
+                  {session.status}
+                </span>
+              </h1>
+            ) : (
+              <>
+                <h1 className="shrink-0 text-sm font-semibold">shitty</h1>
+                <p className="truncate text-xs text-zinc-400">
+                  mobile SSH terminal
+                </p>
+              </>
+            )}
           </div>
-          {connected && (
-            <TerminalModeToggle
-              mode={presentedViewMode}
-              disabled={alternateScreen}
-              onMode={setViewMode}
-            />
+          {SHITTY_UI_PREVIEW && !isTauri() && (
+            <button
+              className="min-h-11 rounded border border-amber-700 px-2 text-sm text-amber-300"
+              onClick={() => setPreview(true)}
+            >
+              Preview ShittyUI
+            </button>
+          )}
+          {connected && agent && agent.phase !== "closed" && (
+            <button
+              className="min-h-11 rounded border border-amber-700 px-2 text-xs text-amber-400"
+              onClick={() => openAgent(agent.directory)}
+            >
+              Pi · {agent.questions.length ? "Answer" : agent.phase}
+            </button>
+          )}
+          {SHITTY_UI_PREVIEW && connected && (
+            <>
+              <button
+                type="button"
+                className="min-h-11 shrink-0 rounded border border-zinc-700 px-2 text-xs disabled:opacity-60 sm:hidden"
+                disabled={modeDisabled}
+                aria-label={
+                  modeDisabled
+                    ? "Terminal"
+                    : showingShittyUi
+                      ? "ShittyUI, switch to Terminal"
+                      : "Terminal, switch to ShittyUI"
+                }
+                onClick={() =>
+                  setViewMode(showingShittyUi ? "terminal" : "blocks")
+                }
+              >
+                {showingShittyUi ? "ShittyUI" : "Terminal"}
+              </button>
+              <div className="hidden sm:block">
+                <TerminalModeToggle
+                  mode={presentedViewMode}
+                  disabled={modeDisabled}
+                  onMode={setViewMode}
+                />
+              </div>
+            </>
           )}
           {onOpenSessions && (
             <button
               type="button"
-              className="min-h-8 touch-manipulation rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 active:bg-zinc-800"
+              className="min-h-11 shrink-0 touch-manipulation rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 active:bg-zinc-800"
               onClick={onOpenSessions}
             >
               Sessions
@@ -1312,15 +1004,44 @@ function TerminalWorkspace({
       <div className="relative flex min-h-0 flex-1 flex-col overflow-clip group-has-[[data-saved-servers]]:hidden">
         <TerminalView
           snapshot={snapshot}
-          inactive={connected && feedPresented}
+          htmlGrid={htmlScreen ? gridDimensions : null}
+          inactive={hasSession && (!inputReady || feedPresented)}
           theme={theme}
           onGridSize={onGridSize}
           onFocusInput={() => terminalInput.current?.focus()}
-          onMouse={sendMouse}
-          onScroll={scrollTerminal}
+          onMouse={(input) => {
+            if (
+              input.action === "press" &&
+              (input.button === "four" || input.button === "five")
+            )
+              reportScroll?.();
+            sendMouse(input);
+          }}
+          onScroll={(deltaRows) => {
+            reportScroll?.();
+            scrollTerminal(deltaRows);
+          }}
           onRefreshRegion={feedPresented ? undefined : reportRegion}
         />
-        {connected && (
+        {session.moshWaiting && (
+          <p
+            role="status"
+            className="absolute inset-x-0 top-0 z-10 bg-amber-950 p-2 text-center text-sm text-amber-300"
+          >
+            Waiting for Mosh server… Input paused.
+          </p>
+        )}
+        {hasSession && !connected && (
+          <p
+            role="status"
+            className="absolute inset-0 grid place-items-center text-sm text-zinc-300"
+          >
+            {session.status === "authenticating"
+              ? "Authenticating…"
+              : "Connecting…"}
+          </p>
+        )}
+        {SHITTY_UI_PREVIEW && connected && (
           <div
             className={
               feedPresented ? "absolute inset-0" : "invisible absolute inset-0"
@@ -1329,17 +1050,19 @@ function TerminalWorkspace({
             onScrollCapture={feedPresented ? reportScroll : undefined}
           >
             <ConversationFeed
+              memory={liveSession?.memory}
               ref={feed}
               snapshot={uiSnapshot}
               theme={theme}
-              liveVtFrame={liveVtFrame}
+              liveVtFrame={feedPresented ? liveVtFrame : null}
               cellWidth={gridDimensions.cellWidth}
               cellHeight={gridDimensions.cellHeight}
               rendererMetrics={rendererMetrics}
               onFocusInput={() => terminalInput.current?.focus()}
               onReuseCommand={reuseCommand}
               onInsertCompletion={insertCompletion}
-              onCopy={copy}
+              onCopy={copyTextToClipboard}
+              onShare={host.shareResult}
               onRefreshRegion={feedPresented ? reportRegion : undefined}
             />
           </div>
@@ -1376,13 +1099,15 @@ function TerminalWorkspace({
         </div>
       )}
 
-      {connected && feedPresented && (
+      {SHITTY_UI_PREVIEW && inputReady && feedPresented && (
         <ComposerBar
           phase={composerPhase}
           command={composerItem?.command ?? ""}
           cursorOffset={composerItem?.cursorOffset ?? 0}
           onFocus={() => terminalInput.current?.focus()}
           onRun={submitCommand}
+          onMove={(delta) => void moveCursor(delta)}
+          onHistory={(direction) => sendBarKey(makeKeyInput(direction))}
           onStop={stopCommand}
           onRefreshRegion={reportRegion}
         />
@@ -1390,38 +1115,76 @@ function TerminalWorkspace({
 
       {showKeyRow && (
         <KeyBar
+          extraKeys={extraKeys}
           modifiers={keyModifiers}
           onToggleModifier={toggleKeyModifier}
           onClearModifiers={clearKeyModifiers}
-          onKey={(input) => {
-            terminalInput.current?.reset();
-            const plainEnter =
-              input.code.kind === "enter" &&
-              !input.modifiers.control &&
-              !input.modifiers.alt &&
-              !input.modifiers.meta;
-            if (feedPresented && plainEnter) {
-              sendInputNewline();
-            } else {
-              sendKey(input);
-            }
-          }}
+          onKey={sendBarKey}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
-      {!connected && (
-        <SavedServers
-          takeStartupUnlock={takeStartupUnlock}
-          disabled={settingsOpen || connecting}
-          onConnect={(options) => onConnect(options, grid.current)}
-          onConnectProfile={(profile, secret) =>
-            onConnect({ profile, secret }, grid.current)
-          }
-        />
+      {!hasSession && (
+        <>
+          <details className="shrink-0 border-t border-zinc-800 px-3 py-1 text-sm">
+            <summary className="py-2">
+              {mosh
+                ? "Session · Mosh"
+                : workspace
+                  ? "Persistent · " + workspace
+                  : "Session · ordinary SSH"}
+            </summary>
+            <label className="flex min-h-11 items-center gap-2">
+              <input
+                type="checkbox"
+                checked={mosh}
+                disabled={connecting}
+                onChange={(event) => setMosh(event.target.checked)}
+              />
+              Mosh roaming (experimental)
+            </label>
+            {mosh ? (
+              <p className="py-2 text-xs text-zinc-400">
+                Requires mosh-server and UDP ports 60000–61000. Terminal only.
+                Keeps a live session across network changes until the app exits.
+              </p>
+            ) : (
+              <>
+                <input
+                  aria-label="Remote workspace"
+                  placeholder="Optional zmx workspace name"
+                  className="min-h-11 w-full rounded border border-zinc-700 px-3"
+                  value={workspace}
+                  maxLength={48}
+                  onChange={(event) => setWorkspace(event.target.value)}
+                />
+                <p className="py-2 text-xs text-zinc-400">
+                  Use the same name to reattach after closing the app. Requires
+                  remote zmx. Uses Terminal. Saved logins can reconnect after
+                  connection loss. Clear for ordinary SSH.
+                </p>
+              </>
+            )}
+          </details>
+          <NetBird disabled={settingsOpen || connecting}>
+            <SavedServers
+              takeStartupUnlock={takeStartupUnlock}
+              disabled={settingsOpen || connecting}
+              onConnect={(options) =>
+                onConnect({ ...options, ...target }, grid.current)
+              }
+              onConnectProfile={(profile, secret) =>
+                onConnect({ profile, secret, ...target }, grid.current)
+              }
+            />
+          </NetBird>
+        </>
       )}
 
       {settingsOpen && (
         <TerminalSettings
+          presentation={SHITTY_UI_PREVIEW}
+          extraKeys={extraKeys}
+          onExtraKeys={setExtraKeys}
           defaultView={defaultView}
           onDefaultView={onDefaultView}
           appearance={appearance}
@@ -1434,11 +1197,36 @@ function TerminalWorkspace({
               : undefined
           }
           session={
-            connected
+            liveSession
               ? {
-                  host: connectedHost ?? "unknown host",
+                  potty: inputReady && liveSession.transport === "ssh",
+                  agent:
+                    inputReady && liveSession.transport === "ssh"
+                      ? {
+                          active: !!agent && agent.phase !== "closed",
+                          open: openAgent,
+                        }
+                      : undefined,
+                  install:
+                    inputReady &&
+                    liveSession.transport === "ssh" &&
+                    liveSession.passwordLogin &&
+                    /Android/i.test(navigator.userAgent)
+                      ? {
+                          sessionId: liveSession.id,
+                          destination:
+                            liveSession.username +
+                            "@" +
+                            sessionHeaderLabel(liveSession),
+                        }
+                      : undefined,
+                  workspace: liveSession.workspace,
+                  stopRecovery: () => stopRecovery(liveSession.id),
+                  sessionId: liveSession.id,
+                  status: session.status,
+                  host: sessionHeaderLabel(liveSession),
                   mode: presentedViewMode,
-                  modeDisabled: alternateScreen,
+                  modeDisabled: !connected || modeDisabled,
                   onMode: setViewMode,
                   onDisconnect: () => {
                     setSettingsOpen(false);
@@ -1463,7 +1251,7 @@ function TerminalWorkspace({
 
       <TerminalInput
         ref={terminalInput}
-        disabled={!connected || settingsOpen}
+        disabled={!inputReady || settingsOpen}
         appendOnly={appendOnlyInput}
         onKey={sendKey}
         onText={sendText}
@@ -1491,7 +1279,7 @@ function HostKeyDialog({
   return (
     <div className="fixed inset-0 z-20 flex items-end bg-black/70 p-3 sm:items-center sm:justify-center">
       <section
-        className="w-full max-w-lg rounded-lg border border-zinc-700 bg-zinc-900 p-4 shadow-2xl"
+        className="max-h-full w-full max-w-lg overflow-y-auto rounded-lg border border-zinc-700 bg-zinc-900 p-4 shadow-2xl"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="host-key-title"
@@ -1501,7 +1289,7 @@ function HostKeyDialog({
         </h2>
         <p className="mt-2 text-sm text-zinc-300">
           Verify this fingerprint through a trusted channel before connecting to{" "}
-          <strong>{prompt.host}</strong>:{prompt.port}.
+          <strong className="break-all">{prompt.host}</strong>:{prompt.port}.
         </p>
         <dl className="mt-3 grid gap-2 rounded bg-zinc-950 p-3 font-mono text-xs break-all">
           <div>

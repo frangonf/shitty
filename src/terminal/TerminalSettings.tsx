@@ -1,3 +1,8 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { PottyJobs } from "../PottyJobs";
+import { InstallKey } from "../InstallKey";
+import type { SessionStatus } from "../sessionState";
 import { TerminalModeToggle } from "./TerminalModeToggle";
 import { parseAppearance, type AppearancePreference } from "./appearance";
 import type { LayoutOrientation } from "./headerVisibility";
@@ -6,6 +11,8 @@ import {
   type KeyRowVisibility,
 } from "./keyRowVisibility";
 import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
+
+import { shortcutNames, type Shortcut } from "./shortcuts";
 
 export interface BooxRefreshSettings {
   fastScroll: boolean;
@@ -17,8 +24,18 @@ export interface BooxRefreshSettings {
 }
 
 interface TerminalSettingsProps {
+  presentation: boolean;
+  extraKeys?: Shortcut[];
+  onExtraKeys?: (keys: Shortcut[]) => void;
   session: {
+    potty?: boolean;
+    agent?: { active: boolean; open: (directory: string) => void } | undefined;
+    install?: { sessionId: number; destination: string } | undefined;
     host: string;
+    workspace?: string | null;
+    sessionId?: number;
+    stopRecovery: () => () => void;
+    status: SessionStatus;
     mode: TerminalViewMode;
     modeDisabled: boolean;
     onMode: (mode: TerminalViewMode) => void;
@@ -42,6 +59,9 @@ interface TerminalSettingsProps {
 }
 
 export function TerminalSettings({
+  presentation,
+  extraKeys = [],
+  onExtraKeys,
   session,
   defaultView,
   onDefaultView,
@@ -59,6 +79,7 @@ export function TerminalSettings({
   onMinimize,
   onClose,
 }: TerminalSettingsProps) {
+  const [directory, setDirectory] = useState("");
   const orientationLabel =
     orientation === "portrait" ? "Portrait preference" : "Landscape preference";
 
@@ -78,8 +99,8 @@ export function TerminalSettings({
           <div className="min-w-0">
             <h2 className="font-semibold">Settings</h2>
             {session && (
-              <p className="truncate text-xs text-zinc-400">
-                connected · {session.host}
+              <p className="text-xs break-all text-zinc-400">
+                {session.status} · {session.host}
               </p>
             )}
           </div>
@@ -93,12 +114,12 @@ export function TerminalSettings({
           </button>
         </div>
 
-        {session && (
+        {presentation && session && (
           <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
             <div>
               <p className="text-sm font-medium">Presentation</p>
               <p className="text-xs text-zinc-500">
-                Alternate-screen apps always use Terminal.
+                Full-screen programs keep their terminal grid.
               </p>
             </div>
             <TerminalModeToggle
@@ -109,20 +130,22 @@ export function TerminalSettings({
           </div>
         )}
 
-        <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
-          <span>Default view</span>
-          <select
-            aria-label="Default view"
-            className="min-h-10 rounded border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100"
-            value={defaultView}
-            onChange={(event) =>
-              onDefaultView(parseDefaultView(event.currentTarget.value))
-            }
-          >
-            <option value="terminal">Terminal</option>
-            <option value="blocks">ShittyUI</option>
-          </select>
-        </label>
+        {presentation && (
+          <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
+            <span>Default view</span>
+            <select
+              aria-label="Default view"
+              className="min-h-10 rounded border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100"
+              value={defaultView}
+              onChange={(event) =>
+                onDefaultView(parseDefaultView(event.currentTarget.value))
+              }
+            >
+              <option value="terminal">Terminal</option>
+              <option value="blocks">ShittyUI</option>
+            </select>
+          </label>
+        )}
 
         <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
           <div>
@@ -162,6 +185,32 @@ export function TerminalSettings({
           </select>
         </label>
 
+        {onExtraKeys && (
+          <details className="border-t border-zinc-800 py-2 text-sm">
+            <summary className="py-2">Extra keys · {extraKeys.length}</summary>
+            <div className="flex flex-wrap gap-2">
+              {shortcutNames.map((name) => {
+                const enabled = extraKeys.includes(name);
+                return (
+                  <button
+                    key={name}
+                    aria-pressed={enabled}
+                    className="min-h-11 rounded border border-zinc-700 px-3 aria-pressed:border-amber-500 aria-pressed:text-amber-400"
+                    onClick={() =>
+                      onExtraKeys(
+                        shortcutNames.filter((k) =>
+                          k === name ? !enabled : extraKeys.includes(k),
+                        ),
+                      )
+                    }
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+          </details>
+        )}
         <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
           <span>Appearance</span>
           <select
@@ -228,6 +277,45 @@ export function TerminalSettings({
             Refresh display
           </button>
         )}
+
+        {session?.workspace && session.sessionId && (
+          <Terminate
+            stopRecovery={session.stopRecovery}
+            name={session.workspace}
+            sessionId={session.sessionId}
+          />
+        )}
+        {session?.potty && session.sessionId !== undefined && (
+          <PottyJobs key={session.sessionId} sessionId={session.sessionId} />
+        )}
+        {session?.agent && (
+          <details className="border-t border-zinc-800 py-2 text-sm">
+            <summary className="py-3">Pi coding agent</summary>
+            {!session.agent.active && (
+              <>
+                <p>
+                  Start a new temporary Pi process over SSH. Pi can run tools
+                  and change files with your account permissions without asking
+                  first. Use a trusted project. Disconnecting ends the agent.
+                </p>
+                <input
+                  aria-label="Remote project directory"
+                  placeholder="Login directory"
+                  className="my-2 min-h-11 w-full rounded bg-zinc-800 px-3"
+                  value={directory}
+                  onChange={(event) => setDirectory(event.target.value)}
+                />
+              </>
+            )}
+            <button
+              className="min-h-11 w-full rounded bg-amber-600 text-zinc-950"
+              onClick={() => session.agent?.open(directory)}
+            >
+              {session.agent.active ? "Return to Pi" : "Start remote Pi"}
+            </button>
+          </details>
+        )}
+        {session?.install && <InstallKey {...session.install} />}
         {onOpenSessions && (
           <button
             type="button"
@@ -252,10 +340,59 @@ export function TerminalSettings({
             className="mt-2 min-h-11 w-full rounded border border-red-800 bg-red-950 px-3 text-sm font-medium text-red-200 active:bg-red-900"
             onClick={session.onDisconnect}
           >
-            Disconnect
+            {session.workspace ? "Detach" : "Disconnect"}
           </button>
         )}
       </section>
     </div>
+  );
+}
+
+function Terminate({
+  name,
+  sessionId,
+  stopRecovery,
+}: {
+  name: string;
+  sessionId: number;
+  stopRecovery: () => () => void;
+}) {
+  const [value, setValue] = useState("");
+  const [note, setNote] = useState("");
+  return (
+    <details className="my-2 text-sm">
+      <summary className="py-3">End remote workspace {name}</summary>
+      <p>
+        This stops remote processes for all attached clients. Enter the
+        workspace name to confirm.
+      </p>
+      <input
+        aria-label="Confirm workspace name"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        className="min-h-11 w-full bg-zinc-900 p-2"
+      />
+      <button
+        disabled={value !== name}
+        className="min-h-11 text-red-300 disabled:opacity-50"
+        onClick={() => {
+          const resumeRecovery = stopRecovery();
+          setValue("");
+          void invoke("terminate_workspace", {
+            sessionId,
+            confirmedName: value,
+          }).then(
+            () => setNote("Workspace ended."),
+            (reason) => {
+              resumeRecovery();
+              setNote(String(reason));
+            },
+          );
+        }}
+      >
+        End workspace
+      </button>
+      <p role="status">{note}</p>
+    </details>
   );
 }
