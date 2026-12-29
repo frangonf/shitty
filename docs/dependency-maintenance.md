@@ -37,17 +37,18 @@ Dependabot only rebases on conflicts, an hourly job merges `main` into
 auto-merge pull requests that fell behind. Dependabot stops rebasing a pull
 request updated this way; comment `@dependabot recreate` if it needs a fresh one.
 
-That job needs a GitHub App token. When `GITHUB_TOKEN` updates a pull request,
-its CI runs wait for manual approval, and checks from `workflow_dispatch` runs do
-not satisfy the ruleset. To set up the App:
+That job uses a token from the `frangonf-dependency-bot` GitHub App. When
+`GITHUB_TOKEN` updates a pull request, its CI runs wait for manual approval, and
+checks from `workflow_dispatch` runs do not satisfy the ruleset. The setup is:
 
-1. Create a private GitHub App with its webhook disabled and two repository
-   permissions: **Contents** and **Pull requests**, both read and write.
-2. Install it on this repository only.
-3. Save its client ID as the Actions variable `DEPENDABOT_UPDATER_CLIENT_ID` and
-   a generated private key as the Actions secret `DEPENDABOT_UPDATER_PRIVATE_KEY`.
+- The App is installed on this repository with read and write access to
+  **Contents**, **Pull requests** and **Workflows**. GitHub rejects some updates
+  that merge workflow changes without the last one.
+- The `dependency-automation` environment accepts deployments from `main` only. It
+  holds the variable `DEPENDENCY_BOT_CLIENT_ID` and the secret
+  `DEPENDENCY_BOT_APP_PRIVATE_KEY`.
 
-The hourly job fails while either value is missing.
+The hourly job fails if the App setup is incomplete or GitHub rejects an update.
 
 CI uses the locked Dagger CLI on GitHub-hosted `ubuntu-26.04` runners.
 The Rust container calls Cargo directly. Native local builds still use mbx

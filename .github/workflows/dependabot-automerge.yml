@@ -69,35 +69,42 @@ jobs:
 
   update-behind:
     name: Update Dependabot PRs behind main
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    environment: dependency-automation # main only; holds the App credentials
     permissions: {}
     steps:
       - name: Create GitHub App token
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ vars.DEPENDABOT_UPDATER_CLIENT_ID }}
-          private-key: ${{ secrets.DEPENDABOT_UPDATER_PRIVATE_KEY }}
+          client-id: ${{ vars.DEPENDENCY_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.DEPENDENCY_BOT_APP_PRIVATE_KEY }}
           permission-contents: write # merge main into the pull request branch
           permission-pull-requests: write # update the pull request branch
+          permission-workflows: write # merge workflow changes from main
 
       - name: Update branches
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          prs=$(gh pr list --author app/dependabot --state open \
+            --json number,headRefOid,baseRefName,autoMergeRequest \
+            --jq '.[] | select(.autoMergeRequest != null) | "\(.number) \(.headRefOid) \(.baseRefName)"')
+          failed=0
           # Read the list on fd 3 so commands in the loop cannot consume it.
           while read -r pr head base <&3; do
+            [ -n "$pr" ] || continue
             behind=$(gh api "repos/$GH_REPO/compare/$base...$head" --jq .behind_by)
             if [ "$behind" -eq 0 ]; then
               continue
             fi
             echo "#$pr is $behind commit(s) behind $base: updating."
             if ! gh api -X PUT "repos/$GH_REPO/pulls/$pr/update-branch" -f expected_head_sha="$head" >/dev/null; then
-              echo "::warning::#$pr: could not update the branch (Dependabot rebases conflicts itself)."
+              echo "::error::#$pr: could not update the branch."
+              failed=1
             fi
-          done 3< <(gh pr list --author app/dependabot --state open \
-            --json number,headRefOid,baseRefName,autoMergeRequest \
-            --jq '.[] | select(.autoMergeRequest != null) | "\(.number) \(.headRefOid) \(.baseRefName)"')
+          done 3<<<"$prs"
+          exit "$failed"
