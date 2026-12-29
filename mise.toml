@@ -34,7 +34,7 @@ hk = { version = "2.13.0", workflow = "release.yml" }
 "github:zizmorcore/zizmor" = "1.33.1"
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
-go = "1.26.10"
+go = "1.26.12"
 
 [tasks."setup:linux"]
 description = "Install Linux packages for desktop builds and the Android emulator (Debian/Ubuntu)"
