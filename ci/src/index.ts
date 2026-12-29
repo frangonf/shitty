@@ -75,6 +75,55 @@ const RUST_CHECKS: readonly CheckStep[] = [
       "--locked",
     ],
   },
+  // SSH and Mosh between two NetBird peers on loopback. Runs last because the lab
+  // build recompiles the crate. Compile first: the test limits its own cargo run.
+  // Under mise's go shim, that cargo run would try to install mr-boxington.
+  {
+    name: "netbird-connection",
+    command: [
+      "sh",
+      "-ec",
+      `export SHITTY_NETBIRD_LAB=1
+       cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --no-run
+       go=$(mise which go)
+       cd netbird
+       CGO_ENABLED=1 "$go" test -mod=readonly -count=1 -timeout 8m -v ./lab`,
+    ],
+  },
+];
+
+const RUST_IMAGE =
+  "rust:1.100.0-bookworm@sha256:1b9dc70890ec494e466c87f5ad41ad544bfb30ea6acc99a3e068c47a4ae3f23e";
+
+// The same NDK as the android:sdk task in mise.toml; the first check compares them.
+const NDK = "android-ndk-r30";
+const NDK_SHA256 =
+  "753611f410d002cfcd3f3dc2ef49aad532089d3180b436c060a90bf0fcb64df2";
+
+const ANDROID_CHECKS: readonly CheckStep[] = [
+  {
+    name: "ndk",
+    command: [
+      "sh",
+      "-ec",
+      `revision=$(sed -n 's/^Pkg.Revision = //p' "$NDK_HOME/source.properties")
+       grep -F "ndk;$revision" mise.toml`,
+    ],
+  },
+  // build.rs also compiles the NetBird bridge for this target.
+  {
+    name: "build",
+    command: [
+      "cargo",
+      "build",
+      "--manifest-path",
+      "src-tauri/Cargo.toml",
+      "--lib",
+      "--locked",
+      "--target",
+      "aarch64-linux-android",
+    ],
+  },
 ];
 
 const SOURCE_EXCLUDES = [
@@ -172,9 +221,7 @@ export class Ci {
 
     return dag
       .container()
-      .from(
-        "rust:1.100.0-bookworm@sha256:1b9dc70890ec494e466c87f5ad41ad544bfb30ea6acc99a3e068c47a4ae3f23e",
-      )
+      .from(RUST_IMAGE)
       .withEnvVariable("DEBIAN_FRONTEND", "noninteractive")
       .withEnvVariable("CARGO_INCREMENTAL", "0")
       .withEnvVariable("MISE_VERSION", "2026.11.12")
@@ -202,6 +249,7 @@ export class Ci {
         "librsvg2-dev",
         "libssl-dev",
         "libwebkit2gtk-4.1-dev",
+        "mosh",
         "patchelf",
         "pkg-config",
       ])
@@ -234,6 +282,36 @@ export class Ci {
       });
   }
 
+  private androidBase(source: Directory) {
+    const ndk = dag
+      .container()
+      .from(RUST_IMAGE)
+      .withMountedFile(
+        "/tmp/ndk.zip",
+        dag.http(`https://dl.google.com/android/repository/${NDK}-linux.zip`),
+      )
+      .withExec([
+        "sh",
+        "-ec",
+        `echo "${NDK_SHA256}  /tmp/ndk.zip" | sha256sum -c -
+         unzip -q /tmp/ndk.zip -d /opt`,
+      ])
+      .directory(`/opt/${NDK}`);
+    const bin = "/opt/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin";
+    // API 24 is minSdkVersion in src-tauri/tauri.conf.json.
+    const clang = `${bin}/aarch64-linux-android24-clang`;
+
+    return this.rustBase(source)
+      .withMountedDirectory("/opt/ndk", ndk)
+      .withEnvVariable("NDK_HOME", "/opt/ndk")
+      .withEnvVariable("ANDROID_NDK_HOME", "/opt/ndk")
+      .withEnvVariable("CC_aarch64_linux_android", clang)
+      .withEnvVariable("CXX_aarch64_linux_android", `${clang}++`)
+      .withEnvVariable("AR_aarch64_linux_android", `${bin}/llvm-ar`)
+      .withEnvVariable("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)
+      .withExec(["rustup", "target", "add", "aarch64-linux-android"]);
+  }
+
   private async execute(
     container: ReturnType<Ci["frontendBase"]>,
     steps: readonly CheckStep[],
@@ -258,6 +336,11 @@ export class Ci {
   @func()
   async rust(source: Directory): Promise<string> {
     return this.execute(this.rustBase(source), RUST_CHECKS);
+  }
+
+  @func()
+  async android(source: Directory): Promise<string> {
+    return this.execute(this.androidBase(source), ANDROID_CHECKS);
   }
 
   @func()

@@ -18,7 +18,7 @@ The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in
 - `src/shittyui/{core,react,xterm,project}` are private pnpm workspace packages, imported as `@shittyui/core`, `@shittyui/react`, `@shittyui/xterm` and `@shittyui/potty`. The other directories under `src/shittyui/` hold examples, protocol schemas and fixtures.
 - `netbird/` is a Go bridge that `src-tauri/build.rs` compiles into Android builds. Desktop builds skip it unless `SHITTY_NETBIRD_LAB=1`.
 
-Run `mise run verify` before opening a PR. GitHub Actions requires two jobs on `ubuntu-26.04`: `Workflow policy` runs actionlint and zizmor, and `Project checks` runs the Dagger module in `ci/`. Full runs check frontend and Rust in parallel, including `pnpm audit -r` and `pnpm check:tauri` on the frontend and the NetBird bridge tests on the Rust side. `ci/src/scope.sh` selects formatting for docs alone and the frontend suite for web-only edits. Keep the scope rules and the Rust input list in `ci/src/index.ts` in sync with any new shared inputs, and add new workspace packages to its frontend install step. The local `verify` task omits the dependency audit.
+Run `mise run verify` before opening a PR. GitHub Actions runs three jobs on `ubuntu-26.04`: `Workflow policy` runs actionlint and zizmor, `Project checks` runs the Dagger module in `ci/`, and `Android build` uses that module to compile the Rust library and NetBird bridge for ARM64. Full runs check frontend and Rust in parallel, including `pnpm audit -r` and `pnpm check:tauri` on the frontend and the NetBird bridge and two-peer connection tests on the Rust side. `ci/src/scope.sh` selects formatting for docs alone and the frontend suite for web-only edits. Keep the scope rules and the Rust input list in `ci/src/index.ts` in sync with any new shared inputs, and add new workspace packages to its frontend install step. The local `verify` task omits the dependency audit.
 
 ## Development and checks
 
@@ -33,6 +33,7 @@ Run `mise run verify` before opening a PR. GitHub Actions requires two jobs on `
 - `mise run build` — build the frontend and Rust/Tauri crate.
 - `mise run verify` — check formatting, lint, type-check, test and build.
 - `mise run ci:dagger` — reproduce the containerized `Project checks` job locally.
+- `mise run ci:dagger:android` — reproduce the containerized `Android build` job locally.
 
 ## ShittyUI builds and examples
 
