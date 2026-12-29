@@ -96,3 +96,48 @@ jobs:
         run: |
           mise install --locked dagger
           dagger --progress=plain api call "$SCOPE" --source=.
+
+  # Skips its steps rather than the job, so the required check always reports.
+  android:
+    name: Android build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    env:
+      MISE_AUTO_INSTALL: "false"
+    permissions:
+      contents: read # checkout reads the source tree and mise lockfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Select checks
+        id: scope
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the checked-out merge result with the PR base, not just the last commit.
+          # Dispatches and pushes beyond the shallow history get the full suite.
+          scope=check
+          if [[ -n "$BASE" ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            scope=$(git diff --name-only --no-renames -z "$BASE" HEAD -- | bash ci/src/scope.sh)
+          fi
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Selected: $scope"
+
+      - name: Set up mise
+        if: steps.scope.outputs.scope == 'check'
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.11.12
+          install: false
+          cache: true
+
+      - name: Build for Android
+        if: steps.scope.outputs.scope == 'check'
+        run: |
+          mise install --locked dagger
+          dagger --progress=plain api call android --source=.

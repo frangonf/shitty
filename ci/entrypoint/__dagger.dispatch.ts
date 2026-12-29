@@ -70,6 +70,13 @@ async function invoke(
           return await serializeCi(__result)
         }
 
+        case "android": {
+          const __parent = rebuildCi(parentJson)
+          const __arg_source = args["source"] === undefined || args["source"] === null ? args["source"] : __loadCoreObject(args["source"], "Directory")
+          const __result = await __parent.android(__arg_source)
+          return __result
+        }
+
         case "check": {
           const __parent = rebuildCi(parentJson)
           const __arg_source = args["source"] === undefined || args["source"] === null ? args["source"] : __loadCoreObject(args["source"], "Directory")

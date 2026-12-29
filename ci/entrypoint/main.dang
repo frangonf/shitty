@@ -33,21 +33,26 @@ type Entrypoint implements ModuleEntrypoint {
   pub types: [TypeDef!]! {
     [
       typeDef
-        .withObject("Ci", sourceMap: sourceMap("src/index.ts", 84, 14))
+        .withObject("Ci", sourceMap: sourceMap("src/index.ts", 143, 14))
+        .withFunction(
+          function("android", typeDef.withKind(TypeDefKind.STRING_KIND))
+            .withSourceMap(sourceMap("src/index.ts", 342, 9))
+            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 342, 17)),
+        )
         .withFunction(
           function("check", typeDef.withKind(TypeDefKind.STRING_KIND))
-            .withSourceMap(sourceMap("src/index.ts", 223, 9))
-            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 223, 15)),
+            .withSourceMap(sourceMap("src/index.ts", 347, 9))
+            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 347, 15)),
         )
         .withFunction(
           function("frontend", typeDef.withKind(TypeDefKind.STRING_KIND))
-            .withSourceMap(sourceMap("src/index.ts", 213, 9))
-            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 213, 18)),
+            .withSourceMap(sourceMap("src/index.ts", 332, 9))
+            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 332, 18)),
         )
         .withFunction(
           function("rust", typeDef.withKind(TypeDefKind.STRING_KIND))
-            .withSourceMap(sourceMap("src/index.ts", 218, 9))
-            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 218, 14)),
+            .withSourceMap(sourceMap("src/index.ts", 337, 9))
+            .withArg("source", typeDef.withObject("Directory"), sourceMap: sourceMap("src/index.ts", 337, 14)),
         )
         .withConstructor(
           function("", typeDef.withObject("Ci")),

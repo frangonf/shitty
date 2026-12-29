@@ -91,7 +91,9 @@ pinned Android emulator.
   binding updates on desktop and Android. Keep Temurin on the line supported by
   the generated Android Gradle project and take security updates on that line.
 - **Android SDK and NDK.** Use the emulator image and build SDK installed by
-  [mise.toml](../mise.toml). The NDK requires API-qualified C compiler targets
+  [mise.toml](../mise.toml). CI downloads the same NDK for its Android build, so
+  update the name and SHA-256 in [ci/src/index.ts](../ci/src/index.ts) with it.
+  The NDK requires API-qualified C compiler targets
   when mbx wraps clang. Keep `CFLAGS` aligned with `bundle.android.minSdkVersion`
   in [tauri.conf.json](../src-tauri/tauri.conf.json). Migrate the emulator image
   together with the acceptance journeys.

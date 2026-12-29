@@ -79,6 +79,7 @@ run = """
 set -eu
 yes | sdkmanager --licenses >/dev/null
 # Tauri compiles against API 37; acceptance journeys retain the API 36 AVD.
+# ci/src/index.ts pins the same NDK.
 sdkmanager "platform-tools" "platforms;android-37.0" "platforms;android-36" "build-tools;37.0.0" "ndk;30.0.16248370"
 """
 
@@ -448,6 +449,10 @@ mise run build
 [tasks."ci:dagger"]
 description = "Run the same containerized frontend and Rust checks as CI"
 run = "mise exec -- dagger api call check --source=."
+
+[tasks."ci:dagger:android"]
+description = "Run the same containerized Android build as CI"
+run = "mise exec -- dagger api call android --source=."
 
 [tasks."hooks:install"]
 description = "Install git hooks with mise-managed tools"

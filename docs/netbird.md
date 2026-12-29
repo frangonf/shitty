@@ -102,6 +102,10 @@ are tracked in `netbird/go.sum`.
   packet loss, Ghostty output, recovery and disconnect. It needs no account
   or installed NetBird client. The fixture certificate only applies to the
   test processes.
+
+CI runs both and builds the ARM64 library. The connection test runs on Linux and
+always uses the relay, so check direct connections and Android behavior on a phone.
+
 - `mise run test:android:avd` covers the route switch and enrollment form.
   On a disposable secured emulator, `mise run test:android:keys` with
   `SHITTY_KEY_TEST_PIN` covers encrypted save, unlock, separation from SSH
