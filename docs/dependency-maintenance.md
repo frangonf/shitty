@@ -34,9 +34,21 @@ Dependabot pull requests when every bump is a patch or minor update (patch only
 below 1.0); they merge once the required checks pass. Other updates stay open
 for manual review. Because the ruleset requires branches to be up to date and
 Dependabot only rebases on conflicts, an hourly job merges `main` into
-auto-merge pull requests that fell behind and dispatches CI on them. Dependabot
-stops rebasing a pull request updated this way; comment `@dependabot recreate`
-if it needs a fresh one.
+auto-merge pull requests that fell behind. Dependabot stops rebasing a pull
+request updated this way; comment `@dependabot recreate` if it needs a fresh one.
+
+That job uses a token from the `frangonf-dependency-bot` GitHub App. When
+`GITHUB_TOKEN` updates a pull request, its CI runs wait for manual approval, and
+checks from `workflow_dispatch` runs do not satisfy the ruleset. The setup is:
+
+- The App is installed on this repository with read and write access to
+  **Contents**, **Pull requests** and **Workflows**. GitHub rejects some updates
+  that merge workflow changes without the last one.
+- The `dependency-automation` environment accepts deployments from `main` only. It
+  holds the variable `DEPENDENCY_BOT_CLIENT_ID` and the secret
+  `DEPENDENCY_BOT_APP_PRIVATE_KEY`.
+
+The hourly job fails if the App setup is incomplete or GitHub rejects an update.
 
 CI uses the locked Dagger CLI on GitHub-hosted `ubuntu-26.04` runners.
 The Rust container calls Cargo directly. Native local builds still use mbx
