@@ -20,8 +20,9 @@ committed; run `mise exec -- dagger generate -y` after module changes. Its
 Review supply-chain settings separately when updating `ci/`.
 
 `.github/dependabot.yml` runs weekly grouped `cargo` (`/src-tauri`, minor/patch),
-`npm` (`/`, minor/patch), and `github-actions` updates with a 7-day cooldown,
-alongside GitHub's UI **Grouped security updates**. Dependabot only proposes patch
+`gomod` (`/netbird`, minor/patch), `npm` (`/`, minor/patch), and `github-actions`
+updates with a 7-day cooldown, alongside GitHub's UI **Grouped security updates**.
+Dependabot only proposes patch
 updates for `tauri`, `tauri-build`, `@tauri-apps/api` and `@tauri-apps/cli`: it
 cannot update npm and Cargo in one pull request without merging every npm and
 Cargo update into a single group, and the Tauri CLI refuses to build when the
@@ -57,12 +58,30 @@ through mise; CI does not restore or export mbx archives.
 Every frontend run audits the lockfile with `pnpm audit -r`. Rust advisories must also be
 reviewed against `src-tauri/Cargo.lock`; a clean npm audit does not cover Rust.
 
+The NetBird bridge pulls most of its Go modules in through NetBird, whose releases
+can lag behind security fixes, and Dependabot's weekly update covers only the
+direct ones. Check the rest with govulncheck and raise them in `netbird/go.mod`.
+Keep cgo enabled: the scan skips the bridge and reports nothing without it.
+
+```bash
+cd netbird
+CGO_ENABLED=1 mise exec -- go run golang.org/x/vuln/cmd/govulncheck@latest .
+```
+
 The tool lockfile targets Linux/glibc and macOS. The pinned hk and mr-boxington
 releases publish no macOS Intel builds. Local validation covers Linux and the
 pinned Android emulator.
 
 ## Compatibility holds
 
+- **pion/stun.** `netbird/go.mod` stays on 3.1.0, which can crash on a malformed
+  STUN response ([GHSA-34rh-wp3j-6cxc](https://github.com/advisories/GHSA-34rh-wp3j-6cxc)).
+  The fix is in 3.1.5, and every release after 3.1.0 needs `pion/transport` 4, which
+  NetBird 0.86.1 does not support. Update it when NetBird does.
+- **golang.org/x/crypto.** `netbird/go.mod` replaces it with 0.59.0. From 0.60 it
+  rejects a key that NetBird derives at startup, so the bridge panics on load.
+  Remove the replacement when NetBird supports it
+  ([netbird#8794](https://github.com/netbirdio/netbird/issues/8794)).
 - **Dagger TypeScript.** The Dagger SDK calls `SyntaxKind` and AST helpers at
   runtime. Using the frontend's TypeScript in the Dagger module passed typechecks
   and crashed on function execution. Keep the separate [module pin](../ci/package.json)
