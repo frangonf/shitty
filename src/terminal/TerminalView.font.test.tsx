@@ -86,6 +86,35 @@ describe("terminal font readiness", () => {
     host.remove();
   });
 
+  it("prevents a mouse press from taking focus back from terminal input", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const node = document.createElement("div");
+    const root = createRoot(node);
+    const onFocusInput = vi.fn();
+    try {
+      await act(() =>
+        Promise.resolve(
+          root.render(
+            <TerminalView
+              snapshot={demoSnapshot()}
+              onFocusInput={onFocusInput}
+            />,
+          ),
+        ),
+      );
+      const press = new PointerEvent("pointerdown", {
+        pointerType: "mouse",
+        bubbles: true,
+        cancelable: true,
+      });
+      node.querySelector("canvas")!.dispatchEvent(press);
+      expect(onFocusInput).toHaveBeenCalledOnce();
+      expect(press.defaultPrevented).toBe(true);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it("switches full primary and alternate grids without replacing the input canvas", async () => {
     Object.defineProperty(document, "fonts", {
       configurable: true,
