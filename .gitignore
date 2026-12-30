@@ -73,6 +73,8 @@
 !/ci/.gitignore
 !/dagger.toml
 !/dagger.lock
+!/flake.nix
+!/flake.lock
 !/ci/dagger-module.toml
 !/ci/clients/**
 !/ci/entrypoint/**

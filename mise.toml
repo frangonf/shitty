@@ -35,14 +35,24 @@ hk = { version = "2.13.0", workflow = "release.yml" }
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
 go = "1.26.12"
+# Supplies the libraries in flake.nix. macOS builds use system frameworks.
+"github:jdx/jdix" = { version = "1.9.0", os = ["linux"] }
+
+[vars]
+# Prefixes for commands that build and open the desktop app. --gpu adds Mesa, which
+# nixpkgs programs need outside NixOS.
+desktop = '{% if os() == "linux" %}jdix dev -- {% endif %}'
+desktop_gui = '{% if os() == "linux" %}jdix dev --gpu -- {% endif %}'
 
 [tasks."setup:linux"]
-description = "Install Linux packages for desktop builds and the Android emulator (Debian/Ubuntu)"
+description = "Install the jdix sandbox, zsh and Android emulator libraries (Debian/Ubuntu)"
 run = """
 set -eu
 [ "$(uname -s)" = "Linux" ] || { echo "setup:linux only applies to Linux; macOS uses system frameworks."; exit 0; }
 command -v apt-get >/dev/null 2>&1 || { echo "setup:linux expects apt-get (Debian/Ubuntu)."; exit 1; }
-packages="pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev libxkbfile1 patchelf zsh"
+# Desktop build libraries come from flake.nix. libfreetype6 pulls in libpng16,
+# whose package name differs between releases.
+packages="bubblewrap zsh libbsd0 libdbus-1-3 libdrm2 libexpat1 libfreetype6 libgbm1 libice6 libnss3 libpulse0 libsm6 libx11-6 libx11-xcb1 libxext6 libxi6 libxkbfile1"
 missing=""
 for package in $packages; do
   if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'; then
@@ -67,7 +77,7 @@ cargo fetch --manifest-path src-tauri/Cargo.toml --locked
 
 [tasks.dev]
 description = "Run the Tauri desktop development shell"
-run = "pnpm tauri dev"
+run = "{{ vars.desktop_gui }}pnpm tauri dev"
 
 [tasks."dev:web"]
 description = "Run the React UI in a browser"
@@ -299,7 +309,7 @@ run = "pnpm lint"
 
 [tasks."lint:rust"]
 description = "Lint the Rust/Tauri crate"
-run = "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings"
+run = "{{ vars.desktop }}cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings"
 
 [tasks."lint:bootstrap"]
 description = "Lint the remote shell-integration scripts"
@@ -354,12 +364,12 @@ description = "Run SSH and stock Mosh through two temporary NetBird peers on Lin
 run = """
 command -v mosh-server >/dev/null || { echo "Install mosh-server first."; exit 1; }
 cd netbird
-SHITTY_NETBIRD_LAB=1 CGO_ENABLED=1 go test -mod=readonly -count=1 -timeout 8m -v ./lab
+SHITTY_NETBIRD_LAB=1 CGO_ENABLED=1 {{ vars.desktop }}go test -mod=readonly -count=1 -timeout 8m -v ./lab
 """
 
 [tasks."test:rust"]
 description = "Run Rust unit and integration tests"
-run = "cargo test --manifest-path src-tauri/Cargo.toml --locked"
+run = "{{ vars.desktop }}cargo test --manifest-path src-tauri/Cargo.toml --locked"
 
 [tasks.test]
 description = "Run all unit and integration tests"
@@ -427,7 +437,7 @@ run = "node scripts/smoke-project.ts"
 
 [tasks."build:rust"]
 description = "Build the Rust/Tauri desktop binary"
-run = "cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked"
+run = "{{ vars.desktop }}cargo build --manifest-path src-tauri/Cargo.toml --bin shitty --locked"
 
 [tasks.build]
 description = "Build the frontend and Rust/Tauri crate"
