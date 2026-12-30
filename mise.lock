@@ -81,6 +81,23 @@ checksum_source = "mise-versions"
 url = "https://github.com/dagger/dagger/releases/download/v1.0.0/dagger_v1.0.0_darwin_amd64.tar.gz"
 url_api = "https://api.github.com/repos/dagger/dagger/releases/assets/917603191"
 
+[[tools."github:jdx/jdix"]]
+version = "1.9.0"
+backend = "github:jdx/jdix"
+specifiers = ["1.9.0"]
+
+[tools."github:jdx/jdix"."platforms.linux-arm64"]
+checksum = "sha256:4a378e5474dee3c5d95e623df54eb9b6d24f4b7f52dc140972ab710558e2f840"
+url = "https://github.com/jdx/jdix/releases/download/v1.9.0/jdix-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/jdx/jdix/releases/assets/957534217"
+provenance = "github-attestations"
+
+[tools."github:jdx/jdix"."platforms.linux-x64"]
+checksum = "sha256:d2509855c7295221c4cc24a66494dddf3a415399bcc439c397abaa7e9223dd3f"
+url = "https://github.com/jdx/jdix/releases/download/v1.9.0/jdix-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/jdx/jdix/releases/assets/957534220"
+provenance = "github-attestations"
+
 [[tools."github:zizmorcore/zizmor"]]
 version = "1.33.1"
 backend = "github:zizmorcore/zizmor"

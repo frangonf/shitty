@@ -8,10 +8,12 @@ Install the pinned tools and project dependencies.
 
 ```bash
 mise install
-mise run setup:linux   # desktop build + emulator packages (Debian/Ubuntu)
+mise run setup:linux   # jdix sandbox + emulator packages (Debian/Ubuntu)
 mise run install
 mise run hooks:install
 ```
+
+On Linux, `flake.nix` supplies the desktop system libraries through jdix. The Rust, `dev` and NetBird relay tasks enter that shell themselves; run other desktop commands as `mise exec -- jdix dev -- <command>` (add `--gpu` before `--` to open windows), including the editor if rust-analyzer needs to run build scripts. Desktop binaries built this way link to `~/.jdix` and only run on that machine. CI installs the equivalent Debian packages in `ci/src/index.ts`, so add new system libraries in both places. macOS uses its system frameworks.
 
 The application is one React/Vite frontend in `src/` and one Tauri/Rust crate in `src-tauri/`. Two parts sit beside it:
 

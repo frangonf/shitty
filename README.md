@@ -56,9 +56,13 @@ Install [mise](https://mise.jdx.dev/) and run these commands from the checkout. 
 
 ```sh
 mise install
-mise run setup:linux # Debian/Ubuntu system packages
+mise run setup:linux # jdix sandbox and emulator packages (Debian/Ubuntu)
 mise run install
 ```
+
+On Linux, [jdix](https://jdix.jdx.dev/) supplies GTK, WebKitGTK and the other
+desktop libraries from [flake.nix](flake.nix). The first desktop build puts
+about 5 GB in `~/.jdix`. You don't need to install Nix.
 
 Run `mise run dev` to open the desktop app at the SSH connection screen.
 To explore ShittyUI independently, run `mise run dev:reader` and open

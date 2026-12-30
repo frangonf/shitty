@@ -14,6 +14,12 @@ build-script approvals and integrity checks enabled. Prefer
 `pnpm audit -r --fix=update` to overrides when compatible releases resolve the
 advisories. No npm overrides or advisory exclusions are currently needed.
 
+Linux desktop libraries come from the nixpkgs revision in
+[flake.lock](../flake.lock). Dependabot does not update it here; run
+`mise exec -- jdix update`, then `mise run verify`. CI does not use the flake: jdix
+needs user namespaces, which default container settings block. The Dagger Rust
+container installs the equivalent Debian packages instead.
+
 The Dagger module is separate from the frontend workspace. Its generated SDK is
 committed; run `mise exec -- dagger generate -y` after module changes. Its
 `ci/pnpm-lock.yaml` and `ci/pnpm-workspace.yaml` are independent of the frontend.
