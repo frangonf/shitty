@@ -380,8 +380,9 @@ export function TerminalView({
             : "Terminal grid"
         }
         onPointerDown={(event) => {
+          // A default mouse press would blur the textarea after focusInput().
+          event.preventDefault();
           if (event.pointerType === "touch") {
-            event.preventDefault();
             touchGesture.current = beginTerminalGesture(
               event.pointerId,
               event.clientX,
@@ -397,7 +398,6 @@ export function TerminalView({
           }
           focusInput();
           if (!snapshot?.mouseTracking || !onMouse) return;
-          event.preventDefault();
           event.currentTarget.setPointerCapture(event.pointerId);
           onMouse(mouseInput(event, "press"));
         }}
