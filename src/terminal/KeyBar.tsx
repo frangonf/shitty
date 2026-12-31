@@ -16,6 +16,7 @@ interface KeyBarProps {
   onToggleModifier: (modifier: "control" | "alt" | "shift") => void;
   onClearModifiers: () => void;
   onKey: (input: KeyInput) => void;
+  onSelectText?: (() => void) | undefined;
   onOpenSettings: () => void;
 }
 
@@ -25,6 +26,7 @@ export function KeyBar({
   onToggleModifier,
   onClearModifiers,
   onKey,
+  onSelectText,
   onOpenSettings,
 }: KeyBarProps) {
   const { control, alt, shift } = modifiers;
@@ -109,6 +111,17 @@ export function KeyBar({
             {name}
           </button>
         ))}
+        {onSelectText && (
+          <button
+            type="button"
+            className={`${button} min-h-11`}
+            aria-label="Select terminal text"
+            onMouseDown={preserveInputFocus}
+            onClick={onSelectText}
+          >
+            Select
+          </button>
+        )}
         <div className="min-w-2 flex-1" />
         {(
           [

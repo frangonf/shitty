@@ -1073,6 +1073,62 @@ it("waits for authentication before accepting input or timing out the integratio
   );
 });
 
+it("keeps classic selection local and returns from either the key row or Settings", async () => {
+  vi.useFakeTimers();
+  const frame = snapshots.demoSnapshot();
+  Object.defineProperty(frame, "mouseTracking", { value: true });
+  vi.spyOn(snapshots, "decodeSnapshot").mockReturnValue(frame);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {
+    userAgent: "Android",
+    clipboard: { writeText },
+  });
+  await connect();
+  await act(async () => vi.advanceTimersByTimeAsync(32));
+  const input = () => host.querySelector('[aria-label="Terminal input"]');
+  const select = () =>
+    host.querySelector('main[aria-label="Select terminal text"]');
+  const click = (name: string) =>
+    act(() => {
+      [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === name)!
+        .click();
+    });
+  click("Select");
+  expect(input()).toBeNull();
+  expect(select()).not.toBeNull();
+  const back = new Event("shitty:back", { cancelable: true });
+  act(() => {
+    window.dispatchEvent(back);
+  });
+  expect(back.defaultPrevented).toBe(true);
+  expect(input()).not.toBeNull();
+  expect(writeText).not.toHaveBeenCalled();
+
+  act(() => settings().click());
+  changePreference("never");
+  click("Select terminal text");
+  click("Select all");
+  await act(() => {
+    select()!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true }),
+    );
+    return Promise.resolve();
+  });
+  expect(writeText).toHaveBeenCalledOnce();
+  expect(writeText).toHaveBeenCalledWith(
+    expect.stringContaining("shitty - Ghostty terminal"),
+  );
+  expect(input()).not.toBeNull();
+  expect(host.textContent).toContain("Copied to clipboard.");
+  expect(keyRow()).toBeNull();
+  const commands = vi.mocked(invoke).mock.calls.map(([command]) => command);
+  expect(commands).not.toContain("session_key");
+  expect(commands).not.toContain("session_mouse");
+  expect(commands).not.toContain("session_scroll");
+});
+
 it("routes modified Enter and keeps a live HTML screen if the shell feed disappears", async () => {
   vi.useFakeTimers();
   vi.spyOn(snapshots, "decodeSnapshot").mockReturnValue(

@@ -50,6 +50,8 @@ import {
   type BooxRefreshSettings,
 } from "./terminal/TerminalSettings";
 import { TerminalInput } from "./terminal/TerminalInputView";
+import { TerminalSelection } from "./terminal/TerminalSelection";
+import type { Snapshot } from "./terminal/snapshot";
 import { useTerminalSnapshots } from "./terminal/useTerminalSnapshots";
 import { TerminalView } from "./terminal/TerminalView";
 import {
@@ -473,6 +475,7 @@ function TerminalWorkspace({
   const [mosh, setMosh] = useState(false);
   const target = mosh ? { transport: "mosh" as const } : { workspace };
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selection, setSelection] = useState<Snapshot | null>(null);
   const [displayRefreshAvailable, setDisplayRefreshAvailable] = useState(false);
   const eInkPreview = useMemo(() => getRendererFlag("eInkPreview"), []);
   const eInkAvailable = displayRefreshAvailable || eInkPreview;
@@ -659,7 +662,9 @@ function TerminalWorkspace({
   useEffect(() => {
     const onBack = (event: Event): void => {
       if (event.defaultPrevented) return;
-      if (settingsOpen) {
+      if (selection) {
+        setSelection(null);
+      } else if (settingsOpen) {
         setSettingsOpen(false);
       } else if (onOpenSessions) {
         onOpenSessions();
@@ -670,7 +675,7 @@ function TerminalWorkspace({
     };
     window.addEventListener("shitty:back", onBack);
     return () => window.removeEventListener("shitty:back", onBack);
-  }, [onOpenSessions, settingsOpen]);
+  }, [onOpenSessions, settingsOpen, selection]);
 
   useEffect(() => {
     if (seenBell.current === session.bellCount) return;
@@ -896,6 +901,29 @@ function TerminalWorkspace({
 
   if (SHITTY_UI_PREVIEW && preview)
     return <ShittyUiPreview onClose={() => setPreview(false)} />;
+  // Keep the frame under the user's finger stable while the session keeps
+  // pulling output. The live input and pointer handlers stay unmounted here.
+  if (selection && inputReady)
+    return (
+      <TerminalSelection
+        snapshot={selection}
+        cellWidth={gridDimensions.cellWidth}
+        cellHeight={gridDimensions.cellHeight}
+        theme={theme}
+        onClose={(copied) => {
+          setSelection(null);
+          if (copied) setToast("Copied to clipboard.");
+        }}
+      />
+    );
+  const selectText =
+    inputReady && snapshot && !showingShittyUi
+      ? () => {
+          clearKeyModifiers();
+          setSettingsOpen(false);
+          setSelection(snapshot);
+        }
+      : undefined;
   const settingsButton = (
     <button
       type="button"
@@ -1136,6 +1164,7 @@ function TerminalWorkspace({
           onToggleModifier={toggleKeyModifier}
           onClearModifiers={clearKeyModifiers}
           onKey={sendBarKey}
+          onSelectText={selectText}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
@@ -1254,6 +1283,7 @@ function TerminalWorkspace({
               : null
           }
           onOpenSessions={onOpenSessions}
+          onSelectText={selectText}
           onMinimize={onMinimize}
           headerVisible={selectedHeaderVisible}
           orientation={layoutOrientation}
