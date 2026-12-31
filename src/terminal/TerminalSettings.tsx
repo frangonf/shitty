@@ -54,6 +54,7 @@ interface TerminalSettingsProps {
   onKeyRowVisibility: (visibility: KeyRowVisibility) => void;
   onHeaderVisible: (visible: boolean) => void;
   onOpenSessions?: (() => void) | undefined;
+  onSelectText?: (() => void) | undefined;
   onMinimize?: (() => void) | undefined;
   onClose: () => void;
 }
@@ -76,6 +77,7 @@ export function TerminalSettings({
   onKeyRowVisibility,
   onHeaderVisible,
   onOpenSessions,
+  onSelectText,
   onMinimize,
   onClose,
 }: TerminalSettingsProps) {
@@ -114,6 +116,15 @@ export function TerminalSettings({
           </button>
         </div>
 
+        {onSelectText && (
+          <button
+            type="button"
+            className="mb-3 min-h-11 w-full rounded border border-zinc-700 text-sm active:bg-zinc-800"
+            onClick={onSelectText}
+          >
+            Select terminal text
+          </button>
+        )}
         {presentation && session && (
           <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
             <div>

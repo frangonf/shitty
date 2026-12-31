@@ -98,6 +98,20 @@ gesture accumulator, and bounded velocity gain lets a fast swipe cover more
 history without making slow drags uncontrollable. Remote mouse tracking still
 takes precedence over local scrollback.
 
+## Copy from the classic terminal
+
+Scroll to the text you want, then choose **Select** in the key row or
+**Settings → Select terminal text**. This freezes just the visible grid.
+Drag over text in either direction or tap the first and last characters.
+**Select all** covers the visible screen. **Copy** writes the selection to
+the system clipboard. **Cancel** or Android Back returns without copying.
+
+The session continues to receive output. Selection gestures stay local,
+including in programs that track the mouse. Copy joins soft-wrapped lines,
+keeps hard line breaks and omits concealed text. No terminal history is
+saved. In selection mode Ctrl+A selects the grid, Ctrl+C copies and Escape
+returns to the live terminal.
+
 ## Physical acceptance
 
 The fix was accepted on the supported Motorola/Gboard target with this flow:
