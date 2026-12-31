@@ -14,9 +14,25 @@ const LOCAL: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 type Pending = (Channel<server::Msg>, server::ChannelOpenHandle);
 
+enum RemotePolicy {
+    Allow,
+    RejectCancel,
+    StallBind(Arc<tokio::sync::Notify>),
+}
+
 struct Peer {
     target: u16,
     pending: Option<oneshot::Sender<Pending>>,
+    listeners: BTreeMap<u32, JoinHandle<()>>,
+    policy: RemotePolicy,
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        for task in self.listeners.values() {
+            task.abort();
+        }
+    }
 }
 
 impl server::Handler for Peer {
@@ -88,6 +104,65 @@ impl server::Handler for Peer {
         });
         Ok(())
     }
+
+    async fn tcpip_forward(
+        &mut self,
+        address: &str,
+        port: &mut u32,
+        session: &mut server::Session,
+    ) -> Result<bool, Self::Error> {
+        assert_eq!(address, "127.0.0.1");
+        let listen_port = u16::try_from(*port).unwrap();
+        assert!(listen_port >= 1024);
+        if let RemotePolicy::StallBind(signal) = &self.policy {
+            signal.notify_one();
+            return std::future::pending().await;
+        }
+        let Ok(listener) = TcpListener::bind((LOCAL, listen_port)).await else {
+            return Ok(false);
+        };
+        let handle = session.handle();
+        let task = tokio::spawn(async move {
+            while let Ok((mut socket, peer)) = listener.accept().await {
+                let handle = handle.clone();
+                tokio::spawn(async move {
+                    if let Ok(channel) = handle
+                        .channel_open_forwarded_tcpip(
+                            "127.0.0.1",
+                            u32::from(listen_port),
+                            peer.ip().to_string(),
+                            u32::from(peer.port()),
+                        )
+                        .await
+                    {
+                        let _ =
+                            tokio::io::copy_bidirectional(&mut socket, &mut channel.into_stream())
+                                .await;
+                    }
+                });
+            }
+        });
+        assert!(self.listeners.insert(*port, task).is_none());
+        Ok(true)
+    }
+
+    async fn cancel_tcpip_forward(
+        &mut self,
+        address: &str,
+        port: u32,
+        _: &mut server::Session,
+    ) -> Result<bool, Self::Error> {
+        assert_eq!(address, "127.0.0.1");
+        if matches!(self.policy, RemotePolicy::RejectCancel) {
+            return Ok(false);
+        }
+        let Some(task) = self.listeners.remove(&port) else {
+            return Ok(false);
+        };
+        task.abort();
+        let _ = task.await;
+        Ok(true)
+    }
 }
 
 struct Fixture {
@@ -103,11 +178,17 @@ struct Fixture {
 
 impl Fixture {
     async fn connect() -> Self {
+        Self::with_policy(RemotePolicy::Allow).await
+    }
+
+    async fn with_policy(policy: RemotePolicy) -> Self {
         let target = TcpListener::bind((LOCAL, 0)).await.unwrap();
         let (delay, pending) = oneshot::channel();
         let peer = Peer {
             target: target.local_addr().unwrap().port(),
             pending: Some(delay),
+            listeners: BTreeMap::new(),
+            policy,
         };
         let ssh = TcpListener::bind((LOCAL, 0)).await.unwrap();
         let port = ssh.local_addr().unwrap().port();
@@ -178,6 +259,20 @@ impl Fixture {
             destination_host: "service.test".into(),
             destination_port: self.target.local_addr().unwrap().port(),
         }
+    }
+
+    async fn remote_request(&self) -> ForwardRequest {
+        ForwardRequest {
+            direction: Direction::Remote,
+            destination_host: LOCAL.to_string(),
+            ..self.request().await
+        }
+    }
+
+    async fn incoming(&self, port: u16) -> Result<Channel<server::Msg>, russh::Error> {
+        self.server
+            .channel_open_forwarded_tcpip("127.0.0.1", u32::from(port), "127.0.0.1", 54321)
+            .await
     }
 
     async fn disconnected(mut self) {
@@ -254,11 +349,11 @@ async fn local_forward_is_bidirectional_and_stops_open_connections() {
         let source = TcpStream::connect((LOCAL, port)).await.unwrap();
         let target = fixture.target.accept().await.unwrap().0;
         roundtrip(source, target).await;
-        host.forwards.stop(local.id).await.unwrap();
+        host.stop_forward(local.id).await.unwrap();
         assert_eq!(held.read(&mut [0]).await.unwrap(), 0);
         assert_eq!(held_target.read(&mut [0]).await.unwrap(), 0);
         assert!(TcpListener::bind((LOCAL, port)).await.is_ok());
-        assert!(host.forwards.stop(local.id).await.is_err());
+        assert!(host.stop_forward(local.id).await.is_err());
         let remaining = host.forwards.list().await.unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, denied.id);
@@ -285,7 +380,7 @@ async fn stopping_during_open_closes_a_late_channel() {
             .await
             .unwrap();
         let (mut channel, reply) = (&mut fixture.pending).await.unwrap();
-        fixture.host().forwards.stop(local.id).await.unwrap();
+        fixture.host().stop_forward(local.id).await.unwrap();
         assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
         reply.accept().await;
         assert!(matches!(
@@ -333,4 +428,216 @@ async fn bounded_rules_and_streams_end_on_transport_loss() {
     })
     .await
     .expect("loopback SSH deadline");
+}
+
+#[tokio::test]
+async fn remote_forward_uses_the_confirmed_port_and_closes_both_ends() {
+    timeout(Duration::from_secs(15), async {
+        let fixture = Fixture::connect().await;
+        let host = fixture.host();
+        let occupied = TcpListener::bind((LOCAL, 0)).await.unwrap();
+        let mut request = fixture.remote_request().await;
+        let port = occupied.local_addr().unwrap().port();
+        request.listen_port = port;
+        assert!(host.start_forward(request.clone()).await.is_err());
+        assert!(host.forwards.list().await.unwrap().is_empty());
+        assert!(fixture.incoming(port).await.is_err());
+        drop(occupied);
+
+        let remote = host.start_forward(request.clone()).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(&remote).unwrap()["direction"],
+            "remote"
+        );
+        assert!(host.start_forward(request.clone()).await.is_err());
+        let local = host.start_forward(fixture.request().await).await.unwrap();
+        assert_eq!(host.forwards.list().await.unwrap().len(), 2);
+        for listen in [port, local.request.listen_port] {
+            let source = TcpStream::connect((LOCAL, listen)).await.unwrap();
+            let target = fixture.target.accept().await.unwrap().0;
+            roundtrip(source, target).await;
+        }
+
+        let mut source = TcpStream::connect((LOCAL, port)).await.unwrap();
+        let mut target = fixture.target.accept().await.unwrap().0;
+        source.write_all(b"x").await.unwrap();
+        assert_eq!(target.read_u8().await.unwrap(), b'x');
+        host.stop_forward(remote.id).await.unwrap();
+        assert_eq!(target.read(&mut [0]).await.unwrap(), 0);
+        assert_eq!(source.read(&mut [0]).await.unwrap(), 0);
+        assert!(TcpListener::bind((LOCAL, port)).await.is_ok());
+        assert!(fixture.incoming(port).await.is_err());
+        assert_eq!(host.forwards.list().await.unwrap()[0].id, local.id);
+
+        let mut changed = request.clone();
+        changed.destination_port = local.request.listen_port;
+        assert!(host.start_forward(changed).await.is_err());
+        let restarted = host.start_forward(request).await.unwrap();
+        assert_ne!(restarted.id, remote.id);
+        assert!(host.stop_forward(remote.id).await.is_err());
+        host.stop_forward(restarted.id).await.unwrap();
+        fixture.manager.disconnect(fixture.id).await.unwrap();
+        fixture.disconnected().await;
+    })
+    .await
+    .expect("remote loopback deadline");
+}
+
+#[tokio::test]
+async fn remote_channels_must_match_the_session_and_loopback_listener() {
+    timeout(Duration::from_secs(15), async {
+        let fixture = Fixture::connect().await;
+        let other = Fixture::connect().await;
+        let request = fixture.remote_request().await;
+        let port = request.listen_port;
+        let remote = fixture.host().start_forward(request).await.unwrap();
+        assert!(other.incoming(port).await.is_err());
+        assert!(other.host().stop_forward(remote.id).await.is_err());
+
+        let p = u32::from(port);
+        for (address, port, origin, origin_port) in [
+            ("0.0.0.0", p, "127.0.0.1", 42),
+            ("localhost", p, "127.0.0.1", 42),
+            ("127.0.0.1", p + 1, "127.0.0.1", 42),
+            ("127.0.0.1", p + 65536, "127.0.0.1", 42),
+            ("127.0.0.1", p, "192.0.2.1", 42),
+            ("127.0.0.1", p, "127.0.0.1", 0),
+            ("127.0.0.1", p, "127.0.0.1", 65536),
+        ] {
+            let result = fixture
+                .server
+                .channel_open_forwarded_tcpip(address, port, origin, origin_port)
+                .await;
+            assert!(matches!(
+                result,
+                Err(russh::Error::ChannelOpenFailure(
+                    russh::ChannelOpenFailure::AdministrativelyProhibited
+                ))
+            ));
+        }
+        let mut channels = Vec::new();
+        let mut targets = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            channels.push(fixture.incoming(port).await.unwrap());
+            targets.push(fixture.target.accept().await.unwrap().0);
+        }
+        assert!(fixture.incoming(port).await.is_err());
+        fixture.transport.abort();
+        fixture.disconnected().await;
+        for mut target in targets {
+            assert_eq!(target.read(&mut [0]).await.unwrap(), 0);
+        }
+        other.manager.disconnect(other.id).await.unwrap();
+        other.disconnected().await;
+    })
+    .await
+    .expect("remote routing deadline");
+}
+
+#[tokio::test]
+async fn rejected_cancel_still_revokes_the_route_and_prevents_reuse() {
+    timeout(Duration::from_secs(10), async {
+        let fixture = Fixture::with_policy(RemotePolicy::RejectCancel).await;
+        let host = fixture.host();
+        let request = fixture.remote_request().await;
+        let port = request.listen_port;
+        let remote = host.start_forward(request.clone()).await.unwrap();
+        let _channel = fixture.incoming(port).await.unwrap();
+        let mut target = fixture.target.accept().await.unwrap().0;
+        let error = host.stop_forward(remote.id).await.unwrap_err();
+        assert!(error.contains("did not confirm closing"));
+        assert_eq!(target.read(&mut [0]).await.unwrap(), 0);
+        assert!(host.forwards.list().await.unwrap().is_empty());
+        assert!(fixture.incoming(port).await.is_err());
+        assert!(
+            host.start_forward(request)
+                .await
+                .unwrap_err()
+                .contains("another server port")
+        );
+        fixture.manager.disconnect(fixture.id).await.unwrap();
+        fixture.disconnected().await;
+    })
+    .await
+    .expect("remote cancellation deadline");
+}
+
+#[tokio::test]
+async fn late_bind_is_cancelled_and_never_activates_a_route() {
+    timeout(Duration::from_secs(10), async {
+        let fixture = Fixture::connect().await;
+        let host = fixture.host();
+        let request = fixture.remote_request().await;
+        let port = request.listen_port;
+        {
+            let client = host.client.upgrade().unwrap();
+            let mut ports = host.forwards.changes.lock().await;
+            // Expire immediately after submitting the request. The server
+            // confirms the bind after the client has queued its cancellation.
+            let result = host
+                .forwards
+                .bind_remote(&client, &mut ports, &request, std::future::ready(()))
+                .await;
+            assert!(
+                result
+                    .unwrap_err()
+                    .contains("did not confirm the requested")
+            );
+        }
+        assert!(host.forwards.list().await.unwrap().is_empty());
+        assert!(fixture.incoming(port).await.is_err());
+        assert!(TcpListener::bind((LOCAL, port)).await.is_ok());
+        assert!(host.start_forward(request).await.is_err());
+        fixture.manager.disconnect(fixture.id).await.unwrap();
+        fixture.disconnected().await;
+    })
+    .await
+    .expect("late remote bind deadline");
+}
+
+#[tokio::test]
+async fn remote_target_can_come_online_after_the_listener() {
+    timeout(Duration::from_secs(10), async {
+        let fixture = Fixture::connect().await;
+        let target = tokio::net::TcpSocket::new_v4().unwrap();
+        target.bind((LOCAL, 0).into()).unwrap();
+        let mut request = fixture.remote_request().await;
+        let port = request.listen_port;
+        request.destination_port = target.local_addr().unwrap().port();
+        fixture.host().start_forward(request).await.unwrap();
+        assert!(matches!(
+            fixture.incoming(port).await,
+            Err(russh::Error::ChannelOpenFailure(
+                russh::ChannelOpenFailure::ConnectFailed
+            ))
+        ));
+        let target = target.listen(1).unwrap();
+        let _channel = fixture.incoming(port).await.unwrap();
+        let mut connected = target.accept().await.unwrap().0;
+        fixture.manager.disconnect(fixture.id).await.unwrap();
+        assert_eq!(connected.read(&mut [0]).await.unwrap(), 0);
+        fixture.disconnected().await;
+    })
+    .await
+    .expect("remote target deadline");
+}
+
+#[tokio::test]
+async fn disconnect_interrupts_a_stalled_remote_bind() {
+    timeout(Duration::from_secs(8), async {
+        let signal = Arc::new(tokio::sync::Notify::new());
+        let fixture = Fixture::with_policy(RemotePolicy::StallBind(signal.clone())).await;
+        let host = fixture.host();
+        let request = fixture.remote_request().await;
+        let (start, ()) = tokio::join!(host.start_forward(request), async {
+            signal.notified().await;
+            assert!(host.forwards.list().await.unwrap().is_empty());
+            fixture.manager.disconnect(fixture.id).await.unwrap();
+        });
+        assert_eq!(start.unwrap_err(), ENDED);
+        fixture.transport.abort();
+        fixture.disconnected().await;
+    })
+    .await
+    .expect("disconnect waited for the remote server");
 }
