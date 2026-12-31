@@ -252,6 +252,26 @@ reclaims its worker under memory pressure. Returning via browser history
 to a disposed guest requires a fresh start. No service worker, guest assets
 or new Android permissions ship in the SSH app.
 
+### Take selected results to another device
+
+Enable capture before running a command. In **Guest settings**, choose
+**Add captured output** and review each excerpt. Replace its label or
+edit its text to remove sensitive values. **Download reviewed results**
+writes an unencrypted JSON file. The file contains labels, edited text,
+exit codes and truncation markers. Output may itself contain echoed
+commands, names, credentials or other sensitive material.
+
+On another guest use **Open results file** to read those excerpts even
+offline. The imported results stay separate from the live prompt and
+history. Treat every label and exit code as an unverified claim. The file
+cannot restore a process, replay keystrokes or reconnect to a host. Only
+the selected excerpts leave the tab when you download them.
+
+The local `shittyui.guest-results` format uses version 1. It accepts one
+to eight results up to 256 KiB total. It is separate from the semantic
+feed protocol and contains no terminal grid, command field, working
+directory, guest filesystem or host credentials.
+
 ### Shell and screen boundaries
 
 `createCommandShell` from `@potty/session/guest` starts in `/work`. Directory,

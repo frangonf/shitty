@@ -1,4 +1,6 @@
 import { useRef, useState } from "react";
+import type { ShittyUiSnapshot } from "@shittyui/core";
+import { PortableResults } from "./PortableResults";
 
 const script = "/guest-cache.js";
 const prefix = "shittyui-guest-";
@@ -65,7 +67,11 @@ async function removeOffline() {
   }
 }
 
-export function GuestMenu() {
+export function GuestMenu({
+  snapshot = null,
+}: {
+  snapshot?: ShittyUiSnapshot | null;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [enabled, setEnabled] = useState(false);
@@ -150,6 +156,7 @@ export function GuestMenu() {
           </p>
         )}
         {message && <p role="alert">{message}</p>}
+        <PortableResults snapshot={snapshot} />
         <button onClick={() => dialog.current?.close()}>Close</button>
       </dialog>
     </>

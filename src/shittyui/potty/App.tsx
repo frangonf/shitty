@@ -204,7 +204,7 @@ export function App({ guest }: { guest: CommandShell }) {
   return (
     <main aria-label="ShittyUI commands">
       <header className="topbar">
-        <GuestMenu />
+        <GuestMenu snapshot={snapshot} />
         <h1>ShittyUI</h1>
         <span className="engine" title="Potty · Unkernel Linux">
           Browser Linux
