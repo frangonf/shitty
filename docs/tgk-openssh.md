@@ -22,7 +22,7 @@ home and no Vim configuration. The fixtures use local files only.
   the decoded pixels of an SVG and a bar chart.
 - Load an interactive local HTML page. Send a key over SSH and check that
   the page changes from red to blue.
-- Observe eight changes in the animated demo, quit and check the return
+- Observe eight successive frames of the animated demo, quit and check the return
   to a text prompt.
 
 The test fails on a stage timeout, an unexpected host key or a missing
