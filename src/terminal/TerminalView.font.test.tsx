@@ -146,6 +146,14 @@ describe("terminal font readiness", () => {
       fillText() {},
     } as unknown as CanvasRenderingContext2D);
     const snapshot = demoSnapshot();
+    // Give the measured viewport enough room for every cell. During a
+    // pending zoom the renderer clips the backing store to this rectangle.
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(
+      snapshot.cols * 9,
+    );
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(
+      snapshot.rows * 20,
+    );
     Object.defineProperty(snapshot, "mouseTracking", { value: true });
     const host = document.createElement("div");
     const root = createRoot(host);

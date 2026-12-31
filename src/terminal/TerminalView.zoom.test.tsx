@@ -74,6 +74,12 @@ it("remeasures the PTY and repaints without allocating the old grid at the new s
       cellWidth: 4,
       cellHeight: 10,
     });
+    expect(resize.mock.calls[0]?.[1]).toEqual({
+      cols: 48,
+      rows: 20,
+      cellWidth: 12,
+      cellHeight: 30,
+    });
     expect([canvas.width, canvas.height]).toEqual([576, 600]);
     expect([...fonts].some((font) => font.includes("8px"))).toBe(true);
     fonts.clear();
@@ -86,6 +92,12 @@ it("remeasures the PTY and repaints without allocating the old grid at the new s
       rows: 5,
       cellWidth: 16,
       cellHeight: 39,
+    });
+    expect(resize.mock.calls[1]?.[1]).toEqual({
+      cols: 12,
+      rows: 5,
+      cellWidth: 48,
+      cellHeight: 117,
     });
     expect([canvas.width, canvas.height]).toEqual([576, 585]);
     expect([canvas.style.width, canvas.style.height]).toEqual([
