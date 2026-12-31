@@ -41,6 +41,15 @@ zeroize = { version = "=1.9.2", features = ["derive"] }
 nix = { version = "=0.31.4", features = ["fs", "process", "signal", "term", "user"] }
 tokio = { version = "=1.55.0", features = ["process"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+hmac = "=0.13.0"
+sha2 = "=0.11.3"
+
+# Run the Android bridge and its real helper against Linux PTYs in tests.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+hmac = "=0.13.0"
+sha2 = "=0.11.3"
+
 # Keep debug links within CI and Android debug-build storage limits while
 # retaining line tables for useful crash locations.
 [profile.dev]

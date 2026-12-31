@@ -13,7 +13,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 
-/** Keeps the process available to live SSH sessions and exposes a return shortcut. */
+/** Keeps the process available to live terminals and exposes a return shortcut. */
 class SessionIndicatorService : Service() {
     companion object {
         private const val CHANNEL = "ssh-sessions"

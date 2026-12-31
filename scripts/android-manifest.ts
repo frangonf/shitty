@@ -337,19 +337,28 @@ export function hardenAndroidManifest(manifest: string): string {
     configured = configured.replace(activity, themed);
   }
 
-  for (const permission of [
-    "USE_BIOMETRIC",
-    "POST_NOTIFICATIONS",
-    "FOREGROUND_SERVICE",
-    "FOREGROUND_SERVICE_SPECIAL_USE",
+  for (const name of [
+    "android.permission.USE_BIOMETRIC",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.FOREGROUND_SERVICE",
+    "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+    "com.termux.permission.RUN_COMMAND",
   ]) {
-    const name = `android.permission.${permission}`;
     if (!configured.includes(`"${name}"`)) {
       configured = configured.replace(
         "<application",
         `<uses-permission android:name="${name}" />\n  <application`,
       );
     }
+  }
+  if (!configured.includes('<package android:name="com.termux"')) {
+    const termux = '<package android:name="com.termux" />';
+    configured = configured.includes("</queries>")
+      ? configured.replace("</queries>", `${termux}\n  </queries>`)
+      : configured.replace(
+          "<application",
+          `<queries>${termux}</queries>\n  <application`,
+        );
   }
   if (!configured.includes('android:name=".SessionIndicatorService"')) {
     configured = configured.replace(
@@ -361,12 +370,15 @@ export function hardenAndroidManifest(manifest: string): string {
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keep user-initiated interactive SSH sessions open while the app is minimized." />
+                android:value="Keep user-initiated interactive terminal sessions open while the app is minimized." />
         </service>
     </application>`,
     );
   }
-  return configured;
+  return configured.replace(
+    "Keep user-initiated interactive SSH sessions open",
+    "Keep user-initiated interactive terminal sessions open",
+  );
 }
 
 const BOOX_SDK = {

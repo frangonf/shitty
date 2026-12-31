@@ -941,47 +941,104 @@ async function clickSessionButton(label: string) {
   await act(() => Promise.resolve(button!.click()));
 }
 
-it("opens a local PTY only on request and keeps it separate from a live SSH session", async () => {
-  expect(sessionButton("Open local shell")).toBeUndefined();
-  let local!: { onmessage: (event: SessionEvent) => void };
+it.each([
+  ["desktop", "Open local shell", "Local shell"],
+  ["termux", "Open Termux shell", "Termux shell"],
+])(
+  "opens a %s PTY only on request and switches between it and a live SSH session",
+  async (kind, launch, title) => {
+    expect(sessionButton(launch)).toBeUndefined();
+    let local!: { onmessage: (event: SessionEvent) => void };
+    const fallback = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation((command, args, options) => {
+      if (command === "session_local_kind") return Promise.resolve(kind);
+      if (command === "session_local_start") {
+        expect(Object.keys(args!).sort()).toEqual(["events", "grid"]);
+        local = (args as { events: typeof local }).events;
+        local.onmessage({ type: "status", status: "connected" });
+        return Promise.resolve(2);
+      }
+      if (command === "session_disconnect")
+        local.onmessage({ type: "status", status: "disconnected" });
+      return fallback(command, args, options);
+    });
+    await restartApp();
+    expect(sessionButton(launch)).toBeDefined();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "session_local_start",
+      expect.anything(),
+    );
+    await connect();
+    await clickSessionButton("Sessions");
+    const remote = host
+      .querySelector("li > button")!
+      .getAttribute("aria-label")!;
+    if (kind === "termux")
+      act(() =>
+        sessionButton(launch)!
+          .closest("details")!
+          .querySelector("summary")!
+          .click(),
+      );
+    await clickSessionButton(launch);
+    expect(host.querySelector("h1")?.textContent).toContain(title);
+    await clickSessionButton("Sessions");
+    await clickSessionButton(remote);
+    expect(host.querySelector("h1")?.textContent).not.toContain(title);
+    await clickSessionButton("Sessions");
+    await clickSessionButton(title);
+    expect(host.querySelector("h1")?.textContent).toContain(title);
+    expect(host.textContent).not.toContain("ShittyUI");
+    expect(host.querySelector('[aria-label="Terminal input"]')).not.toBeNull();
+    act(() => settings().click());
+    expect(host.textContent).not.toMatch(
+      /Port forwarding|Pi coding agent|Potty jobs/i,
+    );
+    await clickSessionButton("End shell");
+    expect(host.querySelector("h1")?.textContent).toBe("Sessions");
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.querySelector("li")?.textContent).toContain("Disconnect");
+    expect(invoke).toHaveBeenCalledWith("session_disconnect", { sessionId: 2 });
+    expect(invoke).not.toHaveBeenCalledWith(
+      "session_ui_snapshot",
+      expect.objectContaining({ sessionId: 2 }),
+    );
+  },
+);
+
+it("explains Termux before requesting permission and retries only on a new tap", async () => {
   const fallback = vi.mocked(invoke).getMockImplementation()!;
+  let attempts = 0;
   vi.mocked(invoke).mockImplementation((command, args, options) => {
-    if (command === "session_local_kind") return Promise.resolve("desktop");
+    if (command === "session_local_kind") return Promise.resolve("termux");
     if (command === "session_local_start") {
       expect(Object.keys(args!).sort()).toEqual(["events", "grid"]);
-      local = (args as { events: typeof local }).events;
-      local.onmessage({ type: "status", status: "connected" });
-      return Promise.resolve(2);
+      if (++attempts === 1)
+        return Promise.reject(new Error("Termux permission denied."));
+      const { events } = args as {
+        events: { onmessage: (event: SessionEvent) => void };
+      };
+      events.onmessage({ type: "status", status: "connected" });
+      return Promise.resolve(3);
     }
-    if (command === "session_disconnect")
-      local.onmessage({ type: "status", status: "disconnected" });
     return fallback(command, args, options);
   });
   await restartApp();
-  expect(sessionButton("Open local shell")).toBeDefined();
-  expect(invoke).not.toHaveBeenCalledWith(
-    "session_local_start",
-    expect.anything(),
-  );
-  await connect();
-  await clickSessionButton("Sessions");
-  await clickSessionButton("Open local shell");
-  expect(host.querySelector("h1")?.textContent).toContain("Local shell");
+  const setup = sessionButton("Open Termux shell")!.closest("details")!;
+  expect(setup.open).toBe(false);
+  act(() => setup.querySelector("summary")!.click());
+  expect(setup.textContent).toContain("allow-external-apps=true");
+  expect(setup.textContent).toContain("pkg install python");
+  expect(attempts).toBe(0);
+  await clickSessionButton("Open Termux shell");
+  expect(host.textContent).toContain("Termux permission denied.");
+  expect(attempts).toBe(1);
+  await clickSessionButton("Open Termux shell");
+  expect(host.querySelector("h1")?.textContent).toContain("Termux shell");
+  expect(host.querySelector("h1")?.textContent).toContain("This device");
   expect(host.textContent).not.toContain("ShittyUI");
-  expect(host.querySelector('[aria-label="Terminal input"]')).not.toBeNull();
-  act(() => settings().click());
-  expect(host.textContent).not.toMatch(
-    /Port forwarding|Pi coding agent|Potty jobs/i,
-  );
-  await clickSessionButton("End shell");
-  expect(host.querySelector("h1")?.textContent).toBe("Sessions");
-  expect(host.querySelectorAll("li")).toHaveLength(1);
-  expect(host.querySelector("li")?.textContent).toContain("Disconnect");
-  expect(invoke).toHaveBeenCalledWith("session_disconnect", { sessionId: 2 });
-  expect(invoke).not.toHaveBeenCalledWith(
-    "session_ui_snapshot",
-    expect.objectContaining({ sessionId: 2 }),
-  );
+  expect(invoke).not.toHaveBeenCalledWith("session_connect", expect.anything());
+  expect(attempts).toBe(2);
 });
 
 it("reports local startup failures on the connection screen without trying SSH", async () => {

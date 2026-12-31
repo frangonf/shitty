@@ -1,6 +1,6 @@
 //! Common session lifecycle and terminal commands. The SSH adapter alone
 //! supplies an authenticated host and host-key decision capability.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 pub(crate) mod local;
 mod registry;
 

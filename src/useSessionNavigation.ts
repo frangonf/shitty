@@ -19,7 +19,7 @@ import {
 import type { TerminalViewMode } from "./terminal/terminalViewMode";
 
 export type Transport = "ssh" | "mosh";
-export type LocalKind = "desktop";
+export type LocalKind = "desktop" | "termux";
 
 export type ConnectionRequest =
   | { transport: LocalKind }
@@ -88,7 +88,8 @@ export function useSessionNavigation(
     let active = true;
     void invoke<string | null>("session_local_kind")
       .then((kind) => {
-        if (active && kind === "desktop") setLocalKind(kind);
+        if (active && (kind === "desktop" || kind === "termux"))
+          setLocalKind(kind);
       })
       .catch(() => {
         // Older hosts still support ordinary SSH.
@@ -242,7 +243,7 @@ export function useSessionNavigation(
       };
       let destination: Destination;
       let sessionId: number;
-      if (request.transport === "desktop") {
+      if (!("host" in request) && !("profile" in request)) {
         destination = { transport: request.transport };
         sessionId = await invoke<number>("session_local_start", {
           grid,

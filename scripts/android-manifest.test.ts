@@ -69,6 +69,27 @@ await test("registers the private foreground service and notification permission
   assert.equal(hardenAndroidManifest(configured), configured);
 });
 
+await test("declares Termux visibility and the runtime permission exactly once", () => {
+  for (const existing of [
+    "",
+    '<queries><package android:name="org.example" /></queries>',
+  ]) {
+    const manifest = `<manifest>${existing}<application></application></manifest>`;
+    const configured = hardenAndroidManifest(manifest);
+    assert.match(
+      configured,
+      /<uses-permission android:name="com\.termux\.permission\.RUN_COMMAND" \/>/,
+    );
+    assert.match(
+      configured,
+      /<queries>[^]*<package android:name="com\.termux" \/>[^]*<\/queries>/,
+    );
+    assert.equal(configured.match(/<queries>/g)?.length, 1);
+    if (existing) assert.match(configured, /org\.example/);
+    assert.equal(hardenAndroidManifest(configured), configured);
+  }
+});
+
 await test("hardening is idempotent when attributes are missing", () => {
   const manifest = `<manifest>
   <application android:label="shitty">
