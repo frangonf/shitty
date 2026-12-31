@@ -5,6 +5,7 @@ ci/clients
 ci/entrypoint
 src-tauri/gen
 src-tauri/target
+src/shittyui/potty/sdk/**/*.d.mts
 pnpm-lock.yaml
 ci/pnpm-lock.yaml
 mise.lock

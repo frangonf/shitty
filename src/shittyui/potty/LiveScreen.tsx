@@ -1,15 +1,12 @@
-import {
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { TerminalGrid } from "../../terminal/LiveVtSurface";
 import type { ShittyUiHandle } from "@shittyui/react";
-import type { Key, LiveJob, MouseRequest } from "./liveJob";
-import { keyEvent } from "./runtime";
-import { copyTextToClipboard } from "../../terminal/clipboard";
+import { keyEvent, type Listener, type TerminalInput } from "@potty/session";
+import type { LiveJob } from "./liveJob";
+import { projectScreen } from "./screen";
+
+type Key = Extract<TerminalInput, { type: "key" }>;
+type MouseRequest = Extract<TerminalInput, { type: "mouse" }>;
 
 const fontSize = 13;
 const cellHeight = 18;
@@ -17,10 +14,15 @@ const cellHeight = 18;
 /** Leave ordinary selection and scrolling alone unless the VT requests mouse reports. */
 function useTerminalMouse(
   job: LiveJob,
-  enabled: boolean,
+  frame: ReturnType<typeof projectScreen> | null,
   keys: RefObject<HTMLTextAreaElement | null>,
 ) {
   const ref = useRef<HTMLDivElement>(null);
+  const latest = useRef(frame);
+  useLayoutEffect(() => {
+    latest.current = frame;
+  }, [frame]);
+  const enabled = !!frame?.mouseTracking;
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !enabled) return;
@@ -31,11 +33,11 @@ function useTerminalMouse(
       button: MouseRequest["button"],
     ) => {
       const bounds = el.getBoundingClientRect();
-      const frame = job.frame();
+      const frame = latest.current;
       if (!frame?.mouseTracking || !bounds.width || !bounds.height) return;
       const coordinate = (offset: number, pixels: number, cells: number) =>
         Math.min(cells - 1, Math.max(0, Math.floor((offset * cells) / pixels)));
-      job.send({
+      return job.send({
         type: "mouse",
         action,
         button,
@@ -53,9 +55,9 @@ function useTerminalMouse(
         if (!button || e.shiftKey || drag) return;
         e.preventDefault();
         keys.current?.focus({ preventScroll: true });
+        if (!send(e, "press", button)) return;
         drag = { id: e.pointerId, button };
         el.setPointerCapture(e.pointerId);
-        send(e, "press", button);
       },
       options,
     );
@@ -97,23 +99,37 @@ function useTerminalMouse(
 
 export function LiveScreen({
   job,
+  onEvent,
   reader,
   wide,
   viewer,
   keys,
 }: {
   job: LiveJob;
+  onEvent: Listener;
   reader: RefObject<HTMLDivElement | null>;
   viewer: RefObject<ShittyUiHandle | null>;
   wide: boolean;
   keys: RefObject<HTMLTextAreaElement | null>;
 }) {
-  const screen = useSyncExternalStore(job.subscribe, job.frame);
-  const mouse = useTerminalMouse(job, !!screen?.mouseTracking, keys);
+  const [screen, setScreen] = useState<ReturnType<typeof projectScreen> | null>(
+    null,
+  );
+  useLayoutEffect(
+    () =>
+      job.terminal.subscribe((event) => {
+        if (event.type === "snapshot")
+          setScreen(projectScreen(event.snapshot, event.sequence));
+        else onEvent(event);
+      }),
+    [job, onEvent],
+  );
+  const mouse = useTerminalMouse(job, screen, keys);
   const probe = useRef<HTMLSpanElement>(null);
   const [cellWidth, setWidth] = useState(8);
   useLayoutEffect(() => {
     const el = reader.current!;
+    let size: { cols: number; rows: number } | undefined;
     const resize = () => {
       const width = probe.current!.getBoundingClientRect().width / 10;
       if (!width || !el.clientWidth || !el.clientHeight) return;
@@ -126,7 +142,8 @@ export function LiveScreen({
         100,
         Math.max(4, Math.floor((el.clientHeight - 45) / cellHeight)),
       );
-      job.resize(cols, rows);
+      if (cols === size?.cols && rows === size.rows) return;
+      if (job.send({ type: "resize", cols, rows })) size = { cols, rows };
     };
     const observer = new ResizeObserver(resize);
     observer.observe(el);
@@ -185,14 +202,24 @@ const controls = [
 
 export function LiveKeys({
   job,
-  onStop,
+  classic,
   keys,
 }: {
   job: LiveJob;
-  onStop: () => void;
+  classic: boolean;
   keys: RefObject<HTMLTextAreaElement | null>;
 }) {
   const pressed = useRef(new Map<string, Key>());
+  const composing = useRef<string | undefined>(undefined);
+  function clearInput() {
+    pressed.current.clear();
+    composing.current = undefined;
+  }
+  useLayoutEffect(() => {
+    clearInput();
+    window.addEventListener("blur", clearInput);
+    return () => window.removeEventListener("blur", clearInput);
+  }, [job, classic]);
   const [confirmEnd, setConfirmEnd] = useState(false);
   function commit(input: HTMLTextAreaElement) {
     const text = input.value;
@@ -215,8 +242,9 @@ export function LiveKeys({
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
-                job.send({ ...action, action: "press" });
-                job.send({ ...action, action: "release" });
+                if (label === "Ctrl+C") job.interrupt();
+                else if (job.send({ ...action, action: "press" }))
+                  job.send({ ...action, action: "release" });
               }}
             >
               {label}
@@ -225,51 +253,66 @@ export function LiveKeys({
         })}
       </div>
       <div className="key-entry">
-        <textarea
-          autoFocus
-          ref={keys}
-          rows={1}
-          aria-label="Live terminal input"
-          placeholder="Send keys to program"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          onFocus={() => job.send({ type: "focus", focused: true })}
-          onBlur={() => {
-            pressed.current.clear();
-            job.send({ type: "focus", focused: false });
-          }}
-          onKeyDown={(e) => {
-            if (
-              e.shiftKey &&
-              ((e.ctrlKey && e.code === "KeyV") || e.key === "Insert")
-            )
-              return;
-            const key = keyEvent(e.nativeEvent);
-            if (!key) return;
-            e.preventDefault();
-            pressed.current.set(key.code, key);
-            job.send(key);
-          }}
-          onKeyUp={(e) => {
-            const key = pressed.current.get(e.code || e.key);
-            if (!key) return;
-            pressed.current.delete(key.code);
-            job.send({ ...key, action: "release" });
-          }}
-          onCompositionEnd={(e) => commit(e.currentTarget)}
-          onInput={(e) => {
-            if (!e.nativeEvent.isComposing) commit(e.currentTarget);
-          }}
-          onPaste={(e) => {
-            e.preventDefault();
-            const text = e.clipboardData.getData("text/plain");
-            if (text) job.send({ type: "paste", text });
-          }}
-        />
+        {!classic && (
+          <textarea
+            autoFocus
+            ref={keys}
+            rows={1}
+            aria-label="Live terminal input"
+            placeholder="Send keys to program"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            onFocus={() => job.send({ type: "focus", focused: true })}
+            onBlur={(e) => {
+              clearInput();
+              e.currentTarget.value = "";
+              job.send({ type: "focus", focused: false });
+            }}
+            onKeyDown={(e) => {
+              if (
+                e.shiftKey &&
+                ((e.ctrlKey && e.code === "KeyV") || e.key === "Insert")
+              )
+                return;
+              const key = keyEvent(e.nativeEvent);
+              if (!key) return;
+              e.preventDefault();
+              if (e.repeat && !pressed.current.has(key.code)) return;
+              if (job.send(key)) pressed.current.set(key.code, key);
+            }}
+            onKeyUp={(e) => {
+              const key = pressed.current.get(e.code || e.key);
+              if (!key) return;
+              pressed.current.delete(key.code);
+              job.send({ ...key, action: "release" });
+            }}
+            onCompositionStart={() => {
+              composing.current = job.terminal.commandId;
+            }}
+            onCompositionEnd={(e) => {
+              if (
+                composing.current &&
+                composing.current === job.terminal.commandId
+              )
+                commit(e.currentTarget);
+              else e.currentTarget.value = "";
+              composing.current = undefined;
+            }}
+            onInput={(e) => {
+              if (!e.nativeEvent.isComposing && !composing.current)
+                commit(e.currentTarget);
+            }}
+            onPaste={(e) => {
+              e.preventDefault();
+              const text = e.clipboardData.getData("text/plain");
+              if (text) job.send({ type: "paste", text });
+            }}
+          />
+        )}
         <button
           type="button"
-          title="End the shell and discard its variables"
+          title="Stop the guest and discard all files"
           aria-expanded={confirmEnd}
           onClick={() => setConfirmEnd(!confirmEnd)}
         >
@@ -282,7 +325,7 @@ export function LiveKeys({
           role="group"
           aria-label="End shell confirmation"
         >
-          <span>End this shell and discard its variables?</span>
+          <span>Stop this guest and discard all files?</span>
           <button
             type="button"
             onClick={() => {
@@ -292,35 +335,11 @@ export function LiveKeys({
           >
             Cancel
           </button>
-          <button type="button" onClick={onStop}>
+          <button type="button" onClick={() => job.stop()}>
             End now
           </button>
         </div>
       )}
     </div>
-  );
-}
-
-export function FinalScreen({ text }: { text: string }) {
-  const [status, setStatus] = useState("");
-  return (
-    <details className="final-screen">
-      <summary>Final screen · {text.split("\n").length} rows</summary>
-      <div className="screen-note">
-        Visible rows at exit
-        <button
-          type="button"
-          onClick={() => {
-            void copyTextToClipboard(text).then(
-              () => setStatus("Copied"),
-              () => setStatus("Copy failed"),
-            );
-          }}
-        >
-          {status || "Copy screen"}
-        </button>
-      </div>
-      <pre className="terminal-font">{text}</pre>
-    </details>
   );
 }

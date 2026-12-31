@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { it, expect } from "vitest";
-import { projectScreen, screenText, type Screen } from "./screen";
+import { projectScreen } from "./screen";
+import type { Snapshot } from "@potty/session";
 import { FLAG_BOLD, FLAG_REVERSE } from "../../terminal/snapshot";
-const frame: Screen = {
+const frame: Snapshot = {
+  visibleLines: [{ row: 1, text: "hidden text" }],
   cols: 12,
   rows: 4,
   isAltScreen: false,
@@ -23,14 +25,15 @@ it("preserves sparse cell positions, styled runs and wide glyphs", () => {
   const view = projectScreen(frame, 1);
   expect(view.rows[0]!.runs).toMatchObject([
     { startCol: 1, columnSpan: 2, flags: FLAG_BOLD, text: "ab", fg: 0xff9900 },
+    { startCol: 3, columnSpan: 2, flags: 0, text: "  " },
     { startCol: 5, columnSpan: 2, flags: FLAG_REVERSE },
     { startCol: 7 },
   ]);
   expect(view.cursor).toMatchObject({ row: 1, col: 3 });
-  expect(screenText(view)).toBe(" ab  界c\n\n   !");
+  expect(JSON.stringify(view)).not.toContain("hidden text");
   expect(JSON.stringify(view)).not.toContain('"x"');
 });
-it("replaces erased content, preserves alternate screen geometry and omits it from history", () => {
+it("replaces erased content, preserves alternate screen geometry", () => {
   const view = projectScreen(
     { ...frame, isAltScreen: true, cursorVisible: false },
     2,
@@ -38,6 +41,9 @@ it("replaces erased content, preserves alternate screen geometry and omits it fr
   expect(view.cursor).toBeNull();
   expect(view.rows).toHaveLength(4);
   expect(view.cols).toBe(12);
-  expect(screenText(view)).toBe("");
-  expect(screenText(projectScreen({ ...frame, cells: [] }, 3))).toBe("");
+  expect(
+    projectScreen({ ...frame, cells: [] }, 3).rows.every(
+      (row) => !row.runs.length,
+    ),
+  ).toBe(true);
 });

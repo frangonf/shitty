@@ -46,6 +46,61 @@ try {
       await grid.filter({ hasText: text }).waitFor();
       assert.equal(await page.locator(".reader canvas").count(), 0);
     };
+    const capture = page.getByRole("checkbox", { name: "Capture output" });
+    await capture.waitFor();
+    assert.equal(await capture.isChecked(), false);
+    assert.equal(page.workers().length, 1);
+    const worker = page.workers()[0]!;
+    await run("printf 'uncaptured-%s\\n' example");
+    await exit();
+    await last.getByText("Capture was off.").waitFor();
+    assert.equal(await last.locator("[data-output-line]").count(), 0);
+    await click("Terminal");
+    await page
+      .locator(".terminal pre")
+      .filter({ hasText: "uncaptured-example" })
+      .waitFor({ state: "attached" });
+    await click("ShittyUI");
+    await capture.check();
+    await run("printf '\\033[31mred\\033[0m'");
+    await exit();
+    await last.getByText(/could not be captured as plain text/).waitFor();
+    assert.doesNotMatch(await last.innerText(), /uncaptured-example/);
+    await run("true");
+    await exit();
+    await last.getByText("No output.").waitFor();
+    await run('printf "WAIT-FOR-TEXT"; read answer; test "$answer" = "界-ok"');
+    await screenContains("WAIT-FOR-TEXT");
+    await keys.evaluate((element) => {
+      const field = element as HTMLTextAreaElement;
+      // Repeats from a previously held key cannot become a new press.
+      field.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "x",
+          code: "KeyX",
+          repeat: true,
+          bubbles: true,
+        }),
+      );
+      field.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      field.value = "界";
+      field.dispatchEvent(
+        new CompositionEvent("compositionend", { data: "界", bubbles: true }),
+      );
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "-ok");
+      field.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await click("Enter");
+    await exit();
     await run("top");
     await screenContains("Load average");
     await screenContains("COMMAND");
@@ -68,7 +123,7 @@ try {
       await page.keyboard.press("q");
     }
     await exit();
-    await last.getByText(/Final screen/).waitFor();
+    await last.getByText(/could not be captured as plain text/).waitFor();
     await run("vi /tmp/edited");
     await grid.locator('[role="gridcell"]').first().waitFor();
     assert.ok(
@@ -95,7 +150,7 @@ try {
     await cursorAt(13);
     await keys.press("Escape");
     await cursorAt(12);
-    // This is user input to vi. Only the PTY exit ends the job.
+    // This is user input to vi. The shell reports when vi returns.
     await page.keyboard.type(":wq");
     await keys.press("Enter");
     await exit();
@@ -111,7 +166,7 @@ try {
         "read answer",
         "printf '\\033[?1049l-back-on-primary'",
         "read answer",
-        "exit 7",
+        "(exit 7)",
       ].join("; "),
     );
     const alt = page.getByRole("grid", {
@@ -132,9 +187,8 @@ try {
     await primary.filter({ hasText: "primary-back-on-primary" }).waitFor();
     await click("Enter");
     await exit(7);
-    const restored = (await last.locator("pre").textContent()) ?? "";
-    assert.match(restored, /back-on-primary/);
-    assert.doesNotMatch(restored, /SECOND-SCREEN/);
+    await last.getByText(/could not be captured as plain text/).waitFor();
+    assert.equal(await last.locator("[data-output-line]").count(), 0);
     // Rapid input stays ordered. DECCKM changes the left-arrow encoding.
     await run(
       [
@@ -176,19 +230,26 @@ try {
     await exit(130);
     await run("sh -i");
     await grid.locator('[role="gridcell"]').first().waitFor();
-    await page.keyboard.type("cat /tmp/edited");
+    // A snapshot can still contain output from an earlier command.
+    // Check a fresh marker from each renderer before switching views.
+    await page.keyboard.type("printf 'nested-'; cat /tmp/edited");
     await keys.press("Enter");
-    await screenContains("edited-in-vi");
+    await screenContains("nested-edited-in-vi");
     await click("Terminal");
-    await page
-      .locator(".terminal pre")
-      .filter({ hasText: "edited-in-vi" })
+    const panel = page.locator(".terminal pre");
+    await panel
+      .filter({ hasText: "nested-edited-in-vi" })
       .waitFor({ state: "attached" });
     await page.locator(".terminal textarea").first().focus();
-    await page.keyboard.type("echo from-potty > /tmp/note");
+    await page.keyboard.type(
+      "echo from-potty > /tmp/note && printf 'panel-%s\\n' ready",
+    );
     await page.keyboard.press("Enter");
+    await panel
+      .filter({ hasText: "panel-ready" })
+      .waitFor({ state: "attached" });
     await click("ShittyUI");
-    await screenContains("edited-in-vi");
+    await screenContains("panel-ready");
     await keys.press("Control+d");
     await exit();
     await run("cat /tmp/note");
@@ -215,7 +276,7 @@ try {
       .locator("[data-output-line]")
       .filter({ hasText: /^1$/ })
       .waitFor();
-    await run("ls -la /");
+    await run("ls -la --color=never /");
     await exit();
     await last
       .locator("[data-output-line]")
@@ -293,10 +354,33 @@ try {
     assert.match(await last.innerText(), /shared state/);
     await run("sleep 30");
     await click("End shell");
+    assert.equal(page.workers()[0], worker);
+    const stopped = worker.waitForEvent("close", { timeout: 10000 });
     await click("End now");
-    await last.getByText("Shell stopped", { exact: true }).waitFor();
+    await stopped;
+    await last.getByText("Guest stopped", { exact: true }).waitFor();
+    assert.equal(await input.count(), 0);
+    await click("Start fresh guest");
+    await capture.check();
+    await run("test ! -f /tmp/edited && pwd");
+    await exit();
+    await output("/work");
     await run("echo finished");
     await output("finished");
+    await run("exit 7");
+    await last.getByText("Outcome unknown", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Start fresh guest" }).waitFor();
+    assert.equal(await input.count(), 0);
+    await output("finished");
+    await click("Start fresh guest");
+    await capture.check();
+    // The guest shell can exit *between* submissions. Retain the successful result.
+    await run('outer=$$; (sleep 1; kill -HUP "$outer") &');
+    await exit();
+    await last.getByText(/multiple writers/).waitFor();
+    await page.getByRole("button", { name: "Start fresh guest" }).waitFor();
+    await last.getByText("exit 0", { exact: true }).waitFor();
+    assert.equal(await input.count(), 0);
 
     assert.ok(
       await page.evaluate(
