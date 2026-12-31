@@ -556,8 +556,8 @@ packages:
     resolution: {integrity: sha512-aulFJcD6YK8V1G7iRB5tigAP4TsHBZZrOV8pjV++zdUwmeV8uzbY7yn6h9MswN62adStNZFuCIx4haBnRuMDaw==}
     engines: {node: '>=18'}
 
-  tar@8.1.10:
-    resolution: {integrity: sha512-2IlAw0dLp0+kNuJYBrd8mqvIWu7TBJUY3+C0iJW2FvjIKGlzxwVVGN37xrdjvMzCmwxBgDSSYUjJa5LvAvw5Cg==}
+  tar@8.2.3:
+    resolution: {integrity: sha512-we+Kl9CewW7UKfWyucbG0RaTM19pAroyV7nb1+/nW39rv04rj3Re08IAdsSACxGDbQLWbwTDuToWT0nWVJHBeQ==}
     engines: {node: '>=22'}
 
   typescript@6.0.3:
@@ -630,7 +630,7 @@ snapshots:
       graphql-request: 7.4.0(graphql@16.15.0)
       node-color-log: 14.0.0
       node-fetch: 3.3.2
-      tar: 8.1.10
+      tar: 8.2.3
 
   '@dagger.io/telemetry@1.0.0-beta.5':
     dependencies:
@@ -948,7 +948,7 @@ snapshots:
 
   strip-final-newline@4.0.0: {}
 
-  tar@8.1.10: {}
+  tar@8.2.3: {}
 
   typescript@6.0.3: {}
 

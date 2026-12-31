@@ -323,6 +323,43 @@ it("remembers dark, light and E-ink choices and can return to System", async () 
   expect(documentUsesLight()).toBe(true);
 });
 
+it("remembers a bounded terminal font size across sessions and can restore the default", async () => {
+  const size = () =>
+    host.querySelector('[aria-label="Terminal font size"]')?.textContent;
+  const button = (action: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[aria-label="${action} terminal font size"]`,
+    )!;
+  act(() => settings().click());
+  expect(size()).toBe("16 px");
+  expect(button("Reset").disabled).toBe(true);
+  act(() => button("Increase").click());
+  expect(size()).toBe("17 px");
+  closeSettings();
+  await connect();
+  act(() => settings().click());
+  expect(size()).toBe("17 px");
+  act(() => button("Decrease").click());
+  act(() => button("Decrease").click());
+  expect(size()).toBe("15 px");
+  await restartApp();
+  act(() => settings().click());
+  expect(size()).toBe("15 px");
+  act(() => button("Reset").click());
+  expect(localStorage.getItem("shitty:terminal-font-size")).toBe("16");
+  for (const [stored, expected, action] of [
+    ["0", "8 px", "Decrease"],
+    ["999", "32 px", "Increase"],
+    ["bad", "16 px", "Reset"],
+  ] as const) {
+    localStorage.setItem("shitty:terminal-font-size", stored);
+    await restartApp();
+    act(() => settings().click());
+    expect(size()).toBe(expected);
+    expect(button(action).disabled).toBe(true);
+  }
+});
+
 it("offers the E-ink appearance only when native display support is available", async () => {
   const values = () => [...appearance().options].map((option) => option.value);
 
@@ -491,6 +528,7 @@ it("keeps Mosh in Terminal, hides SSH-only tools and pauses input during roaming
   act(() => settings().click());
   expect(host.textContent).not.toContain("Start remote Pi");
   expect(host.textContent).not.toContain("Potty project jobs");
+  expect(host.textContent).not.toContain("Port forwarding");
   expect(host.textContent).toContain("Disconnect");
 });
 it.each(["ssh", "zmx", "mosh"])(
@@ -736,6 +774,97 @@ it.each([false, true])(
     expect(stored).toEqual([]);
   },
 );
+
+it("saves extra keys in the chosen order and sends them through the session queue", async () => {
+  const storageKey = "shitty:key-row-shortcuts";
+  localStorage.setItem(
+    storageKey,
+    "Home,Ctrl+R,Home,bad,__proto__,constructor",
+  );
+  await restartApp();
+  act(() => settings().click());
+  const add = host.querySelector<HTMLSelectElement>(
+    '[aria-label="Add extra key"]',
+  )!;
+  const button = (label: string) =>
+    host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+  expect(localStorage.getItem(storageKey)).toBe("Home,Ctrl+R");
+  expect(
+    [...add.options].find((option) => option.value === "Home")?.disabled,
+  ).toBe(true);
+  expect(button("Move Home up").disabled).toBe(true);
+  expect(button("Move Ctrl+R down").disabled).toBe(true);
+
+  for (const value of ["F12", "Delete"]) {
+    act(() => {
+      add.value = value;
+      add.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(add.value).toBe("");
+  }
+  act(() => button("Move F12 up").click());
+  act(() => button("Move Home down").click());
+  act(() => button("Remove Delete").click());
+  expect(localStorage.getItem(storageKey)).toBe("F12,Home,Ctrl+R");
+  await restartApp();
+  await connect();
+  const keys = [...keyRow()!.querySelectorAll("button")];
+  const start = keys.findIndex((key) => key.textContent === "Tab") + 1;
+  const extras = keys.slice(start, start + 3);
+  expect(extras.map((key) => key.textContent)).toEqual([
+    "F12",
+    "Home",
+    "Ctrl+R",
+  ]);
+  const sent = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "session_key")
+      .map(([, args]) => args);
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "session_key" && sent().length === 1
+      ? first
+      : fallback(command, args, options),
+  );
+  await act(() => {
+    for (const key of extras) key.click();
+    return Promise.resolve();
+  });
+  expect(sent()).toMatchObject([
+    { sessionId: 1, input: { code: { kind: "function", value: 12 } } },
+  ]);
+  await act(() => {
+    release();
+    return first;
+  });
+  expect(sent()).toMatchObject([
+    { sessionId: 1, input: { code: { kind: "function", value: 12 } } },
+    { sessionId: 1, input: { code: { kind: "home" } } },
+    {
+      sessionId: 1,
+      input: {
+        code: { kind: "character", value: "r" },
+        modifiers: { control: true },
+      },
+    },
+  ]);
+
+  act(() => settings().click());
+  const reset = [...host.querySelectorAll("button")].find(
+    (key) => key.textContent === "Reset extra keys",
+  )!;
+  act(() => reset.click());
+  expect(reset.disabled).toBe(true);
+  expect(localStorage.getItem(storageKey)).toBe("");
+  closeSettings();
+  expect(keyRow()?.textContent).not.toContain("F12");
+  expect(keyRow()?.textContent).toContain("Tab");
+});
 
 it("sets key row visibility before connecting and keeps Settings reachable with both bars hidden", async () => {
   act(() => settings().click());
@@ -1247,6 +1376,20 @@ it.each([
     algorithm,
     name: "Tablet",
   });
+});
+
+it("offers port forwarding only on a live SSH session and leaves it idle until expanded", async () => {
+  act(() => settings().click());
+  expect(host.textContent).not.toContain("Port forwarding");
+  closeSettings();
+  await connect();
+  act(() => settings().click());
+  expect(host.textContent).toContain("Port forwarding");
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name.startsWith("session_forward_")),
+  ).toEqual([]);
 });
 
 it("keeps Potty idle through SSH login and opening the job viewer", async () => {

@@ -152,3 +152,30 @@ it("sends optional shortcuts as encoded key inputs", () => {
   expect(harness.onKey.mock.calls[1]?.[0].code).toEqual({ kind: "home" });
   harness.unmount();
 });
+
+it("applies armed modifiers once to extra keys and preserves named chords", () => {
+  const harness = renderKeyBar(["Home", "Ctrl+R", "|"]);
+  harness.mount();
+  const click = (label: string) =>
+    act(() =>
+      [...harness.host.querySelectorAll("button")]
+        .find((button) => button.textContent === label)!
+        .click(),
+    );
+  click("Shift");
+  click("Home");
+  click("Home");
+  click("Alt");
+  click("Ctrl+R");
+  click("|");
+  expect(harness.onKey.mock.calls.map(([input]) => input)).toMatchObject([
+    { code: { kind: "home" }, modifiers: { shift: true } },
+    { code: { kind: "home" }, modifiers: { shift: false } },
+    {
+      code: { kind: "character", value: "r" },
+      modifiers: { control: true, alt: false },
+    },
+    { code: { kind: "character", value: "|" }, modifiers: { alt: false } },
+  ]);
+  harness.unmount();
+});

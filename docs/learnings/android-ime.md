@@ -18,6 +18,12 @@ better in isolated cases, but did not correct the terminal or remote PTY size.
   send terminal input directly. Arming Ctrl, Alt or Shift requests editor focus
   so the next typed character can use that modifier. Physical keyboard input
   works in every mode.
+- **Settings → Extra keys** adds navigation keys, shortcuts, symbols and
+  function keys after Tab. Use the up and down arrows to change their order.
+  Swipe the row sideways to reach keys off screen. The order is saved on this
+  device across sessions. **Remove** deletes one extra key and **Reset extra
+  keys** restores the standard row. A shortcut such as Ctrl+R sends its
+  displayed combination. Other extra keys accept the armed modifiers.
 - **Settings → Top bar** controls the app header separately for each
   orientation. The connected view defaults to shown in portrait and hidden
   in landscape. Open Settings from the connection screen, the key row, or
@@ -28,6 +34,15 @@ better in isolated cases, but did not correct the terminal or remote PTY size.
   **Terminal** or **ShittyUI**, and **Settings → Appearance** offers System,
   Dark and Light; BOOX hardware adds **E-ink**, a light high-contrast display
   with steady controls.
+
+## Terminal font size
+
+Use **Settings → Terminal font** to adjust the grid from 8 to 32 pixels.
+**Reset** restores 16 pixels. The preference is shared across sessions on
+this device. On the classic grid, pinch with two fingers before starting a
+scroll. The preview shows the new size and releasing a finger applies the
+resize. Programs with mouse tracking keep their normal touch controls, so
+use Settings to change the size there.
 
 ## Tauri and input
 

@@ -1,10 +1,16 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { PottyJobs } from "../PottyJobs";
+import { PortForwards } from "../PortForwards";
 import { InstallKey } from "../InstallKey";
 import type { SessionStatus } from "../sessionState";
 import { TerminalModeToggle } from "./TerminalModeToggle";
 import { parseAppearance, type AppearancePreference } from "./appearance";
+import {
+  MAX_TERMINAL_FONT_SIZE,
+  MIN_TERMINAL_FONT_SIZE,
+  TERMINAL_FONT_SIZE,
+} from "./terminalFont";
 import type { LayoutOrientation } from "./headerVisibility";
 import {
   parseKeyRowVisibility,
@@ -12,7 +18,8 @@ import {
 } from "./keyRowVisibility";
 import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 
-import { shortcutNames, type Shortcut } from "./shortcuts";
+import { ExtraKeysSettings } from "./ExtraKeysSettings";
+import type { Shortcut } from "./shortcuts";
 
 export interface BooxRefreshSettings {
   fastScroll: boolean;
@@ -28,7 +35,7 @@ interface TerminalSettingsProps {
   extraKeys?: Shortcut[];
   onExtraKeys?: (keys: Shortcut[]) => void;
   session: {
-    potty?: boolean;
+    sshReady?: boolean;
     agent?: { active: boolean; open: (directory: string) => void } | undefined;
     install?: { sessionId: number; destination: string } | undefined;
     host: string;
@@ -43,6 +50,8 @@ interface TerminalSettingsProps {
   } | null;
   defaultView: TerminalViewMode;
   onDefaultView: (view: TerminalViewMode) => void;
+  fontSize: number;
+  onFontSize: (size: number) => void;
   appearance: AppearancePreference;
   onAppearance: (appearance: AppearancePreference) => void;
   eInkHardware?: boolean | undefined;
@@ -66,6 +75,8 @@ export function TerminalSettings({
   session,
   defaultView,
   onDefaultView,
+  fontSize,
+  onFontSize,
   appearance,
   onAppearance,
   eInkHardware = false,
@@ -82,6 +93,8 @@ export function TerminalSettings({
   onClose,
 }: TerminalSettingsProps) {
   const [directory, setDirectory] = useState("");
+  const sizeButton =
+    "min-h-11 min-w-11 rounded border border-zinc-700 px-2 active:bg-zinc-800 disabled:opacity-50";
   const orientationLabel =
     orientation === "portrait" ? "Portrait preference" : "Landscape preference";
 
@@ -178,6 +191,47 @@ export function TerminalSettings({
           </button>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 py-3 text-sm">
+          <div>
+            <p className="font-medium">Terminal font</p>
+            <output
+              className="text-zinc-300 tabular-nums"
+              aria-label="Terminal font size"
+            >
+              {fontSize} px
+            </output>
+          </div>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              className={sizeButton}
+              disabled={fontSize <= MIN_TERMINAL_FONT_SIZE}
+              aria-label="Decrease terminal font size"
+              onClick={() => onFontSize(fontSize - 1)}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className={sizeButton}
+              disabled={fontSize >= MAX_TERMINAL_FONT_SIZE}
+              aria-label="Increase terminal font size"
+              onClick={() => onFontSize(fontSize + 1)}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className={sizeButton}
+              disabled={fontSize === TERMINAL_FONT_SIZE}
+              aria-label="Reset terminal font size"
+              onClick={() => onFontSize(TERMINAL_FONT_SIZE)}
+            >
+              Reset
+            </button>
+          </div>
+        </div>
+
         <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
           <span>Key row</span>
           <select
@@ -197,30 +251,7 @@ export function TerminalSettings({
         </label>
 
         {onExtraKeys && (
-          <details className="border-t border-zinc-800 py-2 text-sm">
-            <summary className="py-2">Extra keys · {extraKeys.length}</summary>
-            <div className="flex flex-wrap gap-2">
-              {shortcutNames.map((name) => {
-                const enabled = extraKeys.includes(name);
-                return (
-                  <button
-                    key={name}
-                    aria-pressed={enabled}
-                    className="min-h-11 rounded border border-zinc-700 px-3 aria-pressed:border-amber-500 aria-pressed:text-amber-400"
-                    onClick={() =>
-                      onExtraKeys(
-                        shortcutNames.filter((k) =>
-                          k === name ? !enabled : extraKeys.includes(k),
-                        ),
-                      )
-                    }
-                  >
-                    {name}
-                  </button>
-                );
-              })}
-            </div>
-          </details>
+          <ExtraKeysSettings keys={extraKeys} onChange={onExtraKeys} />
         )}
         <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
           <span>Appearance</span>
@@ -296,8 +327,11 @@ export function TerminalSettings({
             sessionId={session.sessionId}
           />
         )}
-        {session?.potty && session.sessionId !== undefined && (
-          <PottyJobs key={session.sessionId} sessionId={session.sessionId} />
+        {session?.sshReady && session.sessionId !== undefined && (
+          <Fragment key={session.sessionId}>
+            <PortForwards sessionId={session.sessionId} />
+            <PottyJobs sessionId={session.sessionId} />
+          </Fragment>
         )}
         {session?.agent && (
           <details className="border-t border-zinc-800 py-2 text-sm">

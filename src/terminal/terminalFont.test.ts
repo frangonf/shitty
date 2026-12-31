@@ -4,11 +4,27 @@ import {
   TERMINAL_FONT_FACES,
   TERMINAL_FONT_FAMILY,
   TERMINAL_FONT_LOAD_TIMEOUT_MS,
+  loadTerminalFontSize,
+  saveTerminalFontSize,
   waitForTerminalFont,
 } from "./terminalFont";
 
 describe("terminal font", () => {
   afterEach(() => vi.useRealTimers());
+
+  it("uses the default and keeps working if WebView storage is denied", () => {
+    const denied = vi
+      .spyOn(window, "localStorage", "get")
+      .mockImplementation(() => {
+        throw new Error("storage denied");
+      });
+    try {
+      expect(loadTerminalFontSize()).toBe(16);
+      expect(() => saveTerminalFontSize(20)).not.toThrow();
+    } finally {
+      denied.mockRestore();
+    }
+  });
 
   it("loads every CaskaydiaMono Nerd Font Mono face before terminal measurement", async () => {
     const requested: Array<{ font: string; text?: string }> = [];
