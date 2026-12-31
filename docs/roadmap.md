@@ -1,27 +1,51 @@
 # Product roadmap
 
-**Updated:** 2026-12-12
+**Updated:** 2026-12-31
 
-## December review
-
-Follow the [review plan](review.md). Ordinary SSH starts the account shell
-in Terminal. The conversation, its view controls and zsh startup below are
-an opt-in experiment. Use [the independent reader](shittyui-extraction.md)
-first. Treat the ShittyUI sections as design goals and preview behavior.
+Shitty should be the terminal you use every day on Android and desktop.
+Ordinary SSH opens the account's login shell in the classic Ghostty grid.
+Experimental views and execution environments stay opt-in. A usable terminal
+must never depend on an assistant, a cloud account or a vendor integration.
 
 ## Development sequence
 
-Physical acceptance is postponed. Track implementation, automated verification
-and device acceptance separately for each delivery. Keep dependent PRs open
-for review against their immediate parents.
+Track implementation, automated evidence and [device acceptance](#combined-acceptance-still-pending)
+separately. A passing desktop or browser test leaves hardware verification open.
+Review dependent changes against their immediate parents.
 
-1. Exercise multi-frame VT replay, measure serialization and enforce per-frame scheduling.
-2. Use measured costs to guide history updates and rendering work.
-3. Build ShittyUI 2.0 with reading anchors, search, pins and shell-owned editing.
-4. Complete native key generation, management and confirmed provisioning.
-5. Offer optional remote persistence and reconnect alongside ordinary SSH.
-6. Offer a separate structured Pi workspace. Generic terminal rendering stays independent.
-7. Run the existing physical acceptance journeys together and record results.
+| Phase | Priority | Deliverable                                       | How to evaluate it                                                                                                                                                                                                                                        |
+| ----- | -------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | P0       | A reliable classic terminal                       | Exercise fast drags, secondary touches, selection, clipboard, key order, zoom and [local and reverse forwarding](ssh-forwarding.md). Benchmark real rendering and memory costs.                                                                           |
+| 2     | P0 / P1  | Device acceptance and modern terminal graphics    | Record Gboard, rotation, backgrounding and reconnect results for SSH, Mosh, NetBird and zmx. Check Kitty images and [TGK](https://github.com/terminal-graphics/tgk) charts, web previews and animations over SSH. Measure desktop and Android separately. |
+| 3     | P1       | A shared session interface and local desktop PTYs | Use a real local shell on Linux and macOS. Run a full-screen editor, resize it, switch sessions, exit and check child cleanup. Use Shitty for everyday development.                                                                                       |
+| 4     | P1       | A native Termux bridge                            | Start a local session on Android without SSH. Termux owns its packages. Test permission denial, process exit and switching between local and remote sessions.                                                                                             |
+| 5     | P2       | ShittyUI and portable results                     | Prove history, reflow, search, pins, actions and transitions on devices. Check inline graphics and versioned feed compatibility in independent hosts.                                                                                                     |
+| 6     | P2 / P3  | Alternative environments and extensions           | Exercise Potty and Unkernel offline, including Android feasibility, portable sessions and retained results. Try declarative CLI integrations, custom result views, alternate controls and BOOX rendering. Keep Pi as a reference integration.             |
+
+### Implemented in the classic terminal
+
+- Pointer releases flush pending motion. A second touch cannot take over an
+  active mouse drag or scroll. Pinch before scrolling, or use the font controls
+  in Settings. See [touch and keyboard behavior](learnings/android-ime.md).
+- Select and copy the visible grid, including wrapped lines. Add, reorder
+  and reset extra keys. Neither feature records a terminal transcript.
+- Forward TCP through the current SSH session in either direction. A new
+  session starts with no forwards. The server must permit the requested operation.
+
+### Target architecture
+
+The classic canvas and the experimental conversation view share a session
+core. It owns the terminal lifecycle, dimensions, ordered input, cancellation
+and a session's supported operations. A local PTY, Termux, SSH, Mosh or a
+guest supplies the execution environment. SSH-only actions require an
+authenticated SSH connection. A guest can supply a semantic feed directly
+when it has no VT grid. No renderer interprets terminal escape sequences.
+
+### ShittyUI preview
+
+The conversation, its view controls and zsh startup are an opt-in experiment.
+Use [the independent reader](shittyui-extraction.md) to try the portable surface.
+The [December review plan](review.md) records the earlier mobile baseline.
 
 The separate presentation hypothesis is **ShittyUI**: a mobile VT-to-UI translation layer.
 Reliable touch and Gboard input combine with reflowable linear output and live
@@ -38,7 +62,7 @@ contract. The standalone preview uses sample data. The optional
 uses real sessions, opt-in job output, line references and explicit control
 handoff. Native SSH can inspect retained jobs. Public SDK distribution remains open.
 
-## Current focus: differentiating mobile MVP
+## Mobile workspace baseline
 
 The differentiating MVP consists of the implemented foundation and its
 remaining proving slice:
@@ -111,7 +135,7 @@ Open and switch between independent connections from **Sessions** while the app
 runs. Android can minimize the app and show an active-session notification.
 Connections end when the app process exits.
 
-## Scope
+## Original MVP scope
 
 The new delivery sequence brings persistence and structured agent work forward.
 The original MVP checklist continues to describe the generic terminal path.
