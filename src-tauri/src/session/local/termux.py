@@ -12,6 +12,7 @@ import termios
 import time
 
 CHUNK = 16 * 1024
+IUTF8 = 0x4000  # Linux value. Older Python versions have no constant.
 
 
 def receive(stream, length):
@@ -132,6 +133,13 @@ def run(stream):
             os.close(reader)
             stream.close()
             fcntl.ioctl(0, termios.TIOCSWINSZ, initial)
+            # Erase whole UTF-8 characters, like Termux's own terminal.
+            modes = termios.tcgetattr(0)
+            modes[0] |= IUTF8
+            termios.tcsetattr(0, termios.TCSANOW, modes)
+            # Python ignores these. Programs in the shell expect the defaults.
+            signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+            signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
             os.environ.update(TERM="xterm-256color", COLORTERM="truecolor")
             os.execv(login, [login])
         except BaseException:

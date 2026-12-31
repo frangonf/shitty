@@ -39,8 +39,12 @@ impl Drop for Prefix {
 }
 
 async fn helper(prefix: &Path, config: &str, uid: u32) -> Child {
+    run_helper(HELPER, prefix, config, uid).await
+}
+
+async fn run_helper(source: &str, prefix: &Path, config: &str, uid: u32) -> Child {
     let mut child = Command::new("python3")
-        .args(["-I", "-S", "-c", HELPER])
+        .args(["-I", "-S", "-c", source])
         .env_clear()
         .env("HOME", prefix)
         .env("PREFIX", prefix)
@@ -60,6 +64,41 @@ async fn helper(prefix: &Path, config: &str, uid: u32) -> Child {
         .await
         .unwrap();
     child
+}
+
+/// Open one real helper and run a command in its shell.
+async fn open_shell(source: &str, prefix: &Prefix, command: &str) -> (TcpStream, Child) {
+    let (send, receive) = oneshot::channel();
+    let home = &prefix.0;
+    let mut stream = connect(GRID, |config| async move {
+        let child = run_helper(source, home, &config, getuid().as_raw()).await;
+        assert!(send.send(child).is_ok());
+        Ok(())
+    })
+    .await
+    .unwrap();
+    stream.write_u16(command.len() as u16).await.unwrap();
+    stream.write_all(command.as_bytes()).await.unwrap();
+    (stream, receive.await.unwrap())
+}
+
+/// Read output until it contains the text, or until the shell exits.
+async fn read_until(stream: &mut TcpStream, expected: &str) -> Result<(), u32> {
+    let mut tail = Vec::new();
+    loop {
+        let length = stream.read_u16().await.unwrap();
+        if length == 0 {
+            return Err(stream.read_u32().await.unwrap());
+        }
+        let mut chunk = vec![0; usize::from(length)];
+        stream.read_exact(&mut chunk).await.unwrap();
+        tail.extend(chunk);
+        if String::from_utf8_lossy(&tail).contains(expected) {
+            return Ok(());
+        }
+        // Keep enough to match text that spans two frames.
+        tail.drain(..tail.len().saturating_sub(expected.len()));
+    }
 }
 
 async fn check_exit(child: Child, success: bool) {
@@ -370,4 +409,31 @@ async fn closing_the_app_socket_ends_the_real_helper_and_its_shell() {
     })
     .await
     .expect("helper teardown deadline");
+}
+
+#[tokio::test]
+async fn shell_starts_with_standard_signals_and_utf8_line_editing() {
+    timeout(Duration::from_secs(5), async {
+        let prefix = Prefix::new();
+        // Python ignores SIGPIPE. Programs in the shell must not inherit that.
+        let (mut stream, child) = open_shell(
+            HELPER,
+            &prefix,
+            "{ yes; printf 'code=%d!' $? >/dev/tty; } | head -n 1\r",
+        )
+        .await;
+        read_until(&mut stream, "code=141!").await.unwrap();
+        for input in [
+            "read -r line; printf 'bytes=%d!' \"$(printf %s \"$line\" | wc -c)\"\r",
+            "é\x7fx\r",
+        ] {
+            stream.write_u16(input.len() as u16).await.unwrap();
+            stream.write_all(input.as_bytes()).await.unwrap();
+        }
+        read_until(&mut stream, "bytes=1!").await.unwrap();
+        drop(stream);
+        check_exit(child, true).await;
+    })
+    .await
+    .expect("shell defaults deadline");
 }
