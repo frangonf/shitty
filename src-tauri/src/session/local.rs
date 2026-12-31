@@ -1,7 +1,7 @@
 //! A PTY exchanges terminal bytes and window changes. It never needs a
 //! host, credentials, or an SSH connection.
 use std::io;
-use std::time::Duration;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bytes::Bytes;
 use tokio::sync::mpsc;
@@ -15,6 +15,9 @@ use crate::engine::actor::{TerminalActor, TerminalEvent};
 
 mod desktop;
 pub(crate) use desktop::Desktop;
+
+/// Input a shell may leave unread before Shitty gives up on it.
+const MAX_UNREAD_INPUT: usize = 8 * 1024 * 1024;
 
 impl SessionManager {
     pub(crate) async fn start_local(
@@ -39,6 +42,14 @@ pub(super) trait Pty: Sync {
     fn write(&self, event: TerminalEvent) -> impl Future<Output = io::Result<()>> + Send;
 }
 
+fn queued_size(event: &TerminalEvent) -> usize {
+    size_of::<TerminalEvent>()
+        + match event {
+            TerminalEvent::TransportWrite(bytes) => bytes.len(),
+            _ => 0,
+        }
+}
+
 async fn relay(io: &mut SessionIo, pty: &impl Pty) -> Result<(), SessionError> {
     send_event(
         &io.events,
@@ -48,13 +59,17 @@ async fn relay(io: &mut SessionIo, pty: &impl Pty) -> Result<(), SessionError> {
     send_status(&io.events, SessionStatus::Connected).await?;
 
     // Drain output during large pastes. Awaiting a full PTY write before
-    // reading an echo can deadlock both sides of the terminal.
-    let (send, mut input) = mpsc::channel(16);
+    // reading an echo can deadlock both sides of the terminal. The queue is
+    // bounded by size, so a job that ignores its input never stalls output.
+    let (send, mut input) = mpsc::unbounded_channel();
+    let unread = AtomicUsize::new(0);
     let writer = async {
         while let Some(event) = input.recv().await {
+            let size = queued_size(&event);
             pty.write(event)
                 .await
                 .map_err(|_| SessionError::new("Could not write to the local terminal."))?;
+            unread.fetch_sub(size, Ordering::Relaxed);
         }
         Ok(())
     };
@@ -76,9 +91,11 @@ async fn relay(io: &mut SessionIo, pty: &impl Pty) -> Result<(), SessionError> {
                         let Some(event) = event.map_err(display_error)? else { continue };
                         match event {
                             TerminalEvent::TransportWrite(_) | TerminalEvent::WindowChange { .. } => {
-                                tokio::time::timeout(Duration::from_secs(10), send.send(event))
-                                    .await.map_err(|_| SessionError::new("Local terminal stopped reading input."))?
-                                    .map_err(|_| SessionError::new("Local terminal closed."))?;
+                                let size = queued_size(&event);
+                                if unread.fetch_add(size, Ordering::Relaxed) + size > MAX_UNREAD_INPUT {
+                                    return Err(SessionError::new("Local terminal stopped reading input."));
+                                }
+                                send.send(event).map_err(|_| SessionError::new("Local terminal closed."))?;
                             }
                             event => forward_event(&io.events, event).await?,
                         }

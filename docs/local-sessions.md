@@ -26,6 +26,8 @@ Local shells use the classic Terminal in all builds. **Sessions** lets
 you switch between a running shell and remote connections. Use `exit` or
 **End shell** to close the terminal. Closing the PTY sends a hangup and
 Shitty reaps its child. Programs that deliberately detach can survive.
+A running program can leave input unread while its output continues. The
+terminal closes with an error if unread input exceeds 8 MiB.
 Shell history follows your normal shell configuration. Shitty does not
 save transcripts or reopen shells when you launch the app.
 

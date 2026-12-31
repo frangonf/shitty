@@ -136,6 +136,55 @@ async fn interactive_shell_has_a_controlling_tty_and_observes_resize() {
 }
 
 #[tokio::test]
+async fn a_job_that_ignores_input_keeps_showing_output() {
+    timeout(Duration::from_secs(8), async {
+        let manager = SessionManager::new(KnownHosts::default(), None);
+        let mut shell = Shell::start(&manager).await;
+        shell
+            .send("stty raw -echo; printf 'ready=%d!' 1; sleep 1; printf 'later=%d!' 2; sleep 15\r")
+            .await;
+        shell.wait(|_, text| text.contains("ready=1!")).await;
+        // More than the kernel buffers, followed by more keys than one write.
+        let paste = "a".repeat(512 * 1024);
+        manager.paste(shell.id, paste).await.unwrap();
+        for _ in 0..100 {
+            shell.send("b").await;
+        }
+        shell.wait(|_, text| text.contains("later=2!")).await;
+        manager.disconnect(shell.id).await.unwrap();
+        shell.finish().await;
+    })
+    .await
+    .expect("output behind unread input deadline");
+}
+
+#[tokio::test]
+async fn unread_input_is_bounded() {
+    timeout(Duration::from_secs(8), async {
+        let manager = SessionManager::new(KnownHosts::default(), None);
+        let mut shell = Shell::start(&manager).await;
+        shell
+            .send("stty raw -echo; printf 'ready=%d!' 1; sleep 15\r")
+            .await;
+        shell.wait(|_, text| text.contains("ready=1!")).await;
+        let paste = "a".repeat(1024 * 1024);
+        while manager.paste(shell.id, paste.clone()).await.is_ok() {}
+        let mut error = None;
+        while let Some(event) = shell.events.recv().await {
+            if let SessionEvent::Error { message } = event {
+                error = Some(message);
+            }
+        }
+        assert_eq!(
+            error.as_deref(),
+            Some("Local terminal stopped reading input.")
+        );
+    })
+    .await
+    .expect("unread input deadline");
+}
+
+#[tokio::test]
 async fn closing_a_terminal_reaps_even_a_child_ignoring_hangup() {
     timeout(Duration::from_secs(8), async {
         let manager = SessionManager::new(KnownHosts::default(), None);
