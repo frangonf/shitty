@@ -185,6 +185,23 @@ async fn unread_input_is_bounded() {
 }
 
 #[tokio::test]
+async fn line_editing_erases_whole_utf8_characters() {
+    timeout(Duration::from_secs(5), async {
+        let manager = SessionManager::new(KnownHosts::default(), None);
+        let mut shell = Shell::start(&manager).await;
+        shell
+            .send("read -r line; printf 'bytes=%d!' \"$(printf %s \"$line\" | wc -c)\"\r")
+            .await;
+        shell.send("é\x7fx\r").await;
+        shell.wait(|_, text| text.contains("bytes=1!")).await;
+        shell.send("exit\r").await;
+        shell.finish().await;
+    })
+    .await
+    .expect("UTF-8 erase deadline");
+}
+
+#[tokio::test]
 async fn closing_a_terminal_reaps_even_a_child_ignoring_hangup() {
     timeout(Duration::from_secs(8), async {
         let manager = SessionManager::new(KnownHosts::default(), None);

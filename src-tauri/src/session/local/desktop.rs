@@ -11,6 +11,7 @@ use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
 use nix::libc;
 use nix::pty::{Winsize, openpty};
 use nix::sys::signal::{Signal, killpg};
+use nix::sys::termios::{InputFlags, SetArg, tcgetattr, tcsetattr};
 use nix::unistd::{self, Pid, User};
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
@@ -103,6 +104,10 @@ impl Desktop {
         for fd in [&pair.master, &pair.slave] {
             fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC))?;
         }
+        // Let canonical line editing erase whole UTF-8 characters, as over SSH.
+        let mut modes = tcgetattr(&pair.slave)?;
+        modes.input_flags.insert(InputFlags::IUTF8);
+        tcsetattr(&pair.slave, SetArg::TCSANOW, &modes)?;
         fcntl(&pair.master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
         // SAFETY: the OwnedFd stays open and unchanged until AsyncFd drops it.
         let master = Master(unsafe { AsyncFd::register(pair.master)? });
