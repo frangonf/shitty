@@ -28,6 +28,7 @@ const IMAGE_LIMIT: usize = if MOBILE {
     MAX_IMAGE_BYTES
 };
 const APC_LIMIT: usize = 64 * 1024;
+const MAX_IMAGES: usize = 1024;
 const ENCODED_LIMIT: usize = IMAGE_LIMIT.div_ceil(3) * 4;
 
 fn rgba_len(width: u32, height: u32) -> Option<usize> {
@@ -87,17 +88,30 @@ pub(super) struct ImageInput {
 
 // Ghostty reports the ESC byte as a string end even before seeing the
 // following backslash. Guard direct graphics admission through a complete
-// OSC/DCS terminator. A doubled ESC in tmux passthrough is still payload.
+// outer terminator. A doubled ESC in tmux passthrough is still payload.
 #[derive(Default)]
 struct OuterString {
     osc: bool,
     escape: bool,
+    continuation: u8,
 }
 
 impl OuterString {
     fn ended(&mut self, bytes: &[u8]) -> bool {
         for &byte in bytes {
-            if matches!(byte, 0x18 | 0x1a)
+            // A raw ST is a terminator. The same byte inside a multibyte
+            // title is a UTF-8 continuation, even across SSH reads.
+            if self.continuation > 0 && (0x80..=0xbf).contains(&byte) {
+                self.continuation -= 1;
+                continue;
+            }
+            self.continuation = match byte {
+                0xc2..=0xdf => 1,
+                0xe0..=0xef => 2,
+                0xf0..=0xf4 => 3,
+                _ => 0,
+            };
+            if matches!(byte, 0x18 | 0x1a | 0x9c)
                 || (self.osc && byte == 7)
                 || (self.escape && byte == b'\\')
             {
@@ -129,11 +143,22 @@ impl ImageInput {
         while !bytes.is_empty() {
             if let Some(mut body) = self.body.take() {
                 if std::mem::take(&mut self.pending_escape) {
-                    self.finish(terminal, body, bytes[0] == b'\\', &reply);
-                    terminal.vt_write(b"\x1b");
-                    if let Some(outer) = &mut self.outer {
-                        outer.ended(b"\x1b");
+                    let terminated = bytes[0] == b'\\';
+                    self.finish(terminal, body, terminated, &reply);
+                    if terminated {
+                        terminal.vt_write(b"\x1b\\");
+                        bytes = &bytes[1..];
+                    } else {
+                        terminal.vt_write(b"\x1b");
                     }
+                    continue;
+                }
+                if body.is_empty() && bytes[0] != b'G' {
+                    // This is another application's APC. Keep nested graphics
+                    // inert until the outer string is terminated or cancelled.
+                    self.outer = Some(OuterString::default());
+                    self.abort_upload(terminal);
+                    terminal.vt_write(b"!");
                     continue;
                 }
                 let len = bytes
@@ -144,6 +169,7 @@ impl ImageInput {
                     // An unknown selector makes the rest of this string inert.
                     terminal.vt_write(b"!");
                     self.abort_upload(terminal);
+                    self.outer = Some(OuterString::default());
                 } else {
                     body.extend_from_slice(&bytes[..len]);
                     bytes = &bytes[len..];
@@ -152,12 +178,17 @@ impl ImageInput {
                         self.body = Some(body);
                         return;
                     }
-                    self.finish(
-                        terminal,
-                        body,
-                        bytes.starts_with(b"\x1b\\") || bytes[0] == 0x9c,
-                        &reply,
-                    );
+                    let end = if bytes.starts_with(b"\x1b\\") {
+                        2
+                    } else {
+                        usize::from(bytes[0] == 0x9c)
+                    };
+                    self.finish(terminal, body, end != 0, &reply);
+                    if end != 0 {
+                        terminal.vt_write(&bytes[..end]);
+                        bytes = &bytes[end..];
+                        continue;
+                    }
                 }
             }
             let starts = Boundary::APC_START | Boundary::OSC_START | Boundary::DCS_START;
@@ -165,15 +196,12 @@ impl ImageInput {
                 return;
             };
             let consumed = stop.as_ref().map_or(bytes.len(), |start| start.consumed);
-            // Only APC delimiters belong between chunks. Leave a direct
-            // feature query in the middle alone, but never let a fragment
-            // outlive ordinary output, RIS or a screen switch.
-            if self.screens.iter().any(|screen| screen.upload.is_some())
-                && bytes[..consumed]
-                    .iter()
-                    .any(|byte| !matches!(byte, 0x1b | b'\\' | b'_' | 0x9c | 0x9f))
-            {
-                for screen in &mut self.screens {
+            for screen in &mut self.screens {
+                if screen
+                    .upload
+                    .as_mut()
+                    .is_some_and(|upload| !upload.accepts_gap(&bytes[..consumed]))
+                {
                     screen.upload = None;
                 }
             }
@@ -187,15 +215,17 @@ impl ImageInput {
             let Some(start) = stop else { return };
             bytes = &bytes[start.consumed..];
             if start.reached.contains(Boundary::APC_START) {
-                // SOS and PM share the APC parser. Neither is Kitty.
-                let direct = self.outer.is_none() && matches!(start.byte, Some(b'_' | 0x9f));
-                self.body = Some(if direct { Vec::new() } else { vec![b'!'] });
-            } else if self.outer.is_none() {
-                self.outer = Some(OuterString {
-                    osc: start.reached.contains(Boundary::OSC_START),
-                    ..Default::default()
-                });
+                if self.outer.is_none() && matches!(start.byte, Some(b'_' | 0x9f)) {
+                    self.body = Some(Vec::new());
+                    continue;
+                }
+                // SOS, PM and nested APCs share Ghostty's APC parser.
+                terminal.vt_write(b"!");
             }
+            self.outer.get_or_insert(OuterString {
+                osc: start.reached.contains(Boundary::OSC_START),
+                ..Default::default()
+            });
         }
     }
 
@@ -227,8 +257,8 @@ impl ImageInput {
         let Some((controls, payload)) = Controls::parse(&command) else {
             return;
         };
-        if controls.action() == "q" && controls.get(b'e').is_some() {
-            if let Some(response) = controls.feature_reply(payload) {
+        if controls.get(b'e').is_some() {
+            if let Some(response) = controls.feature_reply() {
                 reply(response.as_bytes());
             }
             return;
@@ -248,9 +278,43 @@ impl ImageInput {
     }
 }
 
+struct Upload {
+    body: Vec<u8>,
+    action: u8,
+    quiet: usize,
+    gap: Gap,
+}
+
+#[derive(Clone, Copy)]
+enum Gap {
+    Ground,
+    Escape,
+    Csi,
+}
+
+impl Upload {
+    // Ghostty already processed these bytes. A placement uses the cursor at
+    // the final chunk, so allow cursor movement, attributes and reports, even
+    // when split. Ordinary text, resets and screen switches discard the upload.
+    fn accepts_gap(&mut self, bytes: &[u8]) -> bool {
+        for &byte in bytes {
+            self.gap = match (self.gap, byte) {
+                (Gap::Ground, 0x1b) => Gap::Escape,
+                (Gap::Escape, b'_') => Gap::Ground,
+                (Gap::Escape, b'[') | (Gap::Csi, 0x20..=0x3f) => Gap::Csi,
+                (Gap::Csi, b'A'..=b'I' | b'Z' | b'`' | b'a' | b'c'..=b'f' | b'm' | b'n') => {
+                    Gap::Ground
+                }
+                _ => return false,
+            };
+        }
+        true
+    }
+}
+
 #[derive(Default)]
 struct ImageBudget {
-    upload: Option<Vec<u8>>,
+    upload: Option<Upload>,
     ids: HashSet<u32>,
     additional: usize,
     placements: usize,
@@ -259,41 +323,61 @@ struct ImageBudget {
 impl ImageBudget {
     // Never leave an unbounded partial load inside the native decoder. Each
     // screen has at most one upload. Reassemble the encoded direct payload
-    // and issue the first header once with m=0 at the final APC boundary.
+    // and issue the first header once at the final APC boundary.
     fn complete(&mut self, mut body: Vec<u8>) -> Option<Vec<u8>> {
         let previous = self.upload.take();
         let (controls, payload) = Controls::parse(&body)?;
         let more = controls.get(b'm') == Some("1");
+        if controls.get(b'e').is_some() {
+            self.upload = previous;
+            return Some(body);
+        }
         if !matches!(controls.action(), "t" | "T" | "f") {
-            if controls.action() != "d" {
-                self.upload = previous;
-            }
-            return (!more || controls.get(b'e').is_some()).then_some(body);
+            return (!more).then_some(body);
+        }
+        let action = controls.action().as_bytes()[0];
+        let quiet = controls.get(b'q').unwrap_or("0");
+        if !matches!(quiet, "0" | "1" | "2") {
+            return None;
         }
         if let Some(mut upload) = previous {
             if !controls
                 .fields
                 .keys()
                 .all(|key| matches!(*key, b'm' | b'q' | b'a'))
-                || upload.len() + payload.len() > ENCODED_LIMIT + 512
+                || (controls.get(b'a').is_some() && action != upload.action)
+                || upload.body.len() + payload.len() > ENCODED_LIMIT + 512
             {
                 return None;
             }
-            upload.extend_from_slice(payload);
-            body = upload;
-        } else if more {
-            if !body.contains(&b';') {
-                return None;
+            if quiet != "0" {
+                upload.body[upload.quiet] = quiet.as_bytes()[0];
             }
-            let index = body.windows(3).position(|w| w == b"m=1")?;
+            upload.body.extend_from_slice(payload);
+            if !more {
+                return Some(upload.body);
+            }
+            self.upload = Some(upload);
+        } else if more {
+            // Reserve a single quiet flag in the header. Reuse m=1's slot
+            // if necessary, so a later q never shifts a large payload.
+            let header = &body[..body.iter().position(|&b| b == b';')?];
+            let index = header.windows(3).position(|w| w == b"m=1")?;
+            let quiet = header.windows(2).position(|w| w == b"q=");
             body[index + 2] = b'0';
-        }
-        if more {
-            self.upload = Some(body);
-            None
+            if quiet.is_none() {
+                body[index] = b'q';
+            }
+            self.upload = Some(Upload {
+                body,
+                action,
+                quiet: quiet.unwrap_or(index) + 2,
+                gap: Gap::Ground,
+            });
         } else {
-            Some(body)
+            return Some(body);
         }
+        None
     }
 
     fn reserve(
@@ -302,23 +386,34 @@ impl ImageBudget {
         controls: &Controls<'_>,
     ) -> Result<bool, Error> {
         let action = controls.action();
-        if matches!(action, "t" | "T") {
-            let id = controls.number(b'i');
-            if id == 0 {
-                self.additional += 1;
-            } else {
-                self.ids.insert(id);
-            }
-        } else if action == "f" && controls.number(b'r') != 1 {
-            self.additional += 1;
-        }
-        if self.ids.len() + self.additional > 1024 {
+        let id = controls.number(b'i');
+        let transmit = matches!(action, "t" | "T");
+        let extra = (transmit && id == 0) || (action == "f" && controls.number(b'r') != 1);
+        let new_id = transmit && id != 0 && !self.ids.contains(&id);
+        if (extra || new_id) && self.ids.len() + self.additional >= MAX_IMAGES {
             let storage = terminal.kitty_graphics()?;
             self.ids.retain(|id| storage.image(*id).is_some());
-            if self.ids.len() + self.additional >= 1024 {
+            // Anonymous image/frame IDs are not enumerable. At the ceiling,
+            // distinguish a cleared screen from actual metadata pressure.
+            if self.ids.is_empty() && self.additional != 0 {
+                let memory = terminal.memory_usage()?;
+                let active = if terminal.active_screen()? == Screen::Alternate {
+                    memory.alternate
+                } else {
+                    memory.primary
+                };
+                if active.image_bytes == 0 {
+                    self.additional = 0;
+                }
+            }
+            if self.ids.len() + self.additional >= MAX_IMAGES {
                 return Ok(false);
             }
-            self.ids.insert(controls.number(b'i'));
+        }
+        if extra {
+            self.additional += 1;
+        } else if new_id {
+            self.ids.insert(id);
         }
         if matches!(action, "T" | "p") {
             if self.placements >= MAX_PLACEMENTS {
@@ -367,7 +462,9 @@ impl<'a> Controls<'a> {
             }
         }
         let controls = Self { fields };
-        if !matches!(controls.get(b'm'), None | Some("0" | "1"))
+        let feature = controls.get(b'e').is_some();
+        if (feature && controls.action() != "q")
+            || (!feature && !matches!(controls.get(b'm'), None | Some("0" | "1")))
             || controls
                 .get(b'i')
                 .is_some_and(|id| id.parse::<u32>().is_err())
@@ -389,40 +486,57 @@ impl<'a> Controls<'a> {
         self.get(key).map_or(0, |v| v.parse().unwrap_or(u32::MAX))
     }
 
-    // The pinned engine treats e= queries as ordinary uploads. Answer only
-    // tested direct features here, with a fixed vocabulary and no data echo.
-    fn feature_reply(&self, payload: &[u8]) -> Option<String> {
+    // Ghostty treats e= queries as uploads. They are out-of-band probes:
+    // report supported, non-default values without interpreting any payload.
+    fn feature_reply(&self) -> Option<String> {
         let id = self.number(b'i');
         let quiet = self.number(b'q');
-        if id == 0 || quiet >= 2 || self.get(b'I').is_some() {
+        if id == 0 || quiet >= 2 {
             return None;
         }
-        let action = self.get(b'e')?;
-        if !matches!(action, "T" | "f")
-            || !matches!(self.get(b't'), None | Some("d"))
-            || !payload.is_empty()
-        {
-            return Some(format!("\x1b_Gi={id};EINVAL: unsupported feature\x1b\\"));
+        if self.get(b'I').is_some() {
+            return Some(format!(
+                "\x1b_Gi={id};EINVAL: conflicting image identifiers\x1b\\"
+            ));
         }
         if quiet != 0 {
             return None;
         }
+        let action = self.get(b'e')?;
+        // Direct transfer is the default and the only enabled medium.
+        // File offsets, sizes and alternate media are never advertised.
+        let keys = match action {
+            "t" | "q" => "ofsvN",
+            "T" => "ofsvNpxywhXYcrCUzPQHV",
+            "p" => "pxywhXYcrCUzPQHV",
+            "f" => "ofsvNxycrzXY",
+            "a" => "svrcz",
+            "c" => "rcxywhXYC",
+            "d" => "dpxyrz",
+            _ => return Some(format!("\x1b_Gi={id};OK\x1b\\")),
+        };
         let mut response = format!("\x1b_Gi={id},e={action}");
-        if self.get(b'o') == Some("z") {
-            response.push_str(",o=z");
-        }
-        if let Some(format @ ("24" | "32" | "100")) = self.get(b'f') {
-            response.push_str(",f=");
-            response.push_str(format);
-        }
-        // All image storage is in memory (N). U selects placeholder cells.
-        // A root frame edit r=1 can overwrite rather than blend with X=1.
-        let flags = if action == "T" { "NCU" } else { "NrX" };
-        for key in flags.bytes() {
-            if self.get(key) == Some("1") {
+        for key in keys.bytes() {
+            let Some(value) = self.get(key) else { continue };
+            let supported = match key {
+                b'o' => value == "z",
+                b'f' => matches!(value, "24" | "100"),
+                b'N' | b'C' | b'U' => value == "1",
+                b'X' if action == "f" => value == "1",
+                b'd' => matches!(value.as_bytes(), [v] if b"AiInNcCfFpPqQrRxXyYzZ".contains(v)),
+                b'z' | b'H' | b'V' => value.parse::<i32>().is_ok_and(|v| v != 0),
+                b's' if action == "a" => (1..=3).contains(&self.number(key)),
+                b's' | b'v' if action != "a" => (1..=4096).contains(&self.number(key)),
+                b'c' | b'r' if matches!(action, "T" | "p") => {
+                    (1..=1024).contains(&self.number(key))
+                }
+                _ => value.parse::<u32>().is_ok_and(|v| v != 0),
+            };
+            if supported {
                 response.push(',');
                 response.push(char::from(key));
-                response.push_str("=1");
+                response.push('=');
+                response.push_str(value);
             }
         }
         response.push_str(";OK\x1b\\");
