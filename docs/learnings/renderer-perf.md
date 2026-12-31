@@ -37,6 +37,11 @@ RSS includes the native harness and retained frames, carries allocator state
 between workloads and is unavailable outside Linux. Heap excludes canvas and
 GPU allocations.
 
+Feed, Snapshot and Encode come from an unoptimized Rust build, so do not
+weigh them against Decode and Paint. With `cargo run --release` the same
+harness on the same host took 0.09–0.52 ms at p95 for Snapshot and under
+0.04 ms for Encode. The JSON names the profile in `nativeProfile`.
+
 Paint times measure JavaScript drawing calls. Rasterization can finish
 later. The frame interval includes browser scheduling. Timings exclude
 network, Tauri IPC and React. Compare stages separately. These measurements
