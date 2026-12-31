@@ -1,13 +1,16 @@
 import { useState } from "react";
-import type { ToolResult } from "@shittyui/core";
+import { jobLines, type ResultPlugin, type ToolResult } from "@shittyui/core";
 import { JobReader } from "./JobReader.js";
+import { ResultViews } from "./ResultViews.js";
 
 export function ToolReport({
   result,
   copy,
+  resultPlugins,
 }: {
   result: ToolResult;
   copy: (text: string) => Promise<void>;
+  resultPlugins?: readonly ResultPlugin[] | undefined;
 }) {
   const [open, expand] = useState(false);
   const [diff, select] = useState(!result.text && !!result.diff);
@@ -43,6 +46,16 @@ export function ToolReport({
           {incomplete && (
             <p role="status">Only part of this tool response is available.</p>
           )}
+          {!diff && resultPlugins?.length && text && text.length <= 65536 ? (
+            <ResultViews
+              plugins={resultPlugins}
+              output={jobLines({
+                text: text.replaceAll("\r\n", "\n"),
+                truncated: !!incomplete,
+              })}
+              truncated={!!incomplete}
+            />
+          ) : null}
           <JobReader
             key={diff ? "diff" : "text"}
             output={{ text, truncated: false }}

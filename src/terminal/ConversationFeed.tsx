@@ -11,6 +11,7 @@ import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
 import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
 import { ReflowedVtSurface } from "./ReflowedVtSurface";
 import { getRendererFlag } from "./rendererFlags";
+import { useResultPlugins } from "./readerPreferences";
 import type { RendererMetrics } from "./renderMetrics";
 
 export type ConversationFeedHandle = ShittyUiHandle;
@@ -58,6 +59,7 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
   ref,
 ) {
   const root = useRef<HTMLDivElement>(null);
+  const plugins = useResultPlugins();
   useEffect(() => {
     const feed = root.current;
     if (!onRefreshRegion || !feed) return;
@@ -144,6 +146,7 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
   return (
     <div ref={root} className="contents">
       <ShittyUi
+        resultPlugins={plugins}
         {...props}
         ref={ref}
         subscribeBack={subscribeBack}

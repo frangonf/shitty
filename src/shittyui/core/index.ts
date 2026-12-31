@@ -2,6 +2,7 @@
 export * from "./semanticSnapshot.js";
 export * from "./feedMemory.js";
 export * from "./outputReferences.js";
+export * from "./resultPlugins.js";
 export * from "./events.js";
 export * from "./replay.js";
 export * from "./recording.js";

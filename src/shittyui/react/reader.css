@@ -4,6 +4,7 @@
 @source "./ShittyUi.tsx";
 @source "./History.tsx";
 @source "./ResultActions.tsx";
+@source "./ResultViews.tsx";
 @source "./JobReader.tsx";
 @source "./ToolReport.tsx";
 

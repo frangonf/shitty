@@ -515,6 +515,10 @@ output, counting from one. It preserves blank lines between selected rows
 without appending a newline. Filtering, wrapping and paging never change
 logical line numbers.
 
+Preview builds also offer [local result views](shittyui-result-views.md).
+Enable them in **Reader experiments**, then choose a view for a completed
+result. The original lines remain available for selection, copy and search.
+
 [Huevish's postmortem](https://github.com/frangonf/huevish/blob/464284b3ad8845f14e47444d8bda2ca853650075/docs/postmortem.md)
 records how inline widgets disrupted cell placement, selection and wrapping.
 Keep these controls outside the live grid. Warp's

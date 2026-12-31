@@ -23,5 +23,10 @@ and pass the local agreement to `new FeedReader(identity, agreement)`. Recheck
 agreement schema and the stream vectors cover recovery, end and read-only
 behavior independently of the React viewer.
 
+`parseResultPlugin(json)` validates a local, declarative view definition.
+`projectResult(plugin, output, truncated)` maps logical output from a completed
+task to table cells or labeled bar values. It rejects incomplete input and
+never runs a task. Keep the original result visible on error.
+
 The host owns storage, transport and authority. Treat command output as sensitive.
 The feed protocol is experimental. See the included AGPL license.

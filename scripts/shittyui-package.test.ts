@@ -16,6 +16,7 @@ void test("a fresh consumer replays the shipped protocol and builds a React host
     const proof = `
 import assert from "node:assert/strict";
 import {decodeFeedAgreement, FeedReader, decodeShittyUiSnapshot, historyMatches, parseRecording, FEED_PROTOCOL} from "@shittyui/core";
+import {parseResultPlugin, projectResult} from "@shittyui/core";
 import schema from "@shittyui/core/protocol/agreement.schema.json" with { type: "json" };
 import commands from "@shittyui/core/fixtures/commands.json" with { type: "json" };
 import recording from "@shittyui/core/protocol/recording.json" with { type: "json" };
@@ -27,6 +28,8 @@ assert.equal(reader.canOffer("copy"),false);
 reader.receive(recording[0]);
 assert.equal(reader.canOffer("copy"),true);
 assert.equal(reader.canOffer("input"),false);
+const view=parseResultPlugin(JSON.stringify({version:1,id:"list",name:"List",input:"tsv",view:"table",columns:[{key:0,label:"Item"}]}));
+assert.deepEqual(projectResult(view,["hello"],false).rows[0].cells,["hello"]);
 const history=decodeShittyUiSnapshot(commands);
 const matches=historyMatches(history.items,"UTC","failed",new Set());
 assert.equal(matches[0].id,2);
@@ -52,7 +55,7 @@ assert.equal(await readJob({}, {captured:false}),null);
 const markers=new TaskMarkers({session:"one",epoch:"one"});
 assert.equal(markers.reveal(1),false);
 markers.dispose();
-import {ShittyUi,JobReader,ToolReport} from "@shittyui/react";
+import {ShittyUi,JobReader,ToolReport,ResultViews} from "@shittyui/react";
 import {readerStyles} from "@shittyui/react/styles";
 import {decodeShittyUiSnapshot} from "@shittyui/core";
 import commands from "@shittyui/core/fixtures/commands.json" with {type:"json"};
@@ -62,6 +65,7 @@ assert.ok(html.includes('data-shittyui="light"')&&html.includes('data-shittyui="
 assert.ok(html.includes("pnpm test"));
 assert.equal(typeof JobReader,"function");
 assert.equal(typeof ToolReport,"function");
+assert.equal(typeof ResultViews,"function");
 assert.ok(readerStyles.includes("data-shittyui")&&readerStyles.includes(".remote-jobs"));
 assert.ok(!readerStyles.includes("@source"));
 `;
