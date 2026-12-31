@@ -1,7 +1,7 @@
 //! Direct Kitty images only. Ghostty resolves placements against the actual
 //! render state, including scrollback, relative and Unicode placements.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{self, Read};
 use std::sync::OnceLock;
 
@@ -315,7 +315,9 @@ impl Upload {
 #[derive(Default)]
 struct ImageBudget {
     upload: Option<Upload>,
-    ids: HashSet<u32>,
+    /// Objects counted per image ID: the image and each frame added to it.
+    ids: HashMap<u32, usize>,
+    /// Images without an ID. They cannot be looked up later.
     additional: usize,
     placements: usize,
 }
@@ -385,6 +387,10 @@ impl ImageBudget {
         None
     }
 
+    fn objects(&self) -> usize {
+        self.additional + self.ids.values().sum::<usize>()
+    }
+
     fn reserve(
         &mut self,
         terminal: &Terminal<'_, '_>,
@@ -392,13 +398,17 @@ impl ImageBudget {
     ) -> Result<bool, Error> {
         let action = controls.action();
         let id = controls.number(b'i');
-        let transmit = matches!(action, "t" | "T");
-        let extra = (transmit && id == 0) || (action == "f" && controls.number(b'r') != 1);
-        let new_id = transmit && id != 0 && !self.ids.contains(&id);
-        if (extra || new_id) && self.ids.len() + self.additional >= MAX_IMAGES {
+        let known = self.ids.get(&id).copied().unwrap_or(0);
+        // Editing an existing frame in place costs nothing.
+        let extra = match action {
+            "t" | "T" => known == 0,
+            "f" => !(1..=known.max(1)).contains(&(controls.number(b'r') as usize)),
+            _ => false,
+        };
+        if extra && self.objects() >= MAX_IMAGES {
             let storage = terminal.kitty_graphics()?;
-            self.ids.retain(|id| storage.image(*id).is_some());
-            // Anonymous image/frame IDs are not enumerable. At the ceiling,
+            self.ids.retain(|id, _| storage.image(*id).is_some());
+            // Anonymous image IDs are not enumerable. At the ceiling,
             // distinguish a cleared screen from actual metadata pressure.
             if self.ids.is_empty() && self.additional != 0 {
                 let memory = terminal.memory_usage()?;
@@ -411,14 +421,14 @@ impl ImageBudget {
                     self.additional = 0;
                 }
             }
-            if self.ids.len() + self.additional >= MAX_IMAGES {
+            if self.objects() >= MAX_IMAGES {
                 return Ok(false);
             }
         }
-        if extra {
+        if extra && id == 0 {
             self.additional += 1;
-        } else if new_id {
-            self.ids.insert(id);
+        } else if extra {
+            *self.ids.entry(id).or_insert(0) += 1;
         }
         if matches!(action, "T" | "p") {
             if self.placements >= MAX_PLACEMENTS {

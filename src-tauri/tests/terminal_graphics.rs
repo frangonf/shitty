@@ -531,6 +531,27 @@ fn a_header_only_first_chunk_starts_the_upload() {
 }
 
 #[test]
+fn edits_to_an_existing_frame_never_exhaust_the_frame_budget() {
+    let mut engine = enabled();
+    engine.feed(b"\x1b_Ga=T,f=32,i=7,s=1,v=1,C=1,q=2;/wAA/w==\x1b\\");
+    // The first command creates frame 2. The rest edit it in place.
+    for _ in 0..1100 {
+        engine.feed(b"\x1b_Ga=f,f=32,i=7,s=1,v=1,r=2,X=1,q=2;AAD//w==\x1b\\");
+    }
+    engine.feed(b"\x1b_Ga=a,i=7,c=2,q=2\x1b\\");
+    let p = engine.snapshot().unwrap().images[0];
+    assert_eq!(
+        engine.image(7, p.generation).unwrap().as_ref(),
+        [0, 0, 255, 255]
+    );
+    // Appending frames still reaches the ceiling.
+    for _ in 0..1100 {
+        engine.feed(b"\x1b_Ga=f,f=32,i=7,s=1,v=1,q=2;AAD//w==\x1b\\");
+    }
+    assert!(engine.snapshot().unwrap().images.is_empty());
+}
+
+#[test]
 fn cleared_anonymous_uploads_cannot_evict_the_other_screen() {
     let mut engine = enabled();
     engine.feed(RED);
