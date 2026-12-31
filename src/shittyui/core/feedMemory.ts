@@ -39,6 +39,11 @@ export class FeedMemory {
   }
 }
 
+/** Case-insensitive, and equal for composed and decomposed accents. */
+export function searchText(text: string) {
+  return text.normalize("NFC").toLowerCase();
+}
+
 export type HistoryFilter = "all" | "failed" | "pinned";
 export function historyMatches(
   items: FeedItem[],
@@ -46,7 +51,7 @@ export function historyMatches(
   filter: HistoryFilter,
   pinned: ReadonlySet<number>,
 ) {
-  const needle = query.trim().toLowerCase();
+  const needle = searchText(query.trim());
   return items
     .flatMap((item) => {
       if (item.kind === "command" && item.phase !== "completed") return [];
@@ -54,11 +59,11 @@ export function historyMatches(
         return [];
       if (filter === "pinned" && !pinned.has(item.id)) return [];
       const title = item.kind === "command" ? item.command : "Shell output";
-      const inTitle = title.toLowerCase().includes(needle);
+      const inTitle = searchText(title).includes(needle);
       const matchingLines: { line: number; text: string }[] = [];
       if (needle) {
         item.output.forEach((text, line) => {
-          if (text.toLowerCase().includes(needle))
+          if (searchText(text).includes(needle))
             matchingLines.push({ line, text });
         });
       }

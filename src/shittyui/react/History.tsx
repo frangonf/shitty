@@ -1,15 +1,18 @@
 import { useState, useMemo, useDeferredValue } from "react";
-import { historyMatches, type HistoryFilter } from "@shittyui/core";
+import { historyMatches, searchText, type HistoryFilter } from "@shittyui/core";
 import type { FeedItem } from "@shittyui/core";
 
 const PAGE_SIZE = 12;
 
 function excerpt(text: string, query: string) {
-  const index = text.toLowerCase().indexOf(query.trim().toLowerCase());
-  if (index <= 12) return text;
+  const shown = text.normalize("NFC");
+  const folded = searchText(text);
+  const index = folded.indexOf(searchText(query.trim()));
+  // Some capitals grow when lowered, so an index into one is wrong in the other.
+  if (index <= 12 || folded.length !== shown.length) return text;
   const start = index - 8;
-  const splitPair = (text.charCodeAt(start) & 0xfc00) === 0xdc00;
-  return "…" + text.slice(start - Number(splitPair));
+  const splitPair = (shown.charCodeAt(start) & 0xfc00) === 0xdc00;
+  return "…" + shown.slice(start - Number(splitPair));
 }
 
 export function History({

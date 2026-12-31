@@ -23,6 +23,7 @@ import {
   isReusableCommand,
   isCommandItem,
   isShellOutputItem,
+  searchText,
   splitCommandAtCursor,
   type CommandItem,
   type HistoryFilter,
@@ -620,11 +621,11 @@ function CommandCard({
 }) {
   const [query, setQuery] = useState("");
   const [wrap, setWrap] = useState(true);
-  const filter = toolsOpen ? query.toLowerCase() : "";
+  const filter = toolsOpen ? searchText(query) : "";
   const matches = useMemo(
     () =>
       filter
-        ? item.output.filter((line) => line.toLowerCase().includes(filter))
+        ? item.output.filter((line) => searchText(line).includes(filter))
         : null,
     [filter, item.output],
   );
@@ -1121,7 +1122,7 @@ const OutputLines = /*#__PURE__*/ memo(function OutputLines({
       className={`grid px-3 py-2 text-sm leading-relaxed text-zinc-300 ${wrap ? "" : "overflow-x-auto overscroll-x-contain"}`}
     >
       {lines.map((line, index) =>
-        filter && !line.toLowerCase().includes(filter) ? null : (
+        filter && !searchText(line).includes(filter) ? null : (
           <div
             // Logical lines are immutable but may repeat, so ordinal is the stable identity.
             key={index}
