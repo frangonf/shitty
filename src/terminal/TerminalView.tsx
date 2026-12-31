@@ -79,6 +79,7 @@ export function TerminalView({
   const paintedFontRevision = useRef(0);
   const paintedTheme = useRef(theme);
   const pendingMotion = useRef<MouseInput | null>(null);
+  const capturedButtons = useRef(new Map<number, MouseInput["button"]>());
   const motionFrame = useRef(0);
   const pendingScrollRows = useRef(0);
   const scrollFrame = useRef(0);
@@ -277,15 +278,32 @@ export function TerminalView({
     };
   };
 
+  const flushMotion = (): void => {
+    if (motionFrame.current) cancelAnimationFrame(motionFrame.current);
+    motionFrame.current = 0;
+    const latest = pendingMotion.current;
+    pendingMotion.current = null;
+    if (latest) onMouse?.(latest);
+  };
+
   const sendMotion = (input: MouseInput): void => {
     pendingMotion.current = input;
     if (motionFrame.current !== 0) return;
-    motionFrame.current = requestAnimationFrame(() => {
-      motionFrame.current = 0;
-      const latest = pendingMotion.current;
-      pendingMotion.current = null;
-      if (latest) onMouse?.(latest);
-    });
+    motionFrame.current = requestAnimationFrame(flushMotion);
+  };
+
+  const releaseButton = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const button = capturedButtons.current.get(event.pointerId);
+    if (button === undefined) return;
+    capturedButtons.current.delete(event.pointerId);
+    flushMotion();
+    if (snapshot?.mouseTracking) {
+      onMouse?.({
+        ...mouseInput(event, "release"),
+        button,
+        anyButtonPressed: false,
+      });
+    }
   };
 
   const sendScroll = (deltaRows: number): void => {
@@ -303,6 +321,7 @@ export function TerminalView({
     if (!snapshot || event.deltaY === 0) return;
     if (snapshot.mouseTracking && onMouse) {
       event.preventDefault();
+      flushMotion();
       const bounds = event.currentTarget.getBoundingClientRect();
       onMouse({
         action: "press",
@@ -351,6 +370,18 @@ export function TerminalView({
     onFocusInput?.();
   };
 
+  const cancelPointer = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerType !== "touch") {
+      releaseButton(event);
+      return;
+    }
+    if (touchGesture.current?.pointerId !== event.pointerId) return;
+    flushMotion();
+    if (touchTracksMouse.current) onMouse?.(mouseInput(event, "release"));
+    touchGesture.current = null;
+    touchTracksMouse.current = false;
+  };
+
   return (
     <div
       ref={containerRef}
@@ -382,6 +413,8 @@ export function TerminalView({
         onPointerDown={(event) => {
           // A default mouse press would blur the textarea after focusInput().
           event.preventDefault();
+          if (event.pointerType === "touch" && touchGesture.current) return;
+          flushMotion();
           if (event.pointerType === "touch") {
             touchGesture.current = beginTerminalGesture(
               event.pointerId,
@@ -399,23 +432,27 @@ export function TerminalView({
           focusInput();
           if (!snapshot?.mouseTracking || !onMouse) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          onMouse(mouseInput(event, "press"));
+          const press = mouseInput(event, "press");
+          capturedButtons.current.set(event.pointerId, press.button);
+          onMouse(press);
         }}
         onPointerUp={(event) => {
           if (event.pointerType === "touch") {
             event.preventDefault();
             const gesture = updateTouch(event);
+            if (!gesture) return;
+            flushMotion();
             if (touchTracksMouse.current && onMouse) {
               onMouse(mouseInput(event, "release"));
             }
-            if (gesture && finishTerminalGesture(gesture) === "tap") {
+            if (finishTerminalGesture(gesture) === "tap") {
               focusInput();
             }
             touchGesture.current = null;
             touchTracksMouse.current = false;
-          } else if (snapshot?.mouseTracking && onMouse) {
+          } else if (capturedButtons.current.has(event.pointerId)) {
             event.preventDefault();
-            onMouse(mouseInput(event, "release"));
+            releaseButton(event);
           }
           if (event.currentTarget.hasPointerCapture(event.pointerId)) {
             event.currentTarget.releasePointerCapture(event.pointerId);
@@ -424,7 +461,7 @@ export function TerminalView({
         onPointerMove={(event) => {
           if (event.pointerType === "touch") {
             event.preventDefault();
-            updateTouch(event);
+            if (!updateTouch(event)) return;
             if (touchTracksMouse.current && onMouse) {
               sendMotion(mouseInput(event, "motion"));
             }
@@ -433,20 +470,8 @@ export function TerminalView({
           if (!snapshot?.mouseTracking || !onMouse) return;
           sendMotion(mouseInput(event, "motion"));
         }}
-        onPointerCancel={(event) => {
-          if (
-            event.pointerType === "touch" &&
-            touchTracksMouse.current &&
-            onMouse
-          ) {
-            onMouse(mouseInput(event, "release"));
-          }
-          touchGesture.current = null;
-          touchTracksMouse.current = false;
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-          }
-        }}
+        onLostPointerCapture={cancelPointer}
+        onPointerCancel={cancelPointer}
         onWheel={onWheel}
         onContextMenu={(event) => {
           if (snapshot?.mouseTracking) event.preventDefault();
