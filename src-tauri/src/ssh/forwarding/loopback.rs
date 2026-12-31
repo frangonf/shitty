@@ -219,6 +219,7 @@ impl Fixture {
             rows: 24,
             cell_width: 8,
             cell_height: 16,
+            graphics: false,
         };
         let (id, mut events) = manager.connect(options, None).await.unwrap();
         loop {
