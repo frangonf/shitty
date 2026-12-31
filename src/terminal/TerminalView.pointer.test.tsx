@@ -26,6 +26,7 @@ async function terminal(mouseTracking = true) {
   const mouse: MouseInput[] = [];
   const focus = vi.fn();
   const scroll = vi.fn();
+  const zoom = vi.fn();
   await act(() =>
     Promise.resolve(
       root.render(
@@ -34,6 +35,7 @@ async function terminal(mouseTracking = true) {
           onMouse={(input) => mouse.push(input)}
           onFocusInput={focus}
           onScroll={scroll}
+          onFontSize={zoom}
         />,
       ),
     ),
@@ -52,20 +54,22 @@ async function terminal(mouseTracking = true) {
     pointerType = "touch",
     y = 10,
   ) => {
-    canvas.dispatchEvent(
-      new PointerEvent(type, {
-        pointerId,
-        pointerType,
-        bubbles: true,
-        cancelable: true,
-        clientX: x,
-        clientY: y,
-        button: type === "pointercancel" ? -1 : 0,
-        buttons: type === "pointerdown" || type === "pointermove" ? 1 : 0,
-      }),
-    );
+    act(() => {
+      canvas.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId,
+          pointerType,
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+          button: type === "pointercancel" ? -1 : 0,
+          buttons: type === "pointerdown" || type === "pointermove" ? 1 : 0,
+        }),
+      );
+    });
   };
-  return { send, mouse, focus, scroll, captured };
+  return { send, mouse, focus, scroll, captured, zoom, canvas };
 }
 
 it.each(["touch", "mouse"])(
@@ -96,7 +100,7 @@ it.each(["touch", "mouse"])(
 it.each(["pointerup", "pointercancel"])(
   "ignores a second touch through its %s",
   async (end) => {
-    const { send, mouse, focus, captured } = await terminal();
+    const { send, mouse, focus, captured, zoom } = await terminal();
     send("pointerdown", 1, 10);
     send("pointerdown", 2, 80);
     send("pointermove", 1, 30);
@@ -111,6 +115,7 @@ it.each(["pointerup", "pointercancel"])(
       ["release", 40],
     ]);
     expect(focus).not.toHaveBeenCalled();
+    expect(zoom).not.toHaveBeenCalled();
     expect(captured.size).toBe(0);
   },
 );
@@ -149,4 +154,80 @@ it("keeps a scroll owned by the first finger without focusing on the second tap"
   expect(scroll).toHaveBeenCalledOnce();
   expect(focus).not.toHaveBeenCalled();
   expect(mouse).toEqual([]);
+});
+
+it.each([1, 2])(
+  "commits once when finger %i lifts and consumes the entire pinch",
+  async (firstUp) => {
+    const { send, mouse, focus, scroll, captured, zoom, canvas } =
+      await terminal(false);
+    const initial = [canvas.width, canvas.height];
+    send("pointerdown", 1, 10);
+    send("pointerdown", 2, 110);
+    send("pointermove", 2, 113);
+    expect(canvas.style.transform).toBe("");
+    send("pointermove", 2, 160);
+    expect(canvas.style.transform).toBe("scale(1.5)");
+    expect(canvas.style.transformOrigin).toBe("60px 10px");
+    expect([canvas.width, canvas.height]).toEqual(initial);
+    expect(zoom).not.toHaveBeenCalled();
+    send("pointerdown", 3, 82);
+    send("pointerup", 3, 82);
+    send("pointerup", firstUp, firstUp === 1 ? 10 : 160);
+    send("lostpointercapture", firstUp, 0);
+    expect(canvas.style.transform).toBe("");
+    expect(zoom.mock.calls).toEqual([[24]]);
+    const last = firstUp === 1 ? 2 : 1;
+    send("pointermove", last, 60, "touch", 100);
+    send("pointerup", last, 60, "touch", 100);
+    vi.advanceTimersToNextFrame();
+    expect(zoom).toHaveBeenCalledOnce();
+    expect(captured.size).toBe(0);
+    expect(mouse).toEqual([]);
+    expect(focus).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+    send("pointerdown", 4, 22);
+    send("pointerup", 4, 22);
+    expect(focus).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(["pointercancel", "lostpointercapture"])(
+  "abandons a preview on %s and accepts the next pinch",
+  async (end) => {
+    const { send, mouse, focus, scroll, captured, zoom, canvas } =
+      await terminal(false);
+    send("pointerdown", 1, 10);
+    send("pointerdown", 2, 110);
+    send("pointermove", 2, 280);
+    expect(canvas.style.transform).toBe("scale(2)");
+    send(end, 2, 280);
+    send("pointerup", 1, 10);
+    expect(canvas.style.transform).toBe("");
+    expect(zoom).not.toHaveBeenCalled();
+    send("pointerdown", 4, 10);
+    send("pointerdown", 5, 210);
+    send("pointermove", 4, 189);
+    send("pointerup", 4, 189);
+    send("pointerup", 5, 210);
+    expect(zoom.mock.calls).toEqual([[8]]);
+    expect(captured.size).toBe(0);
+    expect(mouse).toEqual([]);
+    expect(focus).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps a one-finger scroll after a second finger arrives", async () => {
+  const { send, focus, scroll, zoom } = await terminal(false);
+  send("pointerdown", 1, 10);
+  send("pointermove", 1, 10, "touch", 80);
+  send("pointerdown", 2, 110);
+  send("pointermove", 2, 260);
+  send("pointerup", 2, 260);
+  send("pointerup", 1, 10, "touch", 100);
+  vi.advanceTimersToNextFrame();
+  expect(zoom).not.toHaveBeenCalled();
+  expect(focus).not.toHaveBeenCalled();
+  expect(scroll).toHaveBeenCalledOnce();
 });

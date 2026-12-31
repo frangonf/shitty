@@ -22,6 +22,7 @@ interface ConversationFeedProps extends Omit<
   liveVtFrame: LiveVtFrame | null;
   cellWidth: number;
   cellHeight: number;
+  fontSize?: number;
   rendererMetrics: RendererMetrics;
   onRefreshRegion?: ((region: RefreshBounds) => void) | undefined;
 }
@@ -48,6 +49,7 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
     liveVtFrame,
     cellWidth,
     cellHeight,
+    fontSize,
     rendererMetrics,
     theme = "dark",
     onRefreshRegion,
@@ -129,6 +131,7 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
       surface: (
         <LiveVtSurface
           frame={{ ...liveVtFrame, model }}
+          fontSize={fontSize}
           cellWidth={cellWidth}
           cellHeight={cellHeight}
           metrics={rendererMetrics}

@@ -41,6 +41,11 @@ import {
 import { useBooxRefresh, useCleanDisplayRefresh } from "./terminal/booxRefresh";
 import { TerminalModeToggle } from "./terminal/TerminalModeToggle";
 import {
+  clampFontSize,
+  loadTerminalFontSize,
+  saveTerminalFontSize,
+} from "./terminal/terminalFont";
+import {
   TerminalSettings,
   type BooxRefreshSettings,
 } from "./terminal/TerminalSettings";
@@ -473,6 +478,12 @@ function TerminalWorkspace({
   const eInkAvailable = displayRefreshAvailable || eInkPreview;
   const refreshingDisplay = useRef(false);
   const [integrationWaitElapsed, setIntegrationWaitElapsed] = useState(false);
+  const [fontSize, setFontSize] = useState(loadTerminalFontSize);
+  const changeFontSize = (next: number) => {
+    const size = clampFontSize(next);
+    setFontSize(size);
+    saveTerminalFontSize(size);
+  };
   const [layoutOrientation, setLayoutOrientation] = useState(
     currentLayoutOrientation,
   );
@@ -1007,6 +1018,10 @@ function TerminalWorkspace({
           htmlGrid={htmlScreen ? gridDimensions : null}
           inactive={hasSession && (!inputReady || feedPresented)}
           theme={theme}
+          fontSize={fontSize}
+          onFontSize={
+            inputReady && !showingShittyUi ? changeFontSize : undefined
+          }
           onGridSize={onGridSize}
           onFocusInput={() => terminalInput.current?.focus()}
           onMouse={(input) => {
@@ -1057,6 +1072,7 @@ function TerminalWorkspace({
               liveVtFrame={feedPresented ? liveVtFrame : null}
               cellWidth={gridDimensions.cellWidth}
               cellHeight={gridDimensions.cellHeight}
+              fontSize={fontSize}
               rendererMetrics={rendererMetrics}
               onFocusInput={() => terminalInput.current?.focus()}
               onReuseCommand={reuseCommand}
@@ -1187,6 +1203,8 @@ function TerminalWorkspace({
           onExtraKeys={setExtraKeys}
           defaultView={defaultView}
           onDefaultView={onDefaultView}
+          fontSize={fontSize}
+          onFontSize={changeFontSize}
           appearance={appearance}
           onAppearance={onAppearance}
           eInkHardware={eInkAvailable}

@@ -18,6 +18,7 @@ import {
 import { ROW_DIRTY, type Snapshot } from "./snapshot";
 import { TerminalGrid } from "./LiveVtSurface";
 import { deriveLiveVtModel } from "./liveVtModel";
+import { useTerminalPinch } from "./useTerminalPinch";
 import { clipRefreshBounds, type RefreshBounds } from "./refreshBounds";
 import {
   TERMINAL_FONT_FAMILY,
@@ -39,6 +40,8 @@ import {
 interface TerminalViewProps {
   snapshot: Snapshot | null;
   htmlGrid?: { cellWidth: number; cellHeight: number } | null;
+  fontSize?: number;
+  onFontSize?: ((size: number) => void) | undefined;
   /**
    * Kept mounted and measured while the ShittyUI feed is presented, but
    * hidden and non-interactive so the feed owns the content area.
@@ -57,6 +60,8 @@ interface TerminalViewProps {
 export function TerminalView({
   snapshot,
   htmlGrid = null,
+  fontSize = TERMINAL_FONT_SIZE,
+  onFontSize,
   inactive = false,
   theme = "dark",
   onGridSize,
@@ -76,16 +81,25 @@ export function TerminalView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const paintedSnapshot = useRef<Snapshot | null>(null);
   const lastGrid = useRef("");
+  const visibleGrid = useRef<ReturnType<typeof fitGrid> | null>(null);
   const paintedFontRevision = useRef(0);
+  const paintedFontSize = useRef(fontSize);
   const paintedTheme = useRef(theme);
   const pendingMotion = useRef<MouseInput | null>(null);
   const capturedButtons = useRef(new Map<number, MouseInput["button"]>());
   const motionFrame = useRef(0);
   const pendingScrollRows = useRef(0);
   const scrollFrame = useRef(0);
-  const cellHeight = useRef(TERMINAL_FONT_SIZE * 1.2);
+  const cellHeight = useRef(fontSize * 1.2);
   const touchGesture = useRef<TerminalGesture | null>(null);
   const touchTracksMouse = useRef(false);
+  const pinch = useTerminalPinch(
+    touchGesture,
+    fontSize,
+    inactive || !snapshot || snapshot.mouseTracking || htmlGrid
+      ? undefined
+      : onFontSize,
+  );
   const wheelRemainder = useRef(0);
   const debugPaint = useMemo(() => getRendererFlag("debugPaint"), []);
   const [fontRevision, setFontRevision] = useState(0);
@@ -116,11 +130,8 @@ export function TerminalView({
     if (fontRevision === 0 || !container || !canvas || !onGridSize) return;
     const context = canvas.getContext("2d");
     if (!context) return;
-    const metrics = measureGridMetrics(
-      context,
-      TERMINAL_FONT_SIZE,
-      TERMINAL_FONT_FAMILY,
-    );
+    const metrics = measureGridMetrics(context, fontSize, TERMINAL_FONT_FAMILY);
+    if (cellHeight.current !== metrics.cellHeight) wheelRemainder.current = 0;
     cellHeight.current = metrics.cellHeight;
     const style = getComputedStyle(container);
     const horizontalPadding =
@@ -131,13 +142,16 @@ export function TerminalView({
       Number.parseFloat(style.paddingBottom);
     let animationFrame = 0;
     const publish = (): void => {
+      // The old frame can have many more cells than will fit after zoom.
+      // Bound the next paint immediately, ahead of the serialized PTY resize.
+      const size = fitGrid(
+        Math.max(0, container.clientWidth - horizontalPadding),
+        Math.max(0, container.clientHeight - verticalPadding),
+        metrics,
+      );
+      visibleGrid.current = size;
       cancelAnimationFrame(animationFrame);
       animationFrame = requestAnimationFrame(() => {
-        const size = fitGrid(
-          Math.max(0, container.clientWidth - horizontalPadding),
-          Math.max(0, container.clientHeight - verticalPadding),
-          metrics,
-        );
         const key = `${size.cols}x${size.rows}:${metrics.cellWidth}x${metrics.cellHeight}`;
         if (key === lastGrid.current) return;
         lastGrid.current = key;
@@ -155,7 +169,7 @@ export function TerminalView({
       observer.disconnect();
       cancelAnimationFrame(animationFrame);
     };
-  }, [fontRevision, onGridSize]);
+  }, [fontRevision, onGridSize, fontSize]);
 
   useEffect(
     () => () => {
@@ -171,19 +185,19 @@ export function TerminalView({
     const context = canvas.getContext("2d");
     if (!context) return;
     const dpr = window.devicePixelRatio || 1;
-    const metrics = measureGridMetrics(
-      context,
-      TERMINAL_FONT_SIZE,
-      TERMINAL_FONT_FAMILY,
-    );
+    const metrics = measureGridMetrics(context, fontSize, TERMINAL_FONT_FAMILY);
     cellHeight.current = metrics.cellHeight;
-    const width = snapshot.cols * metrics.cellWidth;
-    const height = snapshot.rows * metrics.cellHeight;
+    const visible = visibleGrid.current ?? snapshot;
+    const width = Math.min(snapshot.cols, visible.cols) * metrics.cellWidth;
+    const height = Math.min(snapshot.rows, visible.rows) * metrics.cellHeight;
     const backingWidth = Math.round(width * dpr);
     const backingHeight = Math.round(height * dpr);
     const resized =
       canvas.width !== backingWidth || canvas.height !== backingHeight;
-    const fontChanged = paintedFontRevision.current !== fontRevision;
+    const fontChanged =
+      paintedFontRevision.current !== fontRevision ||
+      paintedFontSize.current !== fontSize;
+    paintedFontSize.current = fontSize;
     const paletteChanged = paintedTheme.current !== theme;
     paintedFontRevision.current = fontRevision;
     paintedTheme.current = theme;
@@ -207,7 +221,10 @@ export function TerminalView({
       cursorChanged && previous?.cursorVisible ? previous.cursorY : -1;
     const skippedFrame =
       previous !== null && snapshot.sequence > previous.sequence + 1;
-    const repaintAll = resized || fontChanged || paletteChanged || skippedFrame;
+    const gridChanged =
+      previous?.cols !== snapshot.cols || previous?.rows !== snapshot.rows;
+    const repaintAll =
+      resized || gridChanged || fontChanged || paletteChanged || skippedFrame;
     paintGrid(
       context,
       snapshot,
@@ -261,7 +278,15 @@ export function TerminalView({
         ).toFixed(1)}ms`,
       );
     }
-  }, [snapshot, debugPaint, theme, fontRevision, inactive, onRefreshRegion]);
+  }, [
+    snapshot,
+    debugPaint,
+    theme,
+    fontRevision,
+    inactive,
+    onRefreshRegion,
+    fontSize,
+  ]);
 
   const mouseInput = (
     event: ReactPointerEvent<HTMLCanvasElement>,
@@ -375,7 +400,11 @@ export function TerminalView({
       releaseButton(event);
       return;
     }
-    if (touchGesture.current?.pointerId !== event.pointerId) return;
+    if (
+      pinch.handle(event) ||
+      touchGesture.current?.pointerId !== event.pointerId
+    )
+      return;
     flushMotion();
     if (touchTracksMouse.current) onMouse?.(mouseInput(event, "release"));
     touchGesture.current = null;
@@ -396,12 +425,21 @@ export function TerminalView({
             model={screen}
             cellWidth={htmlGrid.cellWidth}
             cellHeight={htmlGrid.cellHeight}
+            fontSize={fontSize}
             theme={theme}
           />
         </div>
       )}
       <canvas
         ref={canvasRef}
+        style={
+          pinch.preview
+            ? {
+                transform: `scale(${pinch.preview.size / fontSize})`,
+                transformOrigin: pinch.preview.origin,
+              }
+            : undefined
+        }
         aria-hidden={!!screen || inactive}
         className={`max-w-none touch-none ${snapshot ? "" : "hidden"} ${screen ? "opacity-0" : ""}`}
         role="img"
@@ -413,7 +451,12 @@ export function TerminalView({
         onPointerDown={(event) => {
           // A default mouse press would blur the textarea after focusInput().
           event.preventDefault();
-          if (event.pointerType === "touch" && touchGesture.current) return;
+          if (
+            event.pointerType === "touch" &&
+            (pinch.begin(event, touchTracksMouse.current) ||
+              touchGesture.current)
+          )
+            return;
           flushMotion();
           if (event.pointerType === "touch") {
             touchGesture.current = beginTerminalGesture(
@@ -439,6 +482,7 @@ export function TerminalView({
         onPointerUp={(event) => {
           if (event.pointerType === "touch") {
             event.preventDefault();
+            if (pinch.handle(event)) return;
             const gesture = updateTouch(event);
             if (!gesture) return;
             flushMotion();
@@ -461,7 +505,7 @@ export function TerminalView({
         onPointerMove={(event) => {
           if (event.pointerType === "touch") {
             event.preventDefault();
-            if (!updateTouch(event)) return;
+            if (pinch.handle(event) || !updateTouch(event)) return;
             if (touchTracksMouse.current && onMouse) {
               sendMotion(mouseInput(event, "motion"));
             }
@@ -477,6 +521,11 @@ export function TerminalView({
           if (snapshot?.mouseTracking) event.preventDefault();
         }}
       />
+      {pinch.preview !== null && (
+        <output className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded border border-zinc-700 bg-zinc-900 px-3 py-1 text-sm text-zinc-100 tabular-nums">
+          {pinch.preview.size} px
+        </output>
+      )}
       {!snapshot && (
         <p className="flex h-full items-center justify-center text-sm text-zinc-500">
           waiting for terminal output…
