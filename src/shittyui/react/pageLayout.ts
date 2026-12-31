@@ -44,7 +44,8 @@ export function showPage(element: HTMLElement, target: PageMark | number) {
     const line = element.children[target.line];
     if (line) {
       const extent = columns(element, line);
-      index = extent.first + Math.floor(extent.count * target.fraction);
+      // Floating point can put (15 / 22) * 22 just below 15.
+      index = extent.first + Math.floor(extent.count * target.fraction + 1e-6);
     }
   }
   index = Math.max(0, Math.min(index, count - 1));

@@ -47,3 +47,24 @@ it("preserves a position inside a long logical row when its page count changes",
   expect(readPageMark(pane, 9).line).toBe(2);
   expect(showPage(pane, -1).index).toBe(0);
 });
+
+it("stays on every page of a long logical row when the layout runs again", () => {
+  const pane = document.createElement("div");
+  const pages = 49;
+  Object.defineProperties(pane, {
+    clientWidth: { value: 300 },
+    scrollWidth: { value: 300 * pages },
+  });
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 300, 480),
+  );
+  const row = document.createElement("div");
+  pane.append(row);
+  vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(-pane.scrollLeft, 0, 300 * pages, 480),
+  );
+  for (let page = 0; page < pages; page++) {
+    showPage(pane, page);
+    expect(showPage(pane, readPageMark(pane, page)).index).toBe(page);
+  }
+});
