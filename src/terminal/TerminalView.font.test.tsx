@@ -218,6 +218,35 @@ describe("terminal font readiness", () => {
         ["release", "left", 28, 60],
         ["press", "five", 28, 60],
       ]);
+      onMouse.mockClear();
+      const pen = (type: string, button: number, buttons: number) =>
+        canvas.dispatchEvent(
+          new PointerEvent(type, {
+            ...position,
+            pointerType: "pen",
+            pointerId: 17,
+            button,
+            buttons,
+          }),
+        );
+      pen("pointerdown", 2, 2);
+      pen("lostpointercapture", -1, 0);
+      pen("pointerup", 2, 0);
+      pen("pointerdown", 2, 2);
+      pen("pointercancel", -1, 0);
+      pen("lostpointercapture", -1, 0);
+      expect(
+        onMouse.mock.calls.map(([input]) => [
+          input.action,
+          input.button,
+          input.anyButtonPressed,
+        ]),
+      ).toEqual([
+        ["press", "right", true],
+        ["release", "right", false],
+        ["press", "right", true],
+        ["release", "right", false],
+      ]);
       vi.stubGlobal("devicePixelRatio", 2);
       act(() => {
         window.dispatchEvent(new Event("resize"));
