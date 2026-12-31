@@ -115,17 +115,24 @@ impl TerminalActor {
     pub fn spawn_with_token(
         cols: u16,
         rows: u16,
+        cell_width: u32,
+        cell_height: u32,
         max_scrollback: usize,
         token: String,
     ) -> Result<Self, ActorError> {
-        Self::launch(cols, rows, max_scrollback, Some(token))
+        Self::launch(
+            cols,
+            rows,
+            max_scrollback,
+            Some((token, cell_width, cell_height)),
+        )
     }
 
     fn launch(
         cols: u16,
         rows: u16,
         max_scrollback: usize,
-        token: Option<String>,
+        session: Option<(String, u32, u32)>,
     ) -> Result<Self, ActorError> {
         let (command_tx, command_rx) = mpsc::channel(COMMAND_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(EVENT_CAPACITY);
@@ -133,8 +140,16 @@ impl TerminalActor {
         let thread = std::thread::Builder::new()
             .name("shitty-terminal".to_owned())
             .spawn(move || {
-                let engine = match token {
-                    Some(token) => GhosttyEngine::with_token(cols, rows, max_scrollback, token),
+                let engine = match session {
+                    Some((token, width, height)) => {
+                        GhosttyEngine::with_token(cols, rows, max_scrollback, token).and_then(
+                            |mut engine| {
+                                // Match the initial PTY request before the first remote byte.
+                                engine.resize(rows, cols, width, height)?;
+                                Ok(engine)
+                            },
+                        )
+                    }
                     None => GhosttyEngine::new(cols, rows, max_scrollback),
                 }
                 .map_err(|error| ActorError::new(error.to_string()))
@@ -556,6 +571,9 @@ fn run(
                             .map_err(|_| ActorError::new("terminal event receiver closed"))
                     });
                 let result = result.and_then(|()| {
+                    // Resize itself can generate a DEC 2048 report. An application
+                    // waiting for it may never produce another byte of output.
+                    emit_effects(&engine, &events);
                     notify_frame(frame_waiters.is_empty(), &events, &mut frame_notified)
                 });
                 let _ = reply.send(result);

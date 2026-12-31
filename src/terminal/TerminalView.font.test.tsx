@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TerminalView } from "./TerminalView";
+import type { MouseInput } from "./terminalInput";
 import { demoSnapshot, ROW_DIRTY } from "./snapshot";
 import { TERMINAL_FONT_LOAD_TIMEOUT_MS } from "./terminalFont";
 
@@ -110,6 +111,123 @@ describe("terminal font readiness", () => {
       node.querySelector("canvas")!.dispatchEvent(press);
       expect(onFocusInput).toHaveBeenCalledOnce();
       expect(press.defaultPrevented).toBe(true);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it("keeps the HTML grid in CSS pixels and sends device pixels for resizes, drags and the wheel", async () => {
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: { load: () => Promise.resolve([]), ready: Promise.resolve() },
+    });
+    vi.stubGlobal("devicePixelRatio", 1.5);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(window, "getComputedStyle").mockReturnValue({
+      paddingLeft: "0",
+      paddingRight: "0",
+      paddingTop: "0",
+      paddingBottom: "0",
+    } as CSSStyleDeclaration);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      measureText: () => ({
+        width: 90,
+        actualBoundingBoxAscent: 13,
+        actualBoundingBoxDescent: 3,
+      }),
+      setTransform() {},
+      fillRect() {},
+      fillText() {},
+    } as unknown as CanvasRenderingContext2D);
+    const snapshot = demoSnapshot();
+    Object.defineProperty(snapshot, "mouseTracking", { value: true });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const onGridSize = vi.fn();
+    const onMouse = vi.fn<(input: MouseInput) => void>();
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frames.set(++id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (key: number) => frames.delete(key));
+    const flush = () => {
+      for (const [key, frame] of frames) {
+        frames.delete(key);
+        frame(0);
+      }
+    };
+    try {
+      await act(() =>
+        Promise.resolve(
+          root.render(
+            <TerminalView
+              snapshot={snapshot}
+              onGridSize={onGridSize}
+              onMouse={onMouse}
+            />,
+          ),
+        ),
+      );
+      flush();
+      expect(onGridSize).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cellWidth: 9, cellHeight: 20 }),
+        expect.objectContaining({ cellWidth: 14, cellHeight: 30 }),
+      );
+      const canvas = host.querySelector("canvas")!;
+      expect(canvas.width).toBe(snapshot.cols * 14);
+      expect(canvas.height).toBe(snapshot.rows * 30);
+      canvas.setPointerCapture = vi.fn();
+      canvas.hasPointerCapture = () => false;
+      canvas.getBoundingClientRect = () =>
+        new DOMRect(5, 6, snapshot.cols * 9, snapshot.rows * 20);
+      const position = { bubbles: true, clientX: 23, clientY: 46 };
+      const pointer = (type: string, buttons: number) =>
+        canvas.dispatchEvent(
+          new PointerEvent(type, {
+            ...position,
+            pointerType: "mouse",
+            buttons,
+          }),
+        );
+      pointer("pointermove", 0);
+      flush();
+      pointer("pointerdown", 1);
+      pointer("pointermove", 1);
+      pointer("pointerup", 0);
+      flush();
+      canvas.dispatchEvent(new WheelEvent("wheel", { ...position, deltaY: 1 }));
+      expect(
+        onMouse.mock.calls.map(([input]) => [
+          input.action,
+          input.button,
+          input.x,
+          input.y,
+        ]),
+      ).toEqual([
+        ["motion", null, 28, 60],
+        ["press", "left", 28, 60],
+        ["motion", "left", 28, 60],
+        ["release", "left", 28, 60],
+        ["press", "five", 28, 60],
+      ]);
+      vi.stubGlobal("devicePixelRatio", 2);
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      flush();
+      expect(onGridSize).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cellWidth: 9, cellHeight: 20 }),
+        expect.objectContaining({ cellWidth: 18, cellHeight: 40 }),
+      );
+      expect(canvas.width).toBe(snapshot.cols * 18);
     } finally {
       act(() => root.unmount());
     }

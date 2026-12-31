@@ -5,6 +5,18 @@ export interface GridDimensions {
   cellHeight: number;
 }
 
+/** Ghostty and the PTY share one integer device-pixel size per cell. */
+export function deviceGrid(
+  grid: GridDimensions,
+  ratio: number,
+): GridDimensions {
+  return {
+    ...grid,
+    cellWidth: Math.max(1, Math.round(grid.cellWidth * ratio)),
+    cellHeight: Math.max(1, Math.round(grid.cellHeight * ratio)),
+  };
+}
+
 export type Authentication =
   | { type: "password"; password: string }
   | { type: "privateKey"; privateKey: string; passphrase: string | null }

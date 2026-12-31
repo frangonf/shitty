@@ -2,9 +2,41 @@ import { invoke } from "@tauri-apps/api/core";
 import { expect, it, vi } from "vitest";
 
 import { tauriTerminal } from "./tauriTerminal";
-import { makeKeyInput } from "./terminal/terminalInput";
+import { makeKeyInput, NO_MODIFIERS } from "./terminal/terminalInput";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn() }));
+
+it("keeps a mouse event behind the resize that defines its pixels", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const commands: string[] = [];
+  vi.mocked(invoke).mockImplementation((command) => {
+    commands.push(command);
+    return command === "session_resize" ? pending : Promise.resolve();
+  });
+  const controls = tauriTerminal(8, false).controls!;
+  const resize = controls.resize({
+    cols: 40,
+    rows: 24,
+    cellWidth: 18,
+    cellHeight: 40,
+  });
+  const move = controls.mouse({
+    action: "motion",
+    button: null,
+    x: 40,
+    y: 30,
+    anyButtonPressed: false,
+    modifiers: NO_MODIFIERS,
+  });
+  await Promise.resolve();
+  expect(commands).toEqual(["session_resize"]);
+  release();
+  await Promise.all([resize, move]);
+  expect(commands).toEqual(["session_resize", "session_mouse"]);
+});
 
 it("sends input one call at a time, in order, and continues after a failure", async () => {
   const calls: { command: string; settle: (error?: Error) => void }[] = [];

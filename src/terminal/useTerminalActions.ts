@@ -196,7 +196,7 @@ export function useTerminalActions(
 
   const sendMouse = useCallback(
     (input: MouseInput): void => {
-      terminalInput.current?.reset();
+      if (input.action === "press") terminalInput.current?.reset();
       if (controls === null) return;
       void controls
         .mouse(input)

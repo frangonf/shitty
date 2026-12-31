@@ -8,6 +8,7 @@ import * as snapshots from "./terminal/snapshot";
 import * as liveVt from "./terminal/liveVtModel";
 import type { ServerBookmark } from "./ServerBookmarks";
 import type { SessionEvent } from "./sessionState";
+import type { GridDimensions } from "./connection";
 
 const flags = vi.hoisted(() => ({ preview: true }));
 vi.mock("./terminal/rendererFlags", async (importOriginal) => ({
@@ -25,15 +26,26 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("./terminal/TerminalView", () => ({
   TerminalView: ({
     htmlGrid,
+    onGridSize,
     onScroll,
     onMouse,
   }: {
     htmlGrid?: object;
+    onGridSize: (css: GridDimensions, pixels: GridDimensions) => void;
     onScroll: (rows: number) => void;
     onMouse: (input: { action: string; button: string }) => void;
   }) => (
     <>
       {htmlGrid ? <div data-html-screen /> : null}
+      <i
+        data-resize
+        onClick={() =>
+          onGridSize(
+            { rows: 20, cols: 40, cellWidth: 9, cellHeight: 20 },
+            { rows: 20, cols: 40, cellWidth: 18, cellHeight: 40 },
+          )
+        }
+      />
       <i data-scroll onClick={() => onScroll(2)} />
       <i
         data-wheel
@@ -172,6 +184,27 @@ async function connect() {
   });
   expect(host.querySelector("form")).toBeNull();
 }
+
+it("uses the measured device pixels for the initial PTY and subsequent resizes", async () => {
+  const resize = () =>
+    act(() =>
+      Promise.resolve(
+        host.querySelector<HTMLElement>("[data-resize]")!.click(),
+      ),
+    );
+  const grid = { rows: 20, cols: 40, cellWidth: 18, cellHeight: 40 };
+  await resize();
+  await connect();
+  const initial = vi
+    .mocked(invoke)
+    .mock.calls.find(([name]) => name === "session_connect");
+  expect(initial?.[1]).toMatchObject({ options: grid });
+  await resize();
+  expect(invoke).toHaveBeenCalledWith("session_resize", {
+    sessionId: 1,
+    ...grid,
+  });
+});
 
 it("minimizes live sessions from the header and the session list", async () => {
   let events: { onmessage: (event: SessionEvent) => void } | undefined;

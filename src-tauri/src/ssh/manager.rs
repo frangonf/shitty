@@ -142,6 +142,8 @@ impl SessionManager {
         let terminal = TerminalActor::spawn_with_token(
             options.cols,
             options.rows,
+            options.cell_width,
+            options.cell_height,
             10_000,
             integration_token.clone(),
         )?;

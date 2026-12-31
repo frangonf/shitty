@@ -54,9 +54,16 @@ export function pointerMouseButton(
   pointerType: string,
   button: number,
   action: MouseAction,
+  buttons = 0,
 ): MouseButton | null {
-  if (action === "motion") return null;
   if (pointerType === "touch") return "left";
+  if (action === "motion") {
+    // Pointer move has button=-1. Ghostty needs a held button for drag mode.
+    if (buttons & 1) return "left";
+    if (buttons & 2) return "right";
+    if (buttons & 4) return "middle";
+    return null;
+  }
   switch (button) {
     case 0:
       return "left";
