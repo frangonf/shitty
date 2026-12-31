@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::engine::actor::TerminalActor;
-use crate::session::{Driver, SessionIo};
+use crate::session::{Driver, SessionIo, integration_token};
 pub use crate::session::{ManagerError, SessionManager};
 use crate::ssh::known_hosts::{HostKeyBroker, HostKeyPrompt, KnownHosts};
 use crate::ssh::session::{
@@ -294,37 +294,4 @@ fn workspace_names_are_single_non_option_arguments() {
         assert!(!valid_workspace(bad));
     }
     assert!(valid_workspace("dev_1-work"));
-}
-
-/// Opaque per-session tag attached to the shell integration's OSC 133
-/// markers. Programs that render their own untagged zones stay out of the
-/// block layer. It must be unguessable and is kept out of the remote
-/// environment, so programs run in the session cannot forge trusted markers.
-fn integration_token() -> String {
-    // 128 bits from the OS CSPRNG: the token gates which OSC 133 markers the
-    // block layer trusts, so it must not be predictable from time or PID.
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).expect("operating-system randomness is available");
-    bytes
-        .iter()
-        .fold(String::with_capacity(32), |mut token, byte| {
-            use std::fmt::Write as _;
-            let _ = write!(token, "{byte:02x}");
-            token
-        })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::integration_token;
-
-    #[test]
-    fn integration_tokens_are_opaque_hex_and_distinct() {
-        let first = integration_token();
-        let second = integration_token();
-
-        assert_eq!(first.len(), 32);
-        assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        assert_ne!(first, second);
-    }
 }

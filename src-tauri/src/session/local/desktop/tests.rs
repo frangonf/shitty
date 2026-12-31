@@ -1,0 +1,189 @@
+use super::*;
+use crate::engine::snapshot::Snapshot;
+use crate::session::{SessionManager, SessionStatus, integration_token};
+use crate::ssh::known_hosts::KnownHosts;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+
+const GRID: Grid = Grid {
+    rows: 24,
+    cols: 80,
+    cell_width: 8,
+    cell_height: 16,
+};
+
+struct Shell {
+    home: PathBuf,
+    manager: SessionManager,
+    id: u64,
+    events: mpsc::Receiver<SessionEvent>,
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir(&self.home);
+    }
+}
+
+impl Shell {
+    async fn start(manager: &SessionManager) -> Self {
+        // Never load the developer's personal shell configuration in tests.
+        let home = std::env::temp_dir().join(format!("shitty-pty-{}", integration_token()));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&home)
+            .unwrap();
+        let mut desktop = Desktop::new(GRID).await.unwrap();
+        desktop.account.shell = "/bin/sh".into();
+        desktop.account.dir = home.clone();
+        let (id, mut events) = manager.start_local(GRID, desktop).await.unwrap();
+        loop {
+            match events.recv().await.unwrap() {
+                SessionEvent::Status {
+                    status: SessionStatus::Connected,
+                } => break,
+                SessionEvent::Error { message } => panic!("{message}"),
+                _ => {}
+            }
+        }
+        Self {
+            home,
+            manager: manager.clone(),
+            id,
+            events,
+        }
+    }
+
+    async fn send(&self, input: &str) {
+        self.manager.text(self.id, input.to_owned()).await.unwrap();
+    }
+
+    async fn wait(&mut self, matches: impl Fn(&Snapshot, &str) -> bool) -> String {
+        while let Some(event) = self.events.recv().await {
+            match event {
+                SessionEvent::FrameReady => {
+                    let frame =
+                        Snapshot::decode(&self.manager.frame(self.id).await.unwrap()).unwrap();
+                    let text: String = frame
+                        .cells
+                        .iter()
+                        .map(|cell| {
+                            char::from_u32(cell.cp)
+                                .filter(|c| *c != '\0')
+                                .unwrap_or(' ')
+                        })
+                        .collect();
+                    if matches(&frame, &text) {
+                        return text;
+                    }
+                }
+                SessionEvent::Error { message } => panic!("{message}"),
+                _ => {}
+            }
+        }
+        panic!("shell exited before expected output")
+    }
+
+    async fn finish(&mut self) -> Option<u32> {
+        let mut exit = None;
+        let mut disconnected = false;
+        while let Some(event) = self.events.recv().await {
+            match event {
+                SessionEvent::Error { message } => panic!("{message}"),
+                SessionEvent::ExitStatus { status } => exit = Some(status),
+                SessionEvent::Status {
+                    status: SessionStatus::Disconnected,
+                } => disconnected = true,
+                _ => {}
+            }
+        }
+        assert!(disconnected);
+        assert!(self.manager.frame(self.id).await.is_err());
+        exit
+    }
+}
+
+#[tokio::test]
+async fn interactive_shell_has_a_controlling_tty_and_observes_resize() {
+    timeout(Duration::from_secs(10), async {
+        let manager = SessionManager::new(KnownHosts::default(), None);
+        let mut first = Shell::start(&manager).await;
+        let mut second = Shell::start(&manager).await;
+        assert_ne!(first.id, second.id);
+        assert!(manager.connected(first.id).await.is_err());
+        first
+            .send("test -t 0 && test -t 1 && test -t 2 && stty size </dev/tty\r")
+            .await;
+        first.wait(|_, text| text.contains("24 80")).await;
+        manager.resize(first.id, 33, 91, 9, 17).await.unwrap();
+        first.send("stty size\r").await;
+        first
+            .wait(|frame, text| frame.cols == 91 && text.contains("33 91"))
+            .await;
+        second.send("stty size\r").await;
+        second
+            .wait(|frame, text| frame.cols == 80 && text.contains("24 80"))
+            .await;
+        first.send("exit 7\r").await;
+        assert_eq!(first.finish().await, Some(7));
+        second.send("exit\r").await;
+        assert_eq!(second.finish().await, Some(0));
+    })
+    .await
+    .expect("interactive shell deadline");
+}
+
+#[tokio::test]
+async fn closing_a_terminal_reaps_even_a_child_ignoring_hangup() {
+    timeout(Duration::from_secs(8), async {
+        let manager = SessionManager::new(KnownHosts::default(), None);
+        let mut shell = Shell::start(&manager).await;
+        shell
+            .send("trap '' HUP; printf 'child=%d!\\n' $$; exec sleep 15\r")
+            .await;
+        let text = shell
+            .wait(|_, text| {
+                text.split("child=").any(|s| {
+                    s.split_once('!')
+                        .is_some_and(|(pid, _)| pid.parse::<i32>().is_ok())
+                })
+            })
+            .await;
+        let pid = text
+            .split("child=")
+            .find_map(|s| s.split_once('!')?.0.parse::<i32>().ok())
+            .unwrap();
+        manager.disconnect(shell.id).await.unwrap();
+        shell.finish().await;
+        assert_eq!(unistd::getpgid(Some(Pid::from_raw(pid))), Err(Errno::ESRCH));
+    })
+    .await
+    .expect("shell reaping deadline");
+}
+
+#[tokio::test]
+#[ignore = "requires Vim and xterm-256color terminfo"]
+async fn vim_enters_resizes_and_leaves_the_alternate_screen() {
+    timeout(Duration::from_secs(20), async {
+        let manager = SessionManager::new(KnownHosts::default(), None);
+        let mut shell = Shell::start(&manager).await;
+        shell.send("vim -Nu NONE -n -i NONE --noplugin -c 'autocmd VimResized * call setline(1, &lines * 1000 + &columns)'\r").await;
+        shell.wait(|frame, _| frame.alt_screen).await;
+        shell.send("iReal PTY editor\x1b").await;
+        shell
+            .wait(|frame, text| frame.alt_screen && text.contains("Real PTY editor") && !text.contains("-- INSERT --"))
+            .await;
+        manager.resize(shell.id, 35, 100, 8, 16).await.unwrap();
+        shell
+            .wait(|frame, text| frame.alt_screen && frame.cols == 100 && text.contains("35100"))
+            .await;
+        shell.send(":q!\r").await;
+        shell.wait(|frame, _| !frame.alt_screen).await;
+        shell.send("exit 0\r").await;
+        assert_eq!(shell.finish().await, Some(0));
+    })
+    .await
+    .expect("Vim PTY deadline");
+}

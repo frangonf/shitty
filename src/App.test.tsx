@@ -928,6 +928,79 @@ it("follows native keyboard visibility and accepts hardware keys with the row hi
   });
 });
 
+const sessionButton = (label: string) =>
+  [...host.querySelectorAll("button")].find(
+    (element) =>
+      element.getAttribute("aria-label") === label ||
+      element.textContent === label,
+  );
+
+async function clickSessionButton(label: string) {
+  const button = sessionButton(label);
+  expect(button, label).toBeDefined();
+  await act(() => Promise.resolve(button!.click()));
+}
+
+it("opens a local PTY only on request and keeps it separate from a live SSH session", async () => {
+  expect(sessionButton("Open local shell")).toBeUndefined();
+  let local!: { onmessage: (event: SessionEvent) => void };
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "session_local_kind") return Promise.resolve("desktop");
+    if (command === "session_local_start") {
+      expect(Object.keys(args!).sort()).toEqual(["events", "grid"]);
+      local = (args as { events: typeof local }).events;
+      local.onmessage({ type: "status", status: "connected" });
+      return Promise.resolve(2);
+    }
+    if (command === "session_disconnect")
+      local.onmessage({ type: "status", status: "disconnected" });
+    return fallback(command, args, options);
+  });
+  await restartApp();
+  expect(sessionButton("Open local shell")).toBeDefined();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "session_local_start",
+    expect.anything(),
+  );
+  await connect();
+  await clickSessionButton("Sessions");
+  await clickSessionButton("Open local shell");
+  expect(host.querySelector("h1")?.textContent).toContain("Local shell");
+  expect(host.textContent).not.toContain("ShittyUI");
+  expect(host.querySelector('[aria-label="Terminal input"]')).not.toBeNull();
+  act(() => settings().click());
+  expect(host.textContent).not.toMatch(
+    /Port forwarding|Pi coding agent|Potty jobs/i,
+  );
+  await clickSessionButton("End shell");
+  expect(host.querySelector("h1")?.textContent).toBe("Sessions");
+  expect(host.querySelectorAll("li")).toHaveLength(1);
+  expect(host.querySelector("li")?.textContent).toContain("Disconnect");
+  expect(invoke).toHaveBeenCalledWith("session_disconnect", { sessionId: 2 });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "session_ui_snapshot",
+    expect.objectContaining({ sessionId: 2 }),
+  );
+});
+
+it("reports local startup failures on the connection screen without trying SSH", async () => {
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) => {
+    if (command === "session_local_kind") return Promise.resolve("desktop");
+    if (command === "session_local_start")
+      return Promise.reject(
+        new Error("Could not start the local login shell."),
+      );
+    return fallback(command, args, options);
+  });
+  await restartApp();
+  await clickSessionButton("Open local shell");
+  expect(host.textContent).toContain("Could not start the local login shell.");
+  expect(host.querySelector("form")).not.toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith("session_connect", expect.anything());
+});
+
 it("switches two live sessions and disconnects only the selected connection", async () => {
   const channels = new Map<
     number,
@@ -958,11 +1031,7 @@ it("switches two live sessions and disconnects only the selected connection", as
     return fallback(command, args, options);
   });
   const click = (label: string) => {
-    const button = [...host.querySelectorAll("button")].find(
-      (element) =>
-        element.getAttribute("aria-label") === label ||
-        element.textContent === label,
-    );
+    const button = sessionButton(label);
     expect(button, label).toBeDefined();
     act(() => button!.click());
   };

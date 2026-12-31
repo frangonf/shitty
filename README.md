@@ -35,6 +35,8 @@ grid.
 
 You can switch between live SSH sessions and
 [save server profiles on Android or server bookmarks on desktop and Android](docs/ssh-keys.md).
+On Linux and macOS, [**Open local shell**](docs/local-sessions.md)
+starts an interactive terminal on this computer.
 In a live SSH session, use [**Settings → Port forwarding**](docs/ssh-forwarding.md)
 to forward a TCP port for that connection.
 In **Settings**, set **Appearance** to System, Dark or Light. On BOOX

@@ -89,6 +89,7 @@ import {
   useSessionNavigation,
   type ConnectionRequest,
   type LiveSession,
+  type LocalKind,
 } from "./useSessionNavigation";
 import { SavedServers } from "./SavedServers";
 import { DEFAULT_GRID, type GridDimensions } from "./connection";
@@ -203,6 +204,7 @@ function App() {
     retry,
     cancelRetry,
     connecting,
+    localKind,
     hasActiveSession,
     openSessions,
     navigate,
@@ -236,7 +238,10 @@ function App() {
     );
   if (screen === "sessions") {
     const entries = sessions.map((session) => {
-      const address = `${session.username}@${session.host}${session.port === 22 ? "" : `:${session.port}`}`;
+      const address =
+        session.transport === "desktop"
+          ? "Local shell"
+          : `${session.username}@${sessionHeaderLabel(session)}`;
       return { session, address, label: session.state.title || address };
     });
     return (
@@ -253,6 +258,14 @@ function App() {
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          {localKind && (
+            <LocalAction
+              disabled={connecting}
+              onOpen={() =>
+                void connect({ transport: localKind }, DEFAULT_GRID)
+              }
+            />
+          )}
           {error && (
             <p role="alert" className="py-2 text-sm text-red-300">
               {error}
@@ -274,6 +287,12 @@ function App() {
               );
               const number = repeatedLabel ? `Session ${session.id}` : null;
               const accessibleName = number ? `${label} · ${number}` : label;
+              const end =
+                session.transport === "desktop"
+                  ? "End shell"
+                  : session.workspace
+                    ? "Detach"
+                    : "Disconnect";
               const pi = agents.states.get(session.id);
               const detailsId = `session-details-${session.id}`;
               const status = session.state.hostKeyPrompt
@@ -319,11 +338,11 @@ function App() {
                   )}
                   <button
                     type="button"
-                    aria-label={`${session.workspace ? "Detach" : "Disconnect"} ${accessibleName}`}
+                    aria-label={`${end} ${accessibleName}`}
                     className="min-h-11 shrink-0 rounded border border-zinc-700 px-2 text-xs text-zinc-300 active:bg-zinc-800"
                     onClick={() => disconnect(session.id)}
                   >
-                    {session.workspace ? "Detach" : "Disconnect"}
+                    {end}
                   </button>
                 </li>
               );
@@ -334,7 +353,7 @@ function App() {
     );
   }
 
-  if (current && agents.view === current.id)
+  if (current?.transport === "ssh" && agents.view === current.id)
     return (
       <Agent
         key={current.id}
@@ -347,6 +366,7 @@ function App() {
     <TerminalWorkspace
       key={current?.id ?? "connect"}
       liveSession={current}
+      localKind={localKind}
       agent={current ? agents.states.get(current.id) : undefined}
       openAgent={(directory) => {
         if (current) void agents.open(current.id, directory);
@@ -406,10 +426,30 @@ function SessionMinimizeButton({ onMinimize }: { onMinimize: () => void }) {
   );
 }
 
+function LocalAction({
+  disabled,
+  onOpen,
+}: {
+  disabled: boolean;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="my-2 min-h-11 w-full rounded border border-zinc-700 px-3 text-left text-sm text-zinc-200 active:bg-zinc-800 disabled:opacity-50"
+      disabled={disabled}
+      onClick={onOpen}
+    >
+      Open local shell
+    </button>
+  );
+}
+
 interface TerminalWorkspaceProps {
   agent: import("./agentState").AgentState | undefined;
   openAgent: (directory: string) => void;
   liveSession: LiveSession | null;
+  localKind: LocalKind | null;
   error: string | null;
   connecting: boolean;
   defaultView: TerminalViewMode;
@@ -433,6 +473,7 @@ interface TerminalWorkspaceProps {
 
 function TerminalWorkspace({
   liveSession,
+  localKind,
   agent,
   openAgent,
   error,
@@ -459,13 +500,19 @@ function TerminalWorkspace({
   );
 
   const sessionId = liveSession?.id ?? null;
+  const local = liveSession?.transport === "desktop";
+  const name = local
+    ? "Local shell"
+    : liveSession
+      ? sessionHeaderLabel(liveSession)
+      : "";
   const [preview, setPreview] = useState(false);
   const connectedAt = liveSession?.connectedAt;
   const session = liveSession?.state ?? initialSessionState;
   const withFeed =
     SHITTY_UI_PREVIEW &&
     session.shittyUiAvailable !== false &&
-    liveSession?.transport !== "mosh";
+    liveSession?.transport === "ssh";
   const host = useMemo(
     () =>
       sessionId === null ? demoTerminal : tauriTerminal(sessionId, withFeed),
@@ -582,7 +629,9 @@ function TerminalWorkspace({
   );
   const surface = liveSurface(feedAvailable ? uiSnapshot : null, snapshot);
   const modeDisabled =
-    !SHITTY_UI_PREVIEW || (!feedAvailable && (legacyLiveLayout || !snapshot));
+    local ||
+    !SHITTY_UI_PREVIEW ||
+    (!feedAvailable && (legacyLiveLayout || !snapshot));
   const showingShittyUi = viewMode === "blocks" && !modeDisabled;
   const feedPresented =
     showingShittyUi &&
@@ -949,7 +998,7 @@ function TerminalWorkspace({
           <div
             className="flex min-w-0 flex-1 touch-pan-y items-baseline gap-2 select-none"
             title={
-              SHITTY_UI_PREVIEW
+              SHITTY_UI_PREVIEW && !local
                 ? "Swipe horizontally to switch terminal presentation"
                 : undefined
             }
@@ -960,15 +1009,10 @@ function TerminalWorkspace({
             }}
           >
             {liveSession ? (
-              <h1
-                className="min-w-0 text-sm font-semibold"
-                title={sessionHeaderLabel(liveSession)}
-              >
-                <span className="block truncate">
-                  {sessionHeaderLabel(liveSession)}
-                </span>
+              <h1 className="min-w-0 text-sm font-semibold" title={name}>
+                <span className="block truncate">{name}</span>
                 <span className="block truncate text-xs font-normal text-zinc-400">
-                  {liveSession.username} ·{" "}
+                  {local ? "This device" : liveSession.username} ·{" "}
                   {liveSession.transport === "mosh" && "Mosh · "}
                   {session.status}
                 </span>
@@ -977,7 +1021,9 @@ function TerminalWorkspace({
               <>
                 <h1 className="shrink-0 text-sm font-semibold">shitty</h1>
                 <p className="truncate text-xs text-zinc-400">
-                  mobile SSH terminal
+                  {localKind
+                    ? "Local and SSH terminals"
+                    : "mobile SSH terminal"}
                 </p>
               </>
             )}
@@ -998,7 +1044,7 @@ function TerminalWorkspace({
               Pi · {agent.questions.length ? "Answer" : agent.phase}
             </button>
           )}
-          {SHITTY_UI_PREVIEW && connected && (
+          {SHITTY_UI_PREVIEW && connected && !local && (
             <>
               <button
                 type="button"
@@ -1084,7 +1130,7 @@ function TerminalWorkspace({
               : "Connecting…"}
           </p>
         )}
-        {SHITTY_UI_PREVIEW && connected && (
+        {SHITTY_UI_PREVIEW && connected && !local && (
           <div
             className={
               feedPresented ? "absolute inset-0" : "invisible absolute inset-0"
@@ -1171,6 +1217,16 @@ function TerminalWorkspace({
       )}
       {!hasSession && (
         <>
+          {localKind && (
+            <div className="shrink-0 border-t border-zinc-800 px-3">
+              <LocalAction
+                disabled={settingsOpen || connecting}
+                onOpen={() =>
+                  void onConnect({ transport: localKind }, grid.current)
+                }
+              />
+            </div>
+          )}
           <details className="shrink-0 border-t border-zinc-800 px-3 py-1 text-sm">
             <summary className="py-2">
               {mosh
@@ -1228,7 +1284,7 @@ function TerminalWorkspace({
 
       {settingsOpen && (
         <TerminalSettings
-          presentation={SHITTY_UI_PREVIEW}
+          presentation={SHITTY_UI_PREVIEW && !local}
           extraKeys={extraKeys}
           onExtraKeys={setExtraKeys}
           defaultView={defaultView}
@@ -1248,6 +1304,7 @@ function TerminalWorkspace({
             liveSession
               ? {
                   sshReady: inputReady && liveSession.transport === "ssh",
+                  local,
                   agent:
                     inputReady && liveSession.transport === "ssh"
                       ? {
@@ -1272,7 +1329,7 @@ function TerminalWorkspace({
                   stopRecovery: () => stopRecovery(liveSession.id),
                   sessionId: liveSession.id,
                   status: session.status,
-                  host: sessionHeaderLabel(liveSession),
+                  host: name,
                   mode: presentedViewMode,
                   modeDisabled: !connected || modeDisabled,
                   onMode: setViewMode,

@@ -1,5 +1,7 @@
 //! Common session lifecycle and terminal commands. The SSH adapter alone
 //! supplies an authenticated host and host-key decision capability.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) mod local;
 mod registry;
 
 use crate::blocks::ShittyUiSnapshot;
@@ -363,4 +365,37 @@ pub(crate) async fn cancellation(cancel: &mut watch::Receiver<bool>) {
 
 pub(crate) fn display_error(error: impl std::fmt::Display) -> SessionError {
     SessionError::new(error.to_string())
+}
+
+/// Opaque per-session tag attached to the shell integration's OSC 133
+/// markers. Programs that render their own untagged zones stay out of the
+/// block layer. It must be unguessable and is kept out of the remote
+/// environment, so programs run in the session cannot forge trusted markers.
+pub(crate) fn integration_token() -> String {
+    // 128 bits from the OS CSPRNG: the token gates which OSC 133 markers the
+    // block layer trusts, so it must not be predictable from time or PID.
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).expect("operating-system randomness is available");
+    bytes
+        .iter()
+        .fold(String::with_capacity(32), |mut token, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(token, "{byte:02x}");
+            token
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::integration_token;
+
+    #[test]
+    fn integration_tokens_are_opaque_hex_and_distinct() {
+        let first = integration_token();
+        let second = integration_token();
+
+        assert_eq!(first.len(), 32);
+        assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_ne!(first, second);
+    }
 }

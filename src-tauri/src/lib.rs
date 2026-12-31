@@ -68,6 +68,34 @@ fn demo_snapshot() -> tauri::ipc::Response {
 }
 
 #[tauri::command]
+fn session_local_kind() -> Option<&'static str> {
+    cfg!(any(target_os = "linux", target_os = "macos")).then_some("desktop")
+}
+
+#[tauri::command]
+async fn session_local_start(
+    grid: session::Grid,
+    events: tauri::ipc::Channel<SessionEvent>,
+    manager: tauri::State<'_, SessionManager>,
+    app: tauri::AppHandle,
+) -> Result<u64, String> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let (id, receiver) = manager
+            .start_local(grid, session::local::Desktop::new(grid).await?)
+            .await
+            .map_err(|error| error.to_string())?;
+        forward_session_events(app, id, receiver, events);
+        Ok(id)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (grid, events, manager, app);
+        Err("Local sessions are unavailable on this platform.".into())
+    }
+}
+
+#[tauri::command]
 async fn session_connect(
     workspace: Option<String>,
     transport: Option<crate::ssh::session::Transport>,
@@ -375,6 +403,8 @@ pub fn run() {
             display_refresh::display_refresh_available,
             display_refresh::refresh_display,
             display_refresh::update_display,
+            session_local_kind,
+            session_local_start,
             session_connect,
             session_indicator::session_minimize,
             session_indicator::share_result,
