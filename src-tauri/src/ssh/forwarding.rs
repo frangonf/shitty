@@ -7,8 +7,8 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use russh::client;
-use tokio::net::TcpListener;
-use tokio::sync::{Mutex, oneshot};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Mutex, oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
@@ -21,6 +21,8 @@ mod loopback;
 const MAX_FORWARDS: usize = 8;
 const MAX_CONNECTIONS: usize = 16;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(12);
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(3);
+const LOOPBACK: &str = "127.0.0.1";
 const ENDED: &str = "Connection ended.";
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -28,9 +30,10 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 #[serde(rename_all = "camelCase")]
 enum Direction {
     Local,
+    Remote,
 }
 
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ForwardRequest {
     direction: Direction,
@@ -59,8 +62,19 @@ fn valid_host(host: &str) -> bool {
         let ip = ip.to_canonical();
         return !ip.is_unspecified() && !ip.is_multicast() && ip != Ipv4Addr::BROADCAST;
     }
+    // Some system resolvers treat older octal, short or hexadecimal IPv4
+    // forms as addresses. Require a canonical IP or an unambiguous DNS name.
     host.len() <= 253
-        && host.bytes().any(|b| b.is_ascii_alphabetic())
+        && host.split('.').any(|label| {
+            if let Some(hex) = label
+                .strip_prefix("0x")
+                .or_else(|| label.strip_prefix("0X"))
+            {
+                !hex.bytes().all(|b| b.is_ascii_hexdigit())
+            } else {
+                label.bytes().any(|b| b.is_ascii_alphabetic())
+            }
+        })
         && host.split('.').all(|label| {
             let bytes = label.as_bytes();
             bytes.len() <= 63
@@ -82,98 +96,264 @@ pub(crate) struct Forward {
 #[derive(Debug)]
 struct Active {
     forward: Forward,
-    stop: oneshot::Sender<()>,
-    task: JoinHandle<()>,
+    listener: Listener,
 }
 
-impl Active {
+#[derive(Debug)]
+enum Listener {
+    Local {
+        stop: oneshot::Sender<()>,
+        task: JoinHandle<()>,
+    },
+    Remote(JoinSet<()>),
+}
+
+impl Listener {
     async fn stop(self) {
-        let _ = self.stop.send(());
-        let _ = self.task.await;
+        match self {
+            Self::Local { stop, task } => {
+                let _ = stop.send(());
+                let _ = task.await;
+            }
+            Self::Remote(mut connections) => connections.shutdown().await,
+        }
     }
 }
 
-#[derive(Debug, Default)]
-struct Registry {
-    closed: bool,
-    active: BTreeMap<u64, Active>,
+// forwarded-tcpip carries no listener generation. A late open must never
+// reach a different destination, even after a successful cancellation.
+#[derive(Debug)]
+enum RemotePort {
+    Reserved,
+    Released(ForwardRequest),
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Forwards {
-    registry: Mutex<Registry>,
+    // Serialize starts and stops, but never block russh's inbound callback
+    // on a request that needs that same SSH event loop to deliver its reply.
+    changes: Mutex<BTreeMap<u16, RemotePort>>,
+    active: Mutex<BTreeMap<u64, Active>>,
+    ended: watch::Sender<bool>,
     opening: Arc<Mutex<JoinSet<()>>>,
 }
 
 impl Forwards {
     pub(super) async fn shutdown(&self) {
-        let mut registry = self.registry.lock().await;
-        registry.closed = true;
-        for active in std::mem::take(&mut registry.active).into_values() {
-            active.stop().await;
+        self.ended.send_replace(true);
+        let mut ports = self.changes.lock().await;
+        ports.clear();
+        let active = std::mem::take(&mut *self.active.lock().await);
+        for rule in active.into_values() {
+            rule.listener.stop().await;
         }
         self.opening.lock().await.shutdown().await;
     }
 
     async fn list(&self) -> Result<Vec<Forward>, String> {
-        let registry = self.registry.lock().await;
-        if registry.closed {
+        let active = self.active.lock().await;
+        if *self.ended.borrow() {
             return Err(ENDED.into());
         }
-        Ok(registry
-            .active
-            .values()
-            .map(|a| a.forward.clone())
-            .collect())
+        Ok(active.values().map(|a| a.forward.clone()).collect())
     }
 
-    async fn stop(&self, id: u64) -> Result<(), String> {
-        let mut registry = self.registry.lock().await;
-        let active = registry
-            .active
-            .remove(&id)
-            .ok_or("Forward is no longer active.")?;
-        active.stop().await;
-        Ok(())
+    pub(super) async fn incoming(
+        &self,
+        channel: russh::Channel<client::Msg>,
+        address: &str,
+        port: u32,
+        origin: &str,
+        origin_port: u32,
+        reply: client::ChannelOpenHandle,
+    ) {
+        // Never dial an address supplied by the server. Only a confirmed
+        // listener on this SSH connection authorizes a user-selected target.
+        if address != LOOPBACK
+            || !(1..=65535).contains(&origin_port)
+            || !origin
+                .parse::<IpAddr>()
+                .is_ok_and(|ip| ip.to_canonical().is_loopback())
+        {
+            return;
+        }
+        let mut active = self.active.lock().await;
+        if *self.ended.borrow() {
+            return;
+        }
+        let Some((request, connections)) = active.values_mut().find_map(|rule| {
+            let request = &rule.forward.request;
+            match &mut rule.listener {
+                Listener::Remote(connections) if u32::from(request.listen_port) == port => {
+                    Some((request, connections))
+                }
+                _ => None,
+            }
+        }) else {
+            return;
+        };
+        while connections.try_join_next().is_some() {}
+        if connections.len() >= MAX_CONNECTIONS {
+            return;
+        }
+        let request = request.clone();
+        connections.spawn(async move {
+            let connect =
+                TcpStream::connect((request.destination_host.as_str(), request.destination_port));
+            let Ok(Ok(mut socket)) = timeout(OPEN_TIMEOUT, connect).await else {
+                reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                return;
+            };
+            reply.accept().await;
+            let _ = tokio::io::copy_bidirectional(&mut socket, &mut channel.into_stream()).await;
+        });
+    }
+
+    async fn bind_remote(
+        &self,
+        client: &client::Handle<ClientHandler>,
+        ports: &mut BTreeMap<u16, RemotePort>,
+        request: &ForwardRequest,
+        deadline: impl Future<Output = ()>,
+    ) -> Result<(), String> {
+        let port = request.listen_port;
+        if let Some(binding) = ports.get(&port)
+            && !matches!(binding, RemotePort::Released(previous) if previous == request)
+        {
+            return Err(
+                "Choose another server port or start a new SSH session to reuse this one.".into(),
+            );
+        }
+        // Keep the reservation on timeout, cancellation or loss of the caller.
+        let previous = ports.insert(port, RemotePort::Reserved);
+        let mut ended = self.ended.subscribe();
+        let result = tokio::select! {
+            biased;
+            _ = ended.wait_for(|done| *done) => return Err(ENDED.into()),
+            result = client.tcpip_forward(LOOPBACK, u32::from(port)) => Some(result),
+            _ = deadline => None,
+        };
+        match result {
+            Some(Ok(0)) => Ok(()), // A fixed port has no reply payload.
+            Some(Err(russh::Error::RequestDenied)) => {
+                if let Some(previous) = previous {
+                    ports.insert(port, previous);
+                } else {
+                    ports.remove(&port);
+                }
+                Err("The SSH server declined the listening port. Check its forwarding policy or try another port.".into())
+            }
+            Some(Err(_)) => Err(ENDED.into()),
+            _ => {
+                // Queue cancellation behind the original request. A late
+                // success never adds a route or frees the reservation.
+                self.cancel_remote(client, port).await?;
+                Err("The SSH server did not confirm the requested listening port.".into())
+            }
+        }
+    }
+
+    async fn cancel_remote(
+        &self,
+        client: &client::Handle<ClientHandler>,
+        port: u16,
+    ) -> Result<(), String> {
+        let mut ended = self.ended.subscribe();
+        tokio::select! {
+            biased;
+            _ = ended.wait_for(|done| *done) => Ok(()),
+            result = timeout(CANCEL_TIMEOUT, client.cancel_tcpip_forward(LOOPBACK, u32::from(port))) => {
+                match result {
+                    Ok(Ok(())) => Ok(()),
+                    _ => Err("Device forwarding is off. The SSH server did not confirm closing its port. Disconnect SSH to release it.".into()),
+                }
+            }
+        }
     }
 }
 
 impl ConnectedHost {
     async fn start_forward(&self, request: ForwardRequest) -> Result<Forward, String> {
         request.validate()?;
-        let mut registry = self.forwards.registry.lock().await;
-        if registry.closed || self.client.upgrade().is_none_or(|c| c.is_closed()) {
+        let mut ports = self.forwards.changes.lock().await;
+        let client = self.client.upgrade().ok_or(ENDED)?;
+        if *self.forwards.ended.borrow() || client.is_closed() {
             return Err(ENDED.into());
         }
-        if registry.active.len() >= MAX_FORWARDS {
-            return Err("Stop a forward before adding another. This session allows eight.".into());
+        {
+            let active = self.forwards.active.lock().await;
+            if active.len() >= MAX_FORWARDS {
+                return Err(
+                    "Stop a forward before adding another. This session allows eight.".into(),
+                );
+            }
+            if active.values().any(|rule| {
+                rule.forward.request.direction == request.direction
+                    && rule.forward.request.listen_port == request.listen_port
+            }) {
+                return Err("This listening port is already forwarded.".into());
+            }
         }
-        let (stop, stopped) = oneshot::channel();
-        let task = match request.direction {
+        let listener = match request.direction {
             Direction::Local => {
                 let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, request.listen_port))
                     .await
                     .map_err(|_| "Could not listen on that device port. Try another port.")?;
-                tokio::spawn(serve_local(
+                let (stop, stopped) = oneshot::channel();
+                let task = tokio::spawn(serve_local(
                     listener,
                     self.client.clone(),
                     request.clone(),
                     self.forwards.opening.clone(),
                     stopped,
-                ))
+                ));
+                Listener::Local { stop, task }
+            }
+            Direction::Remote => {
+                self.forwards
+                    .bind_remote(
+                        &client,
+                        &mut ports,
+                        &request,
+                        tokio::time::sleep(OPEN_TIMEOUT),
+                    )
+                    .await?;
+                Listener::Remote(JoinSet::new())
             }
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let forward = Forward { id, request };
-        registry.active.insert(
+        self.forwards.active.lock().await.insert(
             id,
             Active {
                 forward: forward.clone(),
-                stop,
-                task,
+                listener,
             },
         );
         Ok(forward)
+    }
+
+    async fn stop_forward(&self, id: u64) -> Result<(), String> {
+        let mut ports = self.forwards.changes.lock().await;
+        // Revoke the route and close every socket before asking the remote
+        // server to unbind, even if it later refuses or never responds.
+        let rule = self
+            .forwards
+            .active
+            .lock()
+            .await
+            .remove(&id)
+            .ok_or("Forward is no longer active.")?;
+        rule.listener.stop().await;
+        let request = rule.forward.request;
+        if request.direction == Direction::Remote {
+            let client = self.client.upgrade().ok_or(ENDED)?;
+            self.forwards
+                .cancel_remote(&client, request.listen_port)
+                .await?;
+            ports.insert(request.listen_port, RemotePort::Released(request));
+        }
+        Ok(())
     }
 }
 
@@ -261,7 +441,7 @@ pub(crate) async fn session_forward_stop(
     manager: tauri::State<'_, SessionManager>,
 ) -> Result<(), String> {
     let connected = manager.connected(session_id).await?;
-    connected.get().ok_or(ENDED)?.forwards.stop(id).await
+    connected.get().ok_or(ENDED)?.stop_forward(id).await
 }
 
 #[test]
@@ -285,6 +465,8 @@ fn validate_explicit_tcp_endpoints() {
         "224.0.0.1",
         "255.255.255.255",
         "127.1",
+        "0x0",
+        "0X7F.0.0.1",
         "10.0.0.999",
         "host\0",
         "host\n",

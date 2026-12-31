@@ -227,6 +227,7 @@ impl std::fmt::Display for SessionError {
 impl std::error::Error for SessionError {}
 
 pub(crate) struct ClientHandler {
+    forwards: std::sync::Weak<Forwards>,
     observed: Arc<std::sync::OnceLock<String>>,
     host: String,
     port: u16,
@@ -252,25 +253,27 @@ impl client::Handler for ClientHandler {
 
     async fn server_channel_open_forwarded_tcpip(
         &mut self,
-        _: russh::Channel<client::Msg>,
-        _: &str,
-        _: u32,
-        _: &str,
-        _: u32,
+        channel: russh::Channel<client::Msg>,
+        address: &str,
+        port: u32,
+        origin: &str,
+        origin_port: u32,
         reply: client::ChannelOpenHandle,
         _: &mut client::Session,
     ) -> Result<(), Self::Error> {
-        // russh accepts these by default. Local forwards never need inbound channels.
-        reply
-            .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
-            .await;
+        // Dropping an unhandled reply rejects the channel.
+        if let Some(forwards) = self.forwards.upgrade() {
+            forwards
+                .incoming(channel, address, port, origin, origin_port, reply)
+                .await;
+        }
         Ok(())
     }
 }
 
 #[derive(Debug)]
 pub(crate) struct ConnectedHost {
-    pub(super) forwards: Forwards,
+    pub(super) forwards: Arc<Forwards>,
     pub peer: crate::netbird::Peer,
     pub workspace: Option<String>,
     pub client: std::sync::Weak<client::Handle<ClientHandler>>,
@@ -353,7 +356,9 @@ async fn run_connected(
         ..<_>::default()
     };
     let observed = Arc::new(std::sync::OnceLock::new());
+    let forwards = Arc::new(Forwards::default());
     let handler = ClientHandler {
+        forwards: Arc::downgrade(&forwards),
         observed: observed.clone(),
         host: options.host.clone(),
         port: options.port,
@@ -515,7 +520,7 @@ async fn run_connected(
     .await?;
     let client = Arc::new(client);
     let _ = launch.connected.set(ConnectedHost {
-        forwards: Forwards::default(),
+        forwards,
         peer,
         workspace: launch.workspace.clone(),
         client: Arc::downgrade(&client),
