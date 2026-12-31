@@ -1,6 +1,6 @@
 # Potty SDK type fixture
 
-These declarations come from the [Potty SDK build](https://github.com/frangonf/potty/tree/e7e803d50904603d26702fe4ee537e18f81efac6)
+These declarations come from the [Potty SDK build](https://github.com/frangonf/potty/tree/4d1b7a008ffe2fa2c2500fba07e61512210abe9d)
 under the included [MIT license](LICENSE). They let lint, TypeScript and CI
 check the optional browser examples without a Potty checkout. They contain
 no runtime code. Both demo builds check their actual packages again using
