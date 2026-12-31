@@ -510,6 +510,27 @@ fn large_valid_uploads_cross_wire_boundaries_without_bloating_frames() {
 }
 
 #[test]
+fn a_header_only_first_chunk_starts_the_upload() {
+    // chafa sends its header alone, then the pixels, then an empty last chunk.
+    let input = b"\x1b_Ga=T,f=32,s=1,v=1,c=2,r=1,m=1,q=2\x1b\\\
+        \x1b_Gm=1;/wAA\x1b\\\x1b_Gm=1;/w==\x1b\\\x1b_Gm=0\x1b\\";
+    for split in [1, 5, input.len()] {
+        let mut engine = enabled();
+        for chunk in input.chunks(split) {
+            engine.feed(chunk);
+        }
+        let frame = engine.snapshot().unwrap();
+        assert_eq!(frame.images.len(), 1);
+        let p = frame.images[0];
+        assert_eq!((p.pixel_width, p.pixel_height), (16, 16));
+        assert_eq!(
+            engine.image(p.id, p.generation).unwrap().as_ref(),
+            [255, 0, 0, 255]
+        );
+    }
+}
+
+#[test]
 fn cleared_anonymous_uploads_cannot_evict_the_other_screen() {
     let mut engine = enabled();
     engine.feed(RED);

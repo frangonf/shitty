@@ -361,7 +361,12 @@ impl ImageBudget {
         } else if more {
             // Reserve a single quiet flag in the header. Reuse m=1's slot
             // if necessary, so a later q never shifts a large payload.
-            let header = &body[..body.iter().position(|&b| b == b';')?];
+            // The first chunk may carry the header alone.
+            let end = body.iter().position(|&b| b == b';').unwrap_or_else(|| {
+                body.push(b';');
+                body.len() - 1
+            });
+            let header = &body[..end];
             let index = header.windows(3).position(|w| w == b"m=1")?;
             let quiet = header.windows(2).position(|w| w == b"q=");
             body[index + 2] = b'0';
