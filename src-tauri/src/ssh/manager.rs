@@ -370,7 +370,12 @@ impl SessionManager {
         entry
             .cancel
             .send(true)
-            .map_err(|_| ManagerError::new("session is already disconnected"))
+            .map_err(|_| ManagerError::new("session is already disconnected"))?;
+        // Release listeners even if the terminal is blocked on SSH or IPC.
+        if let Some(host) = entry.connected.get() {
+            host.forwards.shutdown().await;
+        }
+        Ok(())
     }
 
     async fn entry(&self, session_id: u64) -> Result<SessionEntry, ManagerError> {
