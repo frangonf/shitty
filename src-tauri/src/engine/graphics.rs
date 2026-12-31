@@ -28,6 +28,7 @@ const IMAGE_LIMIT: usize = if MOBILE {
     MAX_IMAGE_BYTES
 };
 const APC_LIMIT: usize = 64 * 1024;
+const GAP_LIMIT: usize = 256;
 const MAX_IMAGES: usize = 1024;
 const ENCODED_LIMIT: usize = IMAGE_LIMIT.div_ceil(3) * 4;
 
@@ -282,33 +283,51 @@ struct Upload {
     body: Vec<u8>,
     action: u8,
     quiet: usize,
-    gap: Gap,
-}
-
-#[derive(Clone, Copy)]
-enum Gap {
-    Ground,
-    Escape,
-    Csi,
+    gap_bytes: usize,
+    control: Vec<u8>,
 }
 
 impl Upload {
-    // Ghostty already processed these bytes. A placement uses the cursor at
-    // the final chunk, so allow cursor movement, attributes and reports, even
-    // when split. Ordinary text, resets and screen switches discard the upload.
+    // Ghostty already processed these bytes. tmux can redraw between APCs,
+    // even across multiple reads. Keep only the current incomplete control
+    // and count the entire gap through the next two-byte APC introducer.
     fn accepts_gap(&mut self, bytes: &[u8]) -> bool {
         for &byte in bytes {
-            self.gap = match (self.gap, byte) {
-                (Gap::Ground, 0x1b) => Gap::Escape,
-                (Gap::Escape, b'_') => Gap::Ground,
-                (Gap::Escape, b'[') | (Gap::Csi, 0x20..=0x3f) => Gap::Csi,
-                (Gap::Csi, b'A'..=b'I' | b'Z' | b'`' | b'a' | b'c'..=b'f' | b'm' | b'n') => {
-                    Gap::Ground
-                }
+            self.gap_bytes += 1;
+            if self.gap_bytes > GAP_LIMIT + 2 {
+                return false;
+            }
+            self.control.push(byte);
+            match self.control.as_slice() {
+                b"\x1b" | b"\x1b(" | b"\x1b[" => continue,
+                b"\x1b_" => self.gap_bytes = 0,
+                b"\x1b(B" => {}
+                [0x1b, b'[', .., 0x20..=0x3f] => continue,
+                [0x1b, b'[', params @ .., end] if redraw_csi(params, *end) => {}
                 _ => return false,
-            };
+            }
+            self.control.clear();
         }
         true
+    }
+}
+
+fn redraw_csi(params: &[u8], end: u8) -> bool {
+    match end {
+        // Cursor movement, attributes and reports.
+        b'A'..=b'I' | b'Z' | b'`' | b'a' | b'c'..=b'f' | b'm' | b'n' => true,
+        // A single cursor or mouse mode. Never accept a list or screen switch.
+        b'h' | b'l' => matches!(
+            params,
+            b"?12" | b"?25" | b"?1000" | b"?1002" | b"?1003" | b"?1006"
+        ),
+        // DECSTBM takes two rows here. Private CSI ? ... r restores modes.
+        b'r' => {
+            let row = |s: &[u8]| (1..=5).contains(&s.len()) && s.iter().all(u8::is_ascii_digit);
+            let mut rows = params.split(|&byte| byte == b';');
+            rows.next().is_some_and(row) && rows.next().is_some_and(row) && rows.next().is_none()
+        }
+        _ => false,
     }
 }
 
@@ -379,7 +398,8 @@ impl ImageBudget {
                 body,
                 action,
                 quiet: quiet.unwrap_or(index) + 2,
-                gap: Gap::Ground,
+                gap_bytes: 0,
+                control: Vec::new(),
             });
         } else {
             return Some(body);
