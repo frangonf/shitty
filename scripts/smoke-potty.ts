@@ -20,6 +20,17 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     const click = (name: string) =>
       page.getByRole("button", { name, exact: true }).click();
+    const openPanel = async () => {
+      await click("Terminal");
+      await page.locator(".terminal canvas").waitFor();
+      assert.equal(
+        await page
+          .locator(".reader")
+          .evaluate((el) => el.getClientRects().length),
+        0,
+        "The hidden reader must release its space before the terminal measures the PTY",
+      );
+    };
     const input = page.getByRole("textbox", { name: "Guest command" });
     async function run(value: string) {
       const next = await page.locator(".reader article").count();
@@ -58,7 +69,7 @@ try {
     await exit();
     await last.getByText("Capture was off.").waitFor();
     assert.equal(await last.locator("[data-output-line]").count(), 0);
-    await click("Terminal");
+    await openPanel();
     await page
       .locator(".terminal pre")
       .filter({ hasText: "uncaptured-example" })
@@ -224,7 +235,7 @@ try {
       await alt.evaluate((el) => getComputedStyle(el).backgroundColor),
       "rgba(0, 0, 0, 0)",
     );
-    await click("Terminal");
+    await openPanel();
     await page
       .locator(".terminal pre")
       .filter({ hasText: "TEXT" })
@@ -328,26 +339,29 @@ try {
     await exit(130);
     await run("sh -i");
     await grid.locator('[role="gridcell"]').first().waitFor();
-    // A snapshot can still contain output from an earlier command.
-    // Check a fresh marker from each renderer before switching views.
-    await page.keyboard.type("printf 'nested-'; cat /tmp/edited");
+    // A smaller viewport can move an earlier marker into scrollback. Check
+    // fresh output and the same nested shell's private state in both views.
+    await page.keyboard.type(
+      'pid=$$; saved=$(cat /tmp/edited); echo nested-"$saved"',
+    );
     await keys.press("Enter");
     await screenContains("nested-edited-in-vi");
-    await click("Terminal");
+    await openPanel();
     const panel = page.locator(".terminal pre");
-    await panel
-      .filter({ hasText: "nested-edited-in-vi" })
-      .waitFor({ state: "attached" });
     await page.locator(".terminal textarea").first().focus();
     await page.keyboard.type(
-      "echo from-potty > /tmp/note && printf 'panel-%s\\n' ready",
+      'test "$pid" = "$$" && echo from-potty > /tmp/note && echo panel-"$saved"',
     );
     await page.keyboard.press("Enter");
     await panel
-      .filter({ hasText: "panel-ready" })
+      .filter({ hasText: "panel-edited-in-vi" })
       .waitFor({ state: "attached" });
     await click("ShittyUI");
-    await screenContains("panel-ready");
+    await keys.focus();
+    await page.keyboard.type('test "$pid" = "$$" && echo back-"$saved"');
+    await keys.press("Enter");
+    await screenContains("back-edited-in-vi");
+    assert.deepEqual(page.workers(), [worker]);
     await keys.press("Control+d");
     await exit();
     await run("cat /tmp/note");
