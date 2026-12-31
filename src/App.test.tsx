@@ -775,6 +775,97 @@ it.each([false, true])(
   },
 );
 
+it("saves extra keys in the chosen order and sends them through the session queue", async () => {
+  const storageKey = "shitty:key-row-shortcuts";
+  localStorage.setItem(
+    storageKey,
+    "Home,Ctrl+R,Home,bad,__proto__,constructor",
+  );
+  await restartApp();
+  act(() => settings().click());
+  const add = host.querySelector<HTMLSelectElement>(
+    '[aria-label="Add extra key"]',
+  )!;
+  const button = (label: string) =>
+    host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+  expect(localStorage.getItem(storageKey)).toBe("Home,Ctrl+R");
+  expect(
+    [...add.options].find((option) => option.value === "Home")?.disabled,
+  ).toBe(true);
+  expect(button("Move Home up").disabled).toBe(true);
+  expect(button("Move Ctrl+R down").disabled).toBe(true);
+
+  for (const value of ["F12", "Delete"]) {
+    act(() => {
+      add.value = value;
+      add.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(add.value).toBe("");
+  }
+  act(() => button("Move F12 up").click());
+  act(() => button("Move Home down").click());
+  act(() => button("Remove Delete").click());
+  expect(localStorage.getItem(storageKey)).toBe("F12,Home,Ctrl+R");
+  await restartApp();
+  await connect();
+  const keys = [...keyRow()!.querySelectorAll("button")];
+  const start = keys.findIndex((key) => key.textContent === "Tab") + 1;
+  const extras = keys.slice(start, start + 3);
+  expect(extras.map((key) => key.textContent)).toEqual([
+    "F12",
+    "Home",
+    "Ctrl+R",
+  ]);
+  const sent = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "session_key")
+      .map(([, args]) => args);
+  let release!: () => void;
+  const first = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "session_key" && sent().length === 1
+      ? first
+      : fallback(command, args, options),
+  );
+  await act(() => {
+    for (const key of extras) key.click();
+    return Promise.resolve();
+  });
+  expect(sent()).toMatchObject([
+    { sessionId: 1, input: { code: { kind: "function", value: 12 } } },
+  ]);
+  await act(() => {
+    release();
+    return first;
+  });
+  expect(sent()).toMatchObject([
+    { sessionId: 1, input: { code: { kind: "function", value: 12 } } },
+    { sessionId: 1, input: { code: { kind: "home" } } },
+    {
+      sessionId: 1,
+      input: {
+        code: { kind: "character", value: "r" },
+        modifiers: { control: true },
+      },
+    },
+  ]);
+
+  act(() => settings().click());
+  const reset = [...host.querySelectorAll("button")].find(
+    (key) => key.textContent === "Reset extra keys",
+  )!;
+  act(() => reset.click());
+  expect(reset.disabled).toBe(true);
+  expect(localStorage.getItem(storageKey)).toBe("");
+  closeSettings();
+  expect(keyRow()?.textContent).not.toContain("F12");
+  expect(keyRow()?.textContent).toContain("Tab");
+});
+
 it("sets key row visibility before connecting and keeps Settings reachable with both bars hidden", async () => {
   act(() => settings().click());
   expect(preference().value).toBe("always");

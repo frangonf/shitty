@@ -18,6 +18,12 @@ better in isolated cases, but did not correct the terminal or remote PTY size.
   send terminal input directly. Arming Ctrl, Alt or Shift requests editor focus
   so the next typed character can use that modifier. Physical keyboard input
   works in every mode.
+- **Settings → Extra keys** adds navigation keys, shortcuts, symbols and
+  function keys after Tab. Use the up and down arrows to change their order.
+  Swipe the row sideways to reach keys off screen. The order is saved on this
+  device across sessions. **Remove** deletes one extra key and **Reset extra
+  keys** restores the standard row. A shortcut such as Ctrl+R sends its
+  displayed combination. Other extra keys accept the armed modifiers.
 - **Settings → Top bar** controls the app header separately for each
   orientation. The connected view defaults to shown in portrait and hidden
   in landscape. Open Settings from the connection screen, the key row, or

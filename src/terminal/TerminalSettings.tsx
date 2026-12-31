@@ -18,7 +18,8 @@ import {
 } from "./keyRowVisibility";
 import { parseDefaultView, type TerminalViewMode } from "./terminalViewMode";
 
-import { shortcutNames, type Shortcut } from "./shortcuts";
+import { ExtraKeysSettings } from "./ExtraKeysSettings";
+import type { Shortcut } from "./shortcuts";
 
 export interface BooxRefreshSettings {
   fastScroll: boolean;
@@ -239,30 +240,7 @@ export function TerminalSettings({
         </label>
 
         {onExtraKeys && (
-          <details className="border-t border-zinc-800 py-2 text-sm">
-            <summary className="py-2">Extra keys · {extraKeys.length}</summary>
-            <div className="flex flex-wrap gap-2">
-              {shortcutNames.map((name) => {
-                const enabled = extraKeys.includes(name);
-                return (
-                  <button
-                    key={name}
-                    aria-pressed={enabled}
-                    className="min-h-11 rounded border border-zinc-700 px-3 aria-pressed:border-amber-500 aria-pressed:text-amber-400"
-                    onClick={() =>
-                      onExtraKeys(
-                        shortcutNames.filter((k) =>
-                          k === name ? !enabled : extraKeys.includes(k),
-                        ),
-                      )
-                    }
-                  >
-                    {name}
-                  </button>
-                );
-              })}
-            </div>
-          </details>
+          <ExtraKeysSettings keys={extraKeys} onChange={onExtraKeys} />
         )}
         <label className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3 text-sm font-medium">
           <span>Appearance</span>

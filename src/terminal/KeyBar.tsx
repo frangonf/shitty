@@ -9,6 +9,7 @@ import {
 } from "./terminalInput";
 
 import { shortcuts, type Shortcut } from "./shortcuts";
+
 interface KeyBarProps {
   extraKeys?: Shortcut[];
   modifiers: KeyModifiers;
@@ -38,7 +39,7 @@ export function KeyBar({
   ): void => event.preventDefault();
 
   const button =
-    "min-w-11 shrink-0 rounded bg-zinc-800 px-2 py-2 font-mono text-sm text-zinc-200 active:bg-zinc-700 select-none";
+    "min-h-11 min-w-11 shrink-0 rounded bg-zinc-800 px-2 py-2 font-mono text-sm text-zinc-200 active:bg-zinc-700 select-none";
 
   return (
     <div
@@ -97,7 +98,11 @@ export function KeyBar({
             key={name}
             onMouseDown={preserveInputFocus}
             onClick={() => {
-              onKey(shortcuts[name]);
+              const key = shortcuts[name];
+              // Keep a labelled chord exact. Plain extra keys accept the
+              // same one-shot modifiers as the built-in navigation keys.
+              const { control, alt, shift } = key.modifiers;
+              onKey(control || alt || shift ? key : { ...key, modifiers });
               onClearModifiers();
             }}
           >
