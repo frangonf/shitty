@@ -37,6 +37,9 @@ export const RENDERER_FLAGS = {
   resultViews: {
     localStorageKey: "shitty:renderer:resultViews",
   },
+  pagedResults: {
+    localStorageKey: "shitty:renderer:pagedResults",
+  },
   booxFastScroll: {
     localStorageKey: "shitty:renderer:booxFastScroll",
   },

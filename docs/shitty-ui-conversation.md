@@ -519,6 +519,28 @@ Preview builds also offer [local result views](shittyui-result-views.md).
 Enable them in **Reader experiments**, then choose a view for a completed
 result. The original lines remain available for selection, copy and search.
 
+### Paged reading experiment
+
+Turn on **Paged reading** under **Reader experiments** in a preview build.
+The disconnected preview adds an 80-line sample. In that sample or a live
+session, open **Result actions** → **Read pages** on a completed command.
+Previous and Next turn one high-contrast page without animated scrolling.
+The A controls change just this reader's text size. On a keyboard use left
+and right, Page Up and Page Down, Home and End. Close, Escape or Android
+Back returns to the same result. The overlay closes if retention evicts it.
+
+The browser flows original logical lines through equal-width columns.
+Rotation and font changes use the first visible line and an approximate
+fraction through a line that spans multiple pages. Filtering in the feed
+does not change these pages. An alternate screen still owns its rigid grid.
+This option starts off and applies until the WebView reloads.
+
+On a BOOX debug build with **regional refresh** enabled separately,
+the app reports the visible reader rectangle on a turn or layout change.
+It skips covered feed updates and reports the restored view once on close.
+The reader requests no native refresh by itself. Browser layout and callback
+tests cannot establish panel latency, flash frequency or ghosting.
+
 [Huevish's postmortem](https://github.com/frangonf/huevish/blob/464284b3ad8845f14e47444d8bda2ca853650075/docs/postmortem.md)
 records how inline widgets disrupted cell placement, selection and wrapping.
 Keep these controls outside the live grid. Warp's

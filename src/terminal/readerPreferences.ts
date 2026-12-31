@@ -14,7 +14,7 @@ export const sample: ResultPlugin = {
   ],
 };
 
-export type Experiment = "resultViews";
+export type Experiment = "resultViews" | "pagedResults";
 const overrides = new Map<Experiment, boolean>();
 let catalog: readonly ResultPlugin[] = [sample];
 const listeners = new Set<() => void>();

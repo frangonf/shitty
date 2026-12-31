@@ -11,7 +11,7 @@ import { LiveVtSurface, type LiveVtFrame } from "./LiveVtSurface";
 import { populatedLiveRowCount, trimLiveVtModelToCursor } from "./liveVtModel";
 import { ReflowedVtSurface } from "./ReflowedVtSurface";
 import { getRendererFlag } from "./rendererFlags";
-import { useResultPlugins } from "./readerPreferences";
+import { useExperiment, useResultPlugins } from "./readerPreferences";
 import type { RendererMetrics } from "./renderMetrics";
 
 export type ConversationFeedHandle = ShittyUiHandle;
@@ -54,17 +54,38 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
     rendererMetrics,
     theme = "dark",
     onRefreshRegion,
+    presented = true,
     ...props
   },
   ref,
 ) {
   const root = useRef<HTMLDivElement>(null);
   const plugins = useResultPlugins();
+  const paged = useExperiment("pagedResults");
   useEffect(() => {
     const feed = root.current;
-    if (!onRefreshRegion || !feed) return;
+    if (!onRefreshRegion || !feed || !presented) return;
+
+    // A paged result covers the live feed. Report only page turns and layout
+    // changes while it is open, then refresh the newly exposed reader once.
+    let lastPage: string | undefined;
+    const reportPage = () => {
+      const reader = feed.firstElementChild;
+      if (!reader) return false;
+      // Avoid scanning retained output on every live grid mutation.
+      const current = Array.from(reader.children).find((child) =>
+        child.hasAttribute("data-paper-page"),
+      );
+      const page = current?.getAttribute("data-paper-page") ?? undefined;
+      if (page === lastPage) return !!current;
+      lastPage = page;
+      onRefreshRegion((current ?? reader).getBoundingClientRect());
+      return true;
+    };
+    reportPage();
 
     const observer = new MutationObserver((changes) => {
+      if (reportPage()) return;
       const regions = new Set<Element>();
       for (const change of changes) {
         const targets =
@@ -94,10 +115,10 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
       childList: true,
       characterData: true,
       // Cursor motion and changes to run colors can leave text untouched.
-      attributeFilter: ["style", "class"],
+      attributeFilter: ["style", "class", "data-paper-page"],
     });
     return () => observer.disconnect();
-  }, [onRefreshRegion]);
+  }, [onRefreshRegion, presented]);
   const legacy = useMemo(() => getRendererFlag("legacyLiveLayout"), []);
   const reflowCursorless = useMemo(
     () => legacy && !getRendererFlag("legacyCursorlessGrid"),
@@ -146,7 +167,9 @@ export const ConversationFeed = /*#__PURE__*/ forwardRef<
   return (
     <div ref={root} className="contents">
       <ShittyUi
+        presented={presented}
         resultPlugins={plugins}
+        pagedResults={paged}
         {...props}
         ref={ref}
         subscribeBack={subscribeBack}

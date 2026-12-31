@@ -35,3 +35,7 @@ Pass `resultPlugins` to `ShittyUi` or `ToolReport` for optional, user-selected
 tables and bar charts. Use stable, unique definitions from
 `parseResultPlugin` in `@shittyui/core`. A standalone `ResultViews` accepts
 `plugins`, `output` and `truncated` beside your own plain text viewer.
+
+Set `pagedResults` to offer a high-contrast, paged presentation of completed
+output. When another surface takes the display, set `presented={false}` to
+preserve the reader and release Back, scrolling and selection handling.

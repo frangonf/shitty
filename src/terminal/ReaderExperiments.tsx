@@ -145,6 +145,11 @@ export function ReaderExperiments() {
       <p className="text-xs text-zinc-400">
         Changes last until the app reloads. No commands run.
       </p>
+      <Toggle name="pagedResults" label="Paged reading" />
+      <p className="text-xs text-zinc-400">
+        Choose Read pages in Result actions for high-contrast pages without
+        animated scrolling.
+      </p>
       <Toggle name="resultViews" label="Custom result views" />
       {plugins && <PluginEditor plugins={plugins} />}
     </details>

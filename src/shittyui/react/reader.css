@@ -5,6 +5,7 @@
 @source "./History.tsx";
 @source "./ResultActions.tsx";
 @source "./ResultViews.tsx";
+@source "./PaperReader.tsx";
 @source "./JobReader.tsx";
 @source "./ToolReport.tsx";
 

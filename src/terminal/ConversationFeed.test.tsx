@@ -243,6 +243,7 @@ function fill(input: HTMLInputElement, value: string) {
 
 describe("ShittyUI conversation feed", () => {
   beforeEach(() => {
+    window.localStorage.removeItem("shitty:renderer:pagedResults");
     window.localStorage.removeItem("shitty:renderer:legacyCursorlessGrid");
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
       callback(0);
@@ -263,6 +264,7 @@ describe("ShittyUI conversation feed", () => {
   });
 
   afterEach(() => {
+    window.localStorage.removeItem("shitty:renderer:pagedResults");
     window.localStorage.removeItem("shitty:renderer:legacyLiveLayout");
     const current = harness;
     harness = null;
@@ -411,6 +413,121 @@ describe("ShittyUI conversation feed", () => {
     row.querySelector("[data-vt-run]")!.textContent = "changed";
     await Promise.resolve();
     expect(report).toHaveBeenCalledExactlyOnceWith(bounds);
+  });
+
+  it("offers pages only for completed output when explicitly enabled and closes on eviction", () => {
+    const item = commandItem({
+      id: 8,
+      phase: "completed",
+      output: ["first", "", "東京"],
+      outputTruncated: true,
+    });
+    const ui = snapshotWith([
+      item,
+      commandItem({ id: 9, phase: "running", output: ["live"] }),
+    ]);
+    const { container } = renderFeed(ui);
+    click(buttonByLabel("Result actions"));
+    expect(container.textContent).not.toContain("Read pages");
+    const present = (snapshot: ShittyUiSnapshot) =>
+      act(() =>
+        harness!.root.render(
+          <ConversationFeed
+            pagedResults
+            snapshot={snapshot}
+            liveVtFrame={null}
+            cellWidth={10}
+            cellHeight={20}
+            rendererMetrics={harness!.rendererMetrics}
+          />,
+        ),
+      );
+    present(ui);
+    const button = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Read pages",
+    )!;
+    click(button);
+    const dialog = container.querySelector('[aria-label="Paged result"]')!;
+    expect(dialog.querySelectorAll("[data-paper-line]")).toHaveLength(3);
+    expect(dialog.textContent).toContain("Output truncated");
+    expect(dialog.textContent).not.toContain("live");
+    expect(scrollContainer().hasAttribute("inert")).toBe(true);
+    present(snapshotWith([ui.items[1]!], 2));
+    expect(container.querySelector("[data-paper-page]")).toBeNull();
+    expect(scrollContainer().hasAttribute("inert")).toBe(false);
+    expect(container.textContent).not.toContain("東京");
+  });
+
+  it("refreshes each paper page once, ignores covered changes and returns focus on Back", async () => {
+    window.localStorage.setItem("shitty:renderer:pagedResults", "1");
+    const report = vi.fn();
+    const item = commandItem({
+      id: 1,
+      phase: "completed",
+      output: ["one", "two", "three"],
+    });
+    const ui = snapshotWith([item]);
+    const { container } = renderFeed(ui, null, report);
+    click(buttonByLabel("Result actions"));
+    const trigger = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Read pages",
+    )!;
+    click(trigger);
+    const dialog = container.querySelector<HTMLElement>("[data-paper-page]")!;
+    const body = dialog.querySelector<HTMLElement>('[role="document"]')!;
+    Object.defineProperties(body, {
+      clientWidth: { value: 300 },
+      scrollWidth: { value: 900 },
+      clientHeight: { value: 420 },
+    });
+    const rect = new DOMRect(10, 20, 320, 540);
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(rect);
+    act(() => resizeFeed!());
+    await Promise.resolve();
+    expect(document.activeElement).toBe(dialog);
+    expect(dialog.textContent).toContain("1 / 3");
+    expect(report).toHaveBeenLastCalledWith(rect);
+    report.mockClear();
+    click(buttonByLabel("Next page"));
+    await Promise.resolve();
+    expect(body.scrollLeft).toBe(300);
+    expect(report).toHaveBeenCalledExactlyOnceWith(rect);
+    report.mockClear();
+    const next = snapshotWith(
+      [item, commandItem({ id: 2, phase: "running", output: ["unseen"] })],
+      2,
+    );
+    rerender(next);
+    await Promise.resolve();
+    expect(report).not.toHaveBeenCalled();
+    const press = (key: string) =>
+      act(() => {
+        dialog.dispatchEvent(
+          new KeyboardEvent("keydown", { bubbles: true, key }),
+        );
+      });
+    press("End");
+    expect(buttonByLabel("Next page").getAttribute("aria-disabled")).toBe(
+      "true",
+    );
+    press("Home");
+    expect(body.scrollLeft).toBe(0);
+    press("ArrowRight");
+    expect(body.scrollLeft).toBe(300);
+    const back = () => {
+      const event = new Event("shitty:back", { cancelable: true });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    rerender(next, false);
+    expect(back()).toBe(false);
+    rerender(next, true);
+    expect(back()).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+    expect(container.querySelector("[data-paper-page]")).toBeNull();
+    expect(buttonByLabel("Jump to latest").textContent).toBe("New output");
   });
 
   it("still supports cursorless reflow with the legacy layout enabled", () => {
