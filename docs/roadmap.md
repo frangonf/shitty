@@ -161,6 +161,33 @@ Scrolling has different owners depending on terminal mode:
 Ghostty scrollback therefore remains ShittyUI's compatibility path; it is not
 temporary React-side history.
 
+## Interactive terminal controls
+
+The native SSH terminal answers DA1, XTVERSION, DECRQM, CPR and DECXCPR
+startup probes. Ghostty handles synchronized output (DEC 2026). The PTY,
+size queries, in-band resize reports (DEC 2048) and mouse reports share the
+canvas backing grid. Each measured cell rounds to whole device pixels,
+including on displays with fractional scaling. The HTML grid keeps its CSS
+dimensions. Applications can request hover and drag tracking (DEC 1003) and
+pixel coordinates (DEC 1016).
+
+Hardware keys carry press, repeat, release and modifier state through the
+active screen's Kitty keyboard mode. A key-row tap sends both edges together
+when the application requests releases. IME composition and AltGraph still
+commit text through the textarea. The ShittyUI shell composer keeps its
+private multiline binding.
+
+OSC 4 queries Ghostty's indexed palette. OSC 10 and 11 query foreground and
+background colors, including application overrides. Light and E-ink apply
+additional contrast adjustments when painting. Both count as light for
+`CSI ? 996 n` and DEC 2031 scheme changes. `CSI ? 998 n` and DEC 2033
+report whether the session's terminal view is open in a visible document.
+Window focus is independent. Remote clipboard access stays denied.
+
+Synthetic engine, actor and DOM tests cover these paths. Check display
+scaling, pointer capture, a hardware keyboard, Gboard and background
+transitions on a physical Android device before recording acceptance.
+
 ## Named remote sessions
 
 For long-running terminal work, expand **Session · ordinary SSH** before
