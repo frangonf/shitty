@@ -490,6 +490,7 @@ it("keeps Mosh in Terminal, hides SSH-only tools and pauses input during roaming
   expect(input().disabled).toBe(false);
   act(() => settings().click());
   expect(host.textContent).not.toContain("Start remote Pi");
+  expect(host.textContent).not.toContain("Potty project jobs");
   expect(host.textContent).toContain("Disconnect");
 });
 it.each(["ssh", "zmx", "mosh"])(
@@ -1190,6 +1191,21 @@ it.each([
     algorithm,
     name: "Tablet",
   });
+});
+
+it("keeps Potty idle through SSH login and opening the job viewer", async () => {
+  flags.preview = false;
+  await restartApp();
+  await connect();
+  act(() => settings().click());
+  const jobs = [...host.querySelectorAll("summary")].find(
+    (summary) => summary.textContent === "Potty project jobs",
+  );
+  expect(jobs).toBeDefined();
+  act(() => jobs!.click());
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([name]) => name.startsWith("potty_")),
+  ).toEqual([]);
 });
 
 it("uses the classic grid without pulling a feed or rewriting the preview preference", async () => {

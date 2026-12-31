@@ -101,7 +101,7 @@ impl server::Handler for Peer {
         assert!(self.terminal.is_some());
         if data.starts_with(b"exec potty ") {
             let response = match data {
-                b"exec potty jobs --json --project '/demo project'" => r#"[{"name":"check","id":"45eda644-7391-4100-bab4-160e94ba55ce","captured":true,"exitCode":7,"ended":10}]"#,
+                b"exec potty jobs --json --project '/demo project'" => r#"[{"name":"check","id":"45eda644-7391-4100-bab4-160e94ba55ce","started":1,"captured":true,"exitCode":7,"ended":10}]"#,
                 b"exec potty result 45eda644-7391-4100-bab4-160e94ba55ce --json --project '/demo project'" => r#"{"id":"45eda644-7391-4100-bab4-160e94ba55ce","transcript":{"text":"line one\nline two","truncated":false}}"#,
                 _ => panic!("unexpected Potty request")
             };

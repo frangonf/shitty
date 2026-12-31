@@ -204,11 +204,13 @@ mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib stoc
 With a connected SSH session open **Settings → Potty project jobs**.
 Enter an absolute project directory on that host and select **List jobs**.
 Use ASCII letters, numbers, spaces, dots, slashes, underscores and hyphens.
-The remote login needs the [Potty result CLI](https://github.com/frangonf/potty/blob/main/docs/specs/job-transcripts.md#ssh-and-cli-readers)
-on its non-interactive PATH and an existing project manager.
+The remote login needs the [Potty result CLI](https://github.com/frangonf/potty/blob/main/docs/cli-contract.md)
+on its non-interactive PATH. The list includes up to eight running jobs
+and the latest 32 completions. A project with no manager returns an empty list.
 
-Choose a captured job to filter and copy retained lines. Refresh the list
-after a running task finishes. Results use separate read-only SSH exec
+Choose a captured job to fetch its output, filter it and copy retained lines.
+Refresh the list after a running task finishes. A failed refresh clears
+the previous list. Results use separate read-only SSH exec
 channels with a 20-second deadline and a 512 KiB response limit. The bridge
 does not forward a gateway, start a manager, request terminal control or
 send input to the live shell. Mosh has no SSH channel after bootstrap.

@@ -67,6 +67,46 @@ it("queries the existing SSH session and fetches only a chosen captured job", as
     close();
   }
 });
+it("clears stale job states after a failed refresh", async () => {
+  const { node, button, close } = mount();
+  try {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce([job])
+      .mockRejectedValueOnce(new Error("Invalid Potty response."));
+    await act(() => Promise.resolve(button("List jobs").click()));
+    expect(button("checks")).toBeDefined();
+    await act(() => Promise.resolve(button("Refresh jobs").click()));
+    expect(node.textContent).toContain("Could not read the project");
+    expect(node.textContent).not.toContain("checks");
+    expect(button("List jobs").disabled).toBe(false);
+  } finally {
+    close();
+  }
+});
+
+it("distinguishes an empty capture from an evicted one and prioritizes signals", async () => {
+  const { node, button, close } = mount();
+  try {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce([{ ...job, exitCode: 0, signal: 15 }])
+      .mockResolvedValueOnce({
+        id: job.id,
+        transcript: { text: "", truncated: false },
+      })
+      .mockResolvedValueOnce({ id: job.id, transcript: null });
+    await act(() => Promise.resolve(button("List jobs").click()));
+    expect(button("checks").textContent).toContain("Signal 15");
+    await act(() => Promise.resolve(button("checks").click()));
+    expect(node.textContent).toContain("No output.");
+    act(() => button("Back to jobs").click());
+    await act(() => Promise.resolve(button("checks").click()));
+    expect(node.textContent).toContain("Output is no longer available.");
+    expect(node.textContent).not.toContain("No output.");
+  } finally {
+    close();
+  }
+});
+
 it("discards late results after a vault lock", async () => {
   const { node, button, field, close } = mount();
   try {
