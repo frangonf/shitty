@@ -94,6 +94,8 @@ h1 {
   gap: 10px;
 }
 .mark {
+  min-height: 0;
+  padding: 0;
   font: 700 16px monospace;
   letter-spacing: -2px;
   color: var(--mint);
@@ -423,4 +425,24 @@ button.run:hover:enabled {
 }
 .guest-ended button {
   flex: none;
+}
+.guest-settings {
+  width: min(390px, calc(100% - 24px));
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: inherit;
+  background: var(--panel);
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.guest-settings::backdrop {
+  background: #070a10bd;
+}
+.guest-settings p {
+  color: var(--muted);
+  margin: 10px 0;
 }

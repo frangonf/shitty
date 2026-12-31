@@ -1,5 +1,6 @@
 import { build } from "vite";
-import { copyFile } from "node:fs/promises";
+import { copyFile, readdir, readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkPottyDemo, guestAssets } from "./potty-sdk.ts";
@@ -29,3 +30,36 @@ await copyFile(
   "node_modules/react-dom/LICENSE",
   join(outDir, "react-dom-LICENSE"),
 );
+
+// Pin a complete, self-consistent set of runtime files. Build output is
+// private and freshly emptied above. An interrupted update must never pair
+// one SDK's worker with another SDK's WASM.
+const files = [];
+for (const name of (await readdir(outDir, { recursive: true })).sort()) {
+  const path = join(outDir, name);
+  if (!(await stat(path)).isFile()) continue;
+  const hash = createHash("sha256")
+    .update(await readFile(path))
+    .digest("base64");
+  files.push({ url: "/" + name, integrity: "sha256-" + hash });
+}
+await build({
+  configFile: false,
+  publicDir: false,
+  define: {
+    __GUEST_FILES__: JSON.stringify(files),
+    __GUEST_REV__: JSON.stringify(
+      createHash("sha256").update(JSON.stringify(files)).digest("hex"),
+    ),
+  },
+  build: {
+    outDir,
+    emptyOutDir: false,
+    lib: {
+      entry: "src/shittyui/potty/offline-worker.ts",
+      formats: ["iife"],
+      name: "GuestCache",
+      fileName: () => "guest-cache.js",
+    },
+  },
+});

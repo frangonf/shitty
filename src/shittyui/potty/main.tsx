@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { createCommandShell, type CommandShell } from "@potty/session/guest";
 import { App } from "./App";
+import { GuestMenu } from "./GuestMenu";
 import "./style.css";
 
 const root = createRoot(document.getElementById("root")!);
@@ -14,6 +15,16 @@ window.addEventListener(
   },
   { once: true },
 );
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && startup.signal.aborted) {
+    root.render(
+      <div className="failure">
+        <p>This guest was closed when you left.</p>
+        <button onClick={() => location.reload()}>Start fresh guest</button>
+      </div>,
+    );
+  }
+});
 createCommandShell({ assets: "/potty/", signal: startup.signal })
   .then((shell) => {
     if (startup.signal.aborted) {
@@ -34,6 +45,7 @@ createCommandShell({ assets: "/potty/", signal: startup.signal })
             : "Guest initialization failed"}
         </p>
         <p>Use a browser with WebAssembly JSPI support.</p>
+        <GuestMenu />
       </div>,
     );
   });
