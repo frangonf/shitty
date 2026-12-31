@@ -454,3 +454,26 @@ async fn shell_exit_ends_the_session_while_a_background_job_prints() {
     .await
     .expect("background output deadline");
 }
+
+#[tokio::test]
+async fn a_paused_app_does_not_end_the_shell() {
+    timeout(Duration::from_secs(30), async {
+        let prefix = Prefix::new();
+        // Shorten the startup deadline to keep the test quick.
+        let source = HELPER.replace("settimeout(10)", "settimeout(1)");
+        assert_ne!(source, HELPER);
+        let (mut stream, child) = open_shell(
+            &source,
+            &prefix,
+            "yes | head -c 5000000; printf 'end=%d!' 1\r",
+        )
+        .await;
+        // More output than the socket buffers hold, so the helper has to wait.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        read_until(&mut stream, "end=1!").await.unwrap();
+        drop(stream);
+        check_exit(child, true).await;
+    })
+    .await
+    .expect("paused app deadline");
+}

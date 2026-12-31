@@ -50,6 +50,9 @@ def window(stream):
 
 def pump(stream, master, pid):
     os.set_blocking(master, False)
+    # Android can pause the app. Wait for it instead of ending the shell. A
+    # closed socket still interrupts blocked reads and writes.
+    stream.settimeout(None)
     stream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     stream.sendall(b"\x01")
     pending = b""
