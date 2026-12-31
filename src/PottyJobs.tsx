@@ -70,10 +70,12 @@ export function PottyJobs({ sessionId }: { sessionId: number }) {
         else show(data.transcript);
       }
     } catch {
-      if (generation.current === request)
+      if (generation.current === request) {
+        if (job === null) update(null);
         announce(
           "Could not read the project. Check the directory, Potty version and SSH connection.",
         );
+      }
     } finally {
       if (generation.current === request) wait(false);
     }

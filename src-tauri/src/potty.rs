@@ -1,10 +1,14 @@
 //! Read-only project queries on the already authenticated SSH connection.
 use crate::ssh::{manager::SessionManager, session::ConnectedHost};
 use russh::ChannelMsg;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::time::Duration;
 
-const LIMIT: usize = 512 * 1024;
+const RESPONSE_BYTES: usize = 512 * 1024;
+const MAX_RUNNING: usize = 8;
+const MAX_HISTORY: usize = 32;
+const NAME_UTF16: usize = 64;
+const TRANSCRIPT_UTF16: usize = 65_536;
 const INVALID: &str = "Invalid Potty response.";
 const UNAVAILABLE: &str = "Cannot read Potty. Check the project and the remote CLI.";
 
@@ -13,11 +17,21 @@ const UNAVAILABLE: &str = "Cannot read Potty. Check the project and the remote C
 pub struct Job {
     id: String,
     name: String,
+    #[serde(skip_serializing)]
+    started: u64,
+    #[serde(default, deserialize_with = "present")]
     exit_code: Option<u8>,
+    #[serde(default, deserialize_with = "present")]
     signal: Option<u8>,
     #[serde(default)]
     captured: bool,
+    #[serde(default, deserialize_with = "present")]
     ended: Option<u64>,
+}
+
+// The CLI omits numbers that don't apply. An explicit null is not a number.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -31,6 +45,8 @@ pub struct Transcript {
 #[serde(deny_unknown_fields)]
 pub struct ResultRecord {
     id: String,
+    // Eviction returns an explicit null. A missing field is an incomplete reply.
+    #[serde(deserialize_with = "Option::deserialize")]
     transcript: Option<Transcript>,
 }
 
@@ -76,14 +92,14 @@ async fn read(host: &ConnectedHost, project: &str, id: Option<&str>) -> Result<V
             match channel.wait().await {
                 Some(ChannelMsg::Data { data }) => {
                     total += data.len();
-                    if total > LIMIT {
+                    if total > RESPONSE_BYTES {
                         return Err(INVALID.into());
                     }
                     bytes.extend_from_slice(&data);
                 }
                 Some(ChannelMsg::ExtendedData { data, .. }) => {
                     total += data.len();
-                    if total > LIMIT {
+                    if total > RESPONSE_BYTES {
                         return Err(INVALID.into());
                     }
                 }
@@ -107,20 +123,29 @@ async fn read(host: &ConnectedHost, project: &str, id: Option<&str>) -> Result<V
 }
 
 fn jobs(bytes: &[u8]) -> Result<Vec<Job>, String> {
+    // Keep CLI timestamps within the range of the viewer's JavaScript Date.
+    const MAX_DATE_MS: u64 = 8_640_000_000_000_000;
     let jobs: Vec<Job> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    let mut ids = std::collections::HashSet::new();
-    if jobs.len() > 36
-        || jobs.iter().any(|j| {
-            !valid_id(&j.id)
-                || !ids.insert(&j.id)
-                || j.name.trim().is_empty()
-                || j.name.encode_utf16().count() > 64
-                || j.name.chars().any(char::is_control)
-                || (j.ended.is_none()
-                    && (j.exit_code.is_some() || j.captured || j.signal.is_some()))
-        })
-    {
+    let running = jobs.iter().filter(|j| j.ended.is_none()).count();
+    if running > MAX_RUNNING || jobs.len() - running > MAX_HISTORY {
         return Err(INVALID.into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for job in &jobs {
+        let valid_state = match job.ended {
+            Some(end) => end <= MAX_DATE_MS && job.exit_code.is_some(),
+            None => job.exit_code.is_none() && !job.captured && job.signal.is_none(),
+        };
+        if !valid_state
+            || job.started > MAX_DATE_MS
+            || !valid_id(&job.id)
+            || !ids.insert(&job.id)
+            || job.name.trim().is_empty()
+            || job.name.encode_utf16().count() > NAME_UTF16
+            || job.name.chars().any(char::is_control)
+        {
+            return Err(INVALID.into());
+        }
     }
     Ok(jobs)
 }
@@ -129,7 +154,7 @@ fn result(bytes: &[u8], id: &str) -> Result<ResultRecord, String> {
     let row: ResultRecord = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
     if row.id != id
         || row.transcript.as_ref().is_some_and(|t| {
-            t.text.encode_utf16().count() > 65536
+            t.text.encode_utf16().count() > TRANSCRIPT_UTF16
                 || t.text
                     .chars()
                     .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
@@ -178,7 +203,14 @@ pub(crate) async fn exercise(host: &ConnectedHost) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json, to_vec};
+
     const ID: &str = "45eda644-7391-4100-bab4-160e94ba55ce";
+
+    fn contract() -> Value {
+        serde_json::from_str(include_str!("../tests/fixtures/potty/cli-v1.json")).unwrap()
+    }
+
     #[test]
     fn only_fixed_queries_and_literal_paths() {
         for path in ["", "relative", "/tmp/'", "/tmp\n", "/tmp/$USER", "/x; echo"] {
@@ -190,18 +222,109 @@ mod tests {
             format!("exec potty result {ID} --json --project '/demo'")
         );
     }
+
     #[test]
-    fn reject_foreign_duplicate_or_non_linear_results() {
-        let item = serde_json::json!({"id":ID,"name":"check","exitCode":0,"ended":1});
-        assert!(jobs(&serde_json::to_vec(&[&item, &item]).unwrap()).is_err());
+    fn reads_cli_v1_examples_and_only_forwards_job_summary_fields() {
+        let fixture = contract();
+        assert_eq!(fixture["version"], 1);
+        assert_eq!(
+            fixture["limits"],
+            json!({
+                "running": MAX_RUNNING,
+                "history": MAX_HISTORY,
+                "jobs": MAX_RUNNING + MAX_HISTORY,
+                "nameUtf16": NAME_UTF16,
+                "transcriptUtf16": TRANSCRIPT_UTF16,
+                "responseBytes": RESPONSE_BYTES,
+            })
+        );
+        let examples = &fixture["examples"];
+        let list = jobs(&to_vec(&examples["jobs"]).unwrap()).unwrap();
+        assert_eq!(list.len(), 4);
+        assert_eq!(
+            serde_json::to_value(&list[0]).unwrap(),
+            json!({
+                "id": examples["jobs"][0]["id"],
+                "name": "check",
+                "ended": null,
+                "exitCode": null,
+                "signal": null,
+                "captured": false,
+            })
+        );
+        assert_eq!(list[1].exit_code, Some(7));
+        assert!(list[1].captured);
+        assert_eq!(list[2].signal, Some(15));
+        for row in examples["results"].as_array().unwrap() {
+            let id = row["id"].as_str().unwrap();
+            let parsed = result(&to_vec(row).unwrap(), id).unwrap();
+            assert_eq!(serde_json::to_value(parsed).unwrap(), *row);
+        }
+    }
+
+    #[test]
+    fn limits_running_and_completed_jobs_independently() {
+        let fixture = contract();
+        let examples = &fixture["examples"]["jobs"];
+        let list = |running: usize, completed: usize| {
+            let rows: Vec<_> = (0..running + completed)
+                .map(|i| {
+                    let mut row = examples[if i < running { 0 } else { 1 }].clone();
+                    row["id"] = json!(format!("45eda644-7391-4100-bab4-{i:012x}"));
+                    row
+                })
+                .collect();
+            jobs(&to_vec(&rows).unwrap())
+        };
+        assert!(list(0, 0).unwrap().is_empty());
+        assert_eq!(list(8, 32).unwrap().len(), 40);
+        assert!(list(9, 0).is_err());
+        assert!(list(0, 33).is_err());
+        assert!(list(8, 33).is_err());
+    }
+
+    #[test]
+    fn rejects_incomplete_and_inconsistent_jobs() {
+        for row in [
+            json!({"id":ID,"name":"check"}),
+            json!({"id":ID,"name":"check","started":1,"ended":2}),
+            json!({"id":ID,"name":"check","started":1,"ended":null}),
+            json!({"id":ID,"name":"check","started":1,"exitCode":0}),
+            json!({"id":ID,"name":"check","started":1,"captured":true}),
+            json!({"id":ID,"name":"check","started":1,"signal":15}),
+            json!({"id":ID,"name":"check","started":1,"ended":2,"exitCode":256}),
+            json!({"id":ID,"name":"check","started":1,"ended":u64::MAX,"exitCode":0}),
+        ] {
+            assert!(jobs(&to_vec(&[&row]).unwrap()).is_err(), "{row}");
+        }
+        let running = json!({"id":ID,"name":"check","started":1});
+        assert!(jobs(&to_vec(&[&running, &running]).unwrap()).is_err());
+    }
+
+    #[test]
+    fn rejects_incomplete_or_extended_results() {
+        for row in [
+            json!({"id":ID}),
+            json!({"id":ID,"transcript":{"text":"missing flag"}}),
+            json!({"id":ID,"transcript":null,"other":true}),
+            json!({"id":ID,"transcript":{"text":"","truncated":false,"other":true}}),
+        ] {
+            assert!(result(&to_vec(&row).unwrap(), ID).is_err(), "{row}");
+        }
+    }
+
+    #[test]
+    fn validates_labels_and_transcripts_in_utf16_units() {
+        let label = |name: &str| to_vec(&json!([{"id":ID,"name":name,"started":1}])).unwrap();
+        assert!(jobs(&label(&"💡".repeat(32))).is_ok());
+        assert!(jobs(&label(&"💡".repeat(33))).is_err());
+        assert!(jobs(&label("bad\u{85}name")).is_err());
         let record = |text: &str| {
-            serde_json::to_vec(
-                &serde_json::json!({"id":ID,"transcript":{"text":text,"truncated":false}}),
-            )
-            .unwrap()
+            to_vec(&json!({"id":ID,"transcript":{"text":text,"truncated":false}})).unwrap()
         };
         assert!(result(&record("text"), "other").is_err());
         assert!(result(&record("a\x1b[2J"), ID).is_err());
+        assert!(result(&record(&"💡".repeat(32768)), ID).is_ok());
         assert!(result(&record(&"💡".repeat(32769)), ID).is_err());
     }
 }
