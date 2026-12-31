@@ -8,4 +8,5 @@
 pub mod actor;
 pub mod display;
 pub mod ghostty;
+mod graphics;
 pub mod snapshot;

@@ -2186,6 +2186,7 @@ dependencies = [
  "bitflags",
  "int-enum",
  "libghostty-vt-sys",
+ "png",
 ]
 
 [[package]]
@@ -3743,7 +3744,9 @@ dependencies = [
 name = "shitty"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
+ "flate2",
  "getrandom 0.4.4",
  "hmac",
  "libghostty-vt",
@@ -3757,6 +3760,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokio",
+ "unicode-segmentation",
  "zeroize",
 ]
 

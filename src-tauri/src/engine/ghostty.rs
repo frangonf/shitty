@@ -31,6 +31,7 @@ use libghostty_vt::terminal::{
     CursorStyle as CursorVisualStyle, ScrollViewport as GhosttyScrollViewport,
 };
 use libghostty_vt::{Error, RenderState, Terminal};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::blocks::{
     BlockStore, CommandBlock, FeedItem, Integration, Phase, SNAPSHOT_VERSION, ShittyUiSnapshot,
@@ -39,6 +40,7 @@ use crate::blocks::{
 use crate::osc::{OscObserver, SemanticEvent};
 
 use super::display::TerminalDisplay;
+use super::graphics::{self, FrameGraphics, ImageInput};
 use super::snapshot::{
     Cell, CursorStyle, DEFAULT_COLOR, FLAG_BLINK, FLAG_BOLD, FLAG_DIM, FLAG_HIDDEN, FLAG_ITALIC,
     FLAG_OVERLINE, FLAG_REVERSE, FLAG_SPACER_HEAD, FLAG_SPACER_TAIL, FLAG_STRIKE, FLAG_UNDERLINE,
@@ -48,6 +50,7 @@ use super::snapshot::{
 };
 
 const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+const IMAGE_PLACEHOLDER: char = '\u{10eeee}';
 const MAX_METADATA_BYTES: usize = 1024;
 const MAX_LIVE_COMPLETION_LINES: usize = 100;
 const MAX_ZLE_INPUT_LINES: usize = 4096;
@@ -193,15 +196,32 @@ pub struct MouseInput {
 }
 
 #[derive(Debug, Default)]
-struct EffectQueue(RefCell<Vec<EngineEffect>>);
+struct EffectQueue {
+    pending: RefCell<Vec<EngineEffect>>,
+    graphics_reply_bytes: ValueCell<usize>,
+}
 
 impl EffectQueue {
     fn push(&self, effect: EngineEffect) {
-        self.0.borrow_mut().push(effect);
+        self.pending.borrow_mut().push(effect);
+    }
+
+    fn write(&self, bytes: &[u8]) {
+        // A flood of queries must not monopolize the bounded event channel.
+        // Keep ordinary device/cursor replies ordered even after this budget.
+        if bytes.starts_with(b"\x1b_G") {
+            let total = self.graphics_reply_bytes.get() + bytes.len();
+            if total > 4096 || self.pending.borrow().len() >= 32 {
+                return;
+            }
+            self.graphics_reply_bytes.set(total);
+        }
+        self.push(EngineEffect::PtyWrite(bytes.to_vec()));
     }
 
     fn take(&self) -> Vec<EngineEffect> {
-        std::mem::take(&mut *self.0.borrow_mut())
+        self.graphics_reply_bytes.set(0);
+        std::mem::take(&mut *self.pending.borrow_mut())
     }
 }
 
@@ -240,6 +260,7 @@ struct ActiveBlock {
 
 struct FrameRenderer {
     render_state: RenderState<'static>,
+    graphics: FrameGraphics,
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
     completed_since_pull: bool,
@@ -248,6 +269,7 @@ struct FrameRenderer {
 
 pub struct GhosttyEngine {
     terminal: Terminal<'static, 'static>,
+    images: ImageInput,
     renderer: Rc<RefCell<FrameRenderer>>,
     key_encoder: KeyEncoder<'static>,
     mouse_encoder: MouseEncoder<'static>,
@@ -300,10 +322,12 @@ impl GhosttyEngine {
         max_scrollback: usize,
         token: Option<String>,
     ) -> Result<Self, Error> {
+        graphics::install_png()?;
         let effects = Rc::new(EffectQueue::default());
         let render_hold = Rc::new(ValueCell::new(None));
         let renderer = Rc::new(RefCell::new(FrameRenderer {
             render_state: RenderState::new()?,
+            graphics: FrameGraphics::new()?,
             rows: RowIterator::new()?,
             cells: CellIterator::new()?,
             completed_since_pull: false,
@@ -318,6 +342,7 @@ impl GhosttyEngine {
         let mut terminal = Terminal::new(cols, rows)?;
         let display = Rc::new(ValueCell::new(TerminalDisplay::default()));
         display.get().theme.apply(&mut terminal)?;
+        graphics::configure(&mut terminal, false)?;
 
         terminal
             .set_scrollback_max_bytes(Some(max_scrollback))?
@@ -332,7 +357,7 @@ impl GhosttyEngine {
                     } else {
                         bytes
                     };
-                    effects.push(EngineEffect::PtyWrite(reply.to_vec()));
+                    effects.write(reply);
                 }
             })?
             .on_bell({
@@ -416,6 +441,7 @@ impl GhosttyEngine {
             .ok();
         Ok(Self {
             terminal,
+            images: ImageInput::default(),
             renderer,
             key_encoder: KeyEncoder::new()?,
             mouse_encoder: MouseEncoder::new()?,
@@ -435,15 +461,41 @@ impl GhosttyEngine {
         })
     }
 
+    /// Only clients able to paint and fetch images opt in.
+    pub fn set_graphics(&mut self, enabled: bool) -> Result<(), Error> {
+        if self.images.enabled == enabled {
+            return Ok(());
+        }
+        graphics::configure(&mut self.terminal, enabled)?;
+        self.images.set_enabled(enabled);
+        if enabled {
+            let size = self.size.get();
+            self.terminal
+                .resize(size.columns, size.rows, size.cell_width, size.cell_height)?;
+        } else {
+            let mut renderer = self.renderer.borrow_mut();
+            renderer.graphics.clear();
+            if let Some(Ok(frame)) = renderer.buffered.as_mut() {
+                frame.images.clear();
+            }
+        }
+        Ok(())
+    }
+
+    pub fn image(&self, id: u32, generation: u64) -> Option<bytes::Bytes> {
+        self.renderer.borrow().graphics.image(id, generation)
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) {
         let observed = self.observer.observe(bytes);
         let mut offset = 0;
         for observed in observed {
-            self.terminal.vt_write(&bytes[offset..observed.end]);
+            self.images
+                .write(&mut self.terminal, &bytes[offset..observed.end]);
             self.handle_semantic_event(observed.event);
             offset = observed.end;
         }
-        self.terminal.vt_write(&bytes[offset..]);
+        self.images.write(&mut self.terminal, &bytes[offset..]);
         self.semantic_revision = self.semantic_revision.wrapping_add(1);
     }
 
@@ -995,7 +1047,23 @@ impl GhosttyEngine {
             .ok()?
             .format_alloc(None)
             .ok()?;
-        Some(String::from_utf8_lossy(bytes.as_ref()).into_owned())
+        let text = String::from_utf8_lossy(bytes.as_ref());
+        if !text.contains(IMAGE_PLACEHOLDER) {
+            return Some(text.into_owned());
+        }
+        // A virtual image cell carries a private scalar plus combining marks.
+        // Preserve the text around it without storing those marks in ShittyUI.
+        Some(
+            text.graphemes(true)
+                .map(|g| {
+                    if g.starts_with(IMAGE_PLACEHOLDER) {
+                        " "
+                    } else {
+                        g
+                    }
+                })
+                .collect(),
+        )
     }
 
     pub fn scroll_viewport(&mut self, scroll: ViewportScroll) -> Result<bool, Error> {
@@ -1016,6 +1084,7 @@ impl GhosttyEngine {
     ) -> Result<(), Error> {
         self.terminal
             .resize(cols, rows, cell_width_px, cell_height_px)?;
+        self.renderer.borrow_mut().graphics.cell_size = (cell_width_px, cell_height_px);
         self.size.set(SizeReportSize {
             rows,
             columns: cols,
@@ -1173,6 +1242,7 @@ impl GhosttyEngine {
             }
         };
         renderer.completed_since_pull = false;
+        renderer.graphics.publish();
         self.sequence = self.sequence.wrapping_add(1);
         output.sequence = self.sequence;
         Ok(output)
@@ -1241,7 +1311,10 @@ impl FrameRenderer {
             while let Some(cell) = cell_iteration.next() {
                 let raw_cell = cell.raw_cell()?;
                 let style = cell.style()?;
-                let grapheme = cell.graphemes()?;
+                let mut grapheme = cell.graphemes()?;
+                if grapheme.first() == Some(&IMAGE_PLACEHOLDER) {
+                    grapheme.clear();
+                }
                 let flags = map_style(&style) | map_width(raw_cell.wide()?);
                 let fg = cell.fg_color()?.map_or(DEFAULT_COLOR, pack_color);
                 let bg = cell.bg_color()?.map_or(DEFAULT_COLOR, pack_color);
@@ -1268,6 +1341,7 @@ impl FrameRenderer {
             row.set_dirty(false)?;
             row_index += 1;
         }
+        self.graphics.capture(terminal, &render, &mut output)?;
         render.set_dirty(Dirty::Clean)?;
         Ok(output)
     }

@@ -1,14 +1,14 @@
 //! Versioned binary frames exchanged between the terminal actor and the canvas.
 //!
-//! All integers are little-endian. Version 1 uses a 96-byte header, one
-//! 16-byte record per visible cell, one 4-byte metadata word per row, and a
-//! sparse trailing grapheme section. Frames are self-contained; row damage is
-//! a rendering hint rather than a prerequisite for decoding a later frame.
+//! Little-endian v2 keeps the 96-byte header, cells, row metadata and sparse
+//! grapheme section. Words 21–23 hold placement count and device cell size.
+//! A complete placement list follows the graphemes. Pixel data is fetched
+//! separately by session, image ID and opaque generation.
 
 /// Snapshot magic: the bytes `s`, `h`, `i`, `t` read little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"shit");
 /// Current snapshot format version.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Header size in bytes.
 pub const HEADER_LEN: usize = 24 * std::mem::size_of::<u32>();
 /// Cell size in bytes.
@@ -19,6 +19,9 @@ pub const ROW_LEN: usize = 4;
 pub const DEFAULT_COLOR: u32 = u32::MAX;
 /// Defensive dimension cap.
 pub const MAX_DIM: u16 = 1024;
+const IMAGE_LEN: usize = 18 * 4;
+pub const MAX_PLACEMENTS: usize = 512;
+pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 
 // Cell flag bits. Mirrored in `src/terminal/snapshot.ts`.
 pub const FLAG_BOLD: u16 = 1 << 0;
@@ -105,6 +108,67 @@ pub struct GraphemeExtra {
     pub codepoints: Vec<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImagePlacement {
+    pub id: u32,
+    pub generation: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Below cell backgrounds, below text, or above text, in paint order.
+    pub layer: u32,
+    pub z: i32,
+    pub col: i32,
+    pub row: i32,
+    pub offset_x: u32,
+    pub offset_y: u32,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub source_x: u32,
+    pub source_y: u32,
+    pub source_width: u32,
+    pub source_height: u32,
+    pub placement_id: u32,
+}
+
+impl ImagePlacement {
+    pub(super) fn valid(&self) -> bool {
+        self.id != 0
+            && self.layer <= 2
+            && (1..=4096).contains(&self.width)
+            && (1..=4096).contains(&self.height)
+            && self.width * self.height * 4 <= MAX_IMAGE_BYTES as u32
+            && (1..=65536).contains(&self.pixel_width)
+            && (1..=65536).contains(&self.pixel_height)
+            && self.source_width > 0
+            && self.source_height > 0
+            && self.source_x.saturating_add(self.source_width) <= self.width
+            && self.source_y.saturating_add(self.source_height) <= self.height
+    }
+
+    fn words(self) -> [u32; 18] {
+        [
+            self.id,
+            self.generation as u32,
+            (self.generation >> 32) as u32,
+            self.width,
+            self.height,
+            self.layer,
+            self.z as u32,
+            self.col as u32,
+            self.row as u32,
+            self.offset_x,
+            self.offset_y,
+            self.pixel_width,
+            self.pixel_height,
+            self.source_x,
+            self.source_y,
+            self.source_width,
+            self.source_height,
+            self.placement_id,
+        ]
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub sequence: u64,
@@ -125,6 +189,9 @@ pub struct Snapshot {
     pub cells: Vec<Cell>,
     pub row_meta: Vec<RowMeta>,
     pub grapheme_extras: Vec<GraphemeExtra>,
+    pub cell_width: u32,
+    pub cell_height: u32,
+    pub images: Vec<ImagePlacement>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +251,9 @@ impl Snapshot {
             cells: vec![Cell::BLANK; usize::from(cols) * usize::from(rows)],
             row_meta: vec![RowMeta { flags: ROW_DIRTY }; usize::from(rows)],
             grapheme_extras: Vec::new(),
+            cell_width: 0,
+            cell_height: 0,
+            images: Vec::new(),
         }
     }
 
@@ -281,7 +351,8 @@ impl Snapshot {
             .iter()
             .map(|extra| 8 + extra.codepoints.len() * 4)
             .sum::<usize>();
-        let mut output = Vec::with_capacity(extras_offset + extras_len);
+        let mut output =
+            Vec::with_capacity(extras_offset + extras_len + self.images.len() * IMAGE_LEN);
         let mut frame_flags = 0;
         frame_flags |= u32::from(self.cursor_visible) * FRAME_CURSOR_VISIBLE;
         frame_flags |= u32::from(self.alt_screen) * FRAME_ALT_SCREEN;
@@ -309,9 +380,9 @@ impl Snapshot {
             CELL_LEN as u32,
             ROW_LEN as u32,
             self.scroll_total,
-            0,
-            0,
-            0,
+            self.images.len() as u32,
+            self.cell_width,
+            self.cell_height,
         ];
         for word in header {
             output.extend_from_slice(&word.to_le_bytes());
@@ -332,6 +403,11 @@ impl Snapshot {
             output.extend_from_slice(&(extra.codepoints.len() as u32).to_le_bytes());
             for codepoint in &extra.codepoints {
                 output.extend_from_slice(&codepoint.to_le_bytes());
+            }
+        }
+        for image in &self.images {
+            for word in image.words() {
+                output.extend_from_slice(&word.to_le_bytes());
             }
         }
         output
@@ -362,8 +438,8 @@ impl Snapshot {
         if read_u32(8) as usize != HEADER_LEN {
             return Err(DecodeError::InvalidLayout("unexpected header length"));
         }
-        let cols = read_u32(20) as u16;
-        let rows = read_u32(24) as u16;
+        let cols = u16::try_from(read_u32(20)).unwrap_or(0);
+        let rows = u16::try_from(read_u32(24)).unwrap_or(0);
         if cols == 0 || rows == 0 || cols > MAX_DIM || rows > MAX_DIM {
             return Err(DecodeError::BadDimensions { cols, rows });
         }
@@ -383,8 +459,19 @@ impl Snapshot {
         {
             return Err(DecodeError::InvalidLayout("non-contiguous sections"));
         }
-        let expected = extras_offset
+        let image_count = read_u32(84) as usize;
+        let cell_width = read_u32(88);
+        let cell_height = read_u32(92);
+        if image_count > MAX_PLACEMENTS
+            || (image_count > 0 && (cell_width == 0 || cell_height == 0))
+        {
+            return Err(DecodeError::InvalidLayout("invalid image header"));
+        }
+        let images_offset = extras_offset
             .checked_add(extras_len)
+            .ok_or(DecodeError::InvalidLayout("frame length overflow"))?;
+        let expected = images_offset
+            .checked_add(image_count * IMAGE_LEN)
             .ok_or(DecodeError::InvalidLayout("frame length overflow"))?;
         if bytes.len() != expected {
             return Err(DecodeError::Truncated {
@@ -414,16 +501,19 @@ impl Snapshot {
             return Err(DecodeError::InvalidLayout("missing grapheme record count"));
         }
         let record_count = read_word(bytes, extras_offset)? as usize;
+        if record_count > cell_count {
+            return Err(DecodeError::InvalidLayout("too many grapheme records"));
+        }
         let mut grapheme_extras = Vec::with_capacity(record_count);
         let mut offset = extras_offset + 4;
         for _ in 0..record_count {
-            if offset + 8 > bytes.len() {
+            if offset + 8 > images_offset {
                 return Err(DecodeError::InvalidLayout("truncated grapheme record"));
             }
             let cell_index = read_word(bytes, offset)?;
             let count = read_word(bytes, offset + 4)? as usize;
             offset += 8;
-            if cell_index as usize >= cell_count || offset + count * 4 > bytes.len() {
+            if cell_index as usize >= cell_count || count > (images_offset - offset) / 4 {
                 return Err(DecodeError::InvalidLayout("invalid grapheme record"));
             }
             let mut codepoints = Vec::with_capacity(count);
@@ -436,8 +526,35 @@ impl Snapshot {
                 codepoints,
             });
         }
-        if offset != bytes.len() {
+        if offset != images_offset {
             return Err(DecodeError::InvalidLayout("trailing grapheme data"));
+        }
+        let mut images = Vec::with_capacity(image_count);
+        for start in (images_offset..expected).step_by(IMAGE_LEN) {
+            let word = |n: usize| read_u32(start + n * 4);
+            let image = ImagePlacement {
+                id: word(0),
+                generation: u64::from(word(1)) | (u64::from(word(2)) << 32),
+                width: word(3),
+                height: word(4),
+                layer: word(5),
+                z: word(6) as i32,
+                col: word(7) as i32,
+                row: word(8) as i32,
+                offset_x: word(9),
+                offset_y: word(10),
+                pixel_width: word(11),
+                pixel_height: word(12),
+                source_x: word(13),
+                source_y: word(14),
+                source_width: word(15),
+                source_height: word(16),
+                placement_id: word(17),
+            };
+            if !image.valid() {
+                return Err(DecodeError::InvalidLayout("invalid image placement"));
+            }
+            images.push(image);
         }
         let frame_flags = read_u32(36);
         Ok(Self {
@@ -458,6 +575,9 @@ impl Snapshot {
             cells,
             row_meta,
             grapheme_extras,
+            cell_width,
+            cell_height,
+            images,
         })
     }
 }
@@ -476,8 +596,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn snapshot_format_is_version_one() {
-        assert_eq!(VERSION, 1);
+    fn snapshot_format_is_version_two() {
+        assert_eq!(VERSION, 2);
     }
 
     #[test]

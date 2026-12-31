@@ -34,9 +34,11 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    snapshots and renders reflowable lines, live primary-screen HTML VT surfaces
    or the rigid Canvas grid; it never parses escape bytes or talks directly to
    the network.
-2. **Use pinned `libghostty-vt` for the MVP.** Ghostty receives remote bytes
-   unchanged and produces render state, PTY replies, title/cwd/bell effects
-   and mode-aware key/paste encodings. Kitty graphics remain disabled.
+2. **Keep the pinned Ghostty library as VT authority.** Ghostty produces
+   render state, PTY replies, title/cwd/bell effects and mode-aware input
+   encodings. Kitty graphics require a renderer that can fetch image data.
+   The engine starts with storage disabled so an unsupported client never
+   answers a graphics probe with a false success.
 3. **Own each Ghostty terminal on one dedicated actor thread.** Ghostty
    handles are deliberately `!Send + !Sync`. Bounded channels serialize feed,
    frame, key, text, paste, resize and shutdown messages. The Tokio SSH task
@@ -47,19 +49,31 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    Unknown and changed host keys block until the user explicitly accepts or
    rejects them; accepted fingerprints are persisted with restrictive file
    permissions. Changed keys are never accepted silently.
-5. **Feed every host byte unchanged to Ghostty.** A bounded, chunk-safe OSC
+5. **Preserve VT ordering at the Rust boundary.** A bounded, chunk-safe OSC
    133 observer reports marker terminator offsets so the actor can apply shell
-   lifecycle events between exact Ghostty writes; it never removes or rewrites
-   bytes. Ghostty remains the sole VT authority and its callbacks surface
+   lifecycle events between Ghostty writes. It leaves the host bytes intact.
+   Ghostty remains the sole VT authority and its callbacks surface
    terminal effects. The observer honors only markers tagged with the session's
    `;shitty=<token>` field, so OSC 133 zones emitted by applications cannot
    mutate shell lifecycle state. OSC 52 clipboard writes are denied by default
-   and size bounded.
-6. **Use snapshot format v1 as the Rust/TypeScript contract.** It represents
+   and size bounded. For Kitty images, Ghostty reports the APC start to Rust.
+   Rust bounds each wire body to 64 KiB, joins direct uploads per screen,
+   checks zlib expansion and PNG dimensions before decoding, and submits
+   complete commands to Ghostty. SSH cannot request local file, temporary
+   file or shared-memory transfers. The native budgets cap each image at
+   4096 pixels per edge and 16 MiB of RGBA (8 MiB on mobile), with 32 MiB
+   of pixel storage per screen (12 MiB on mobile). A separate ceiling of
+   1024 images and extra frames and 512 placements per screen protects
+   against floods of tiny objects. Exhausting metadata clears image storage
+   while keeping the terminal and scrollback usable.
+6. **Use snapshot format v2 as the Rust/TypeScript contract.** It represents
    grapheme extras, wide/spacer cells, resolved colors and decorations,
    cursor shape, alternate-screen and input modes, wrap semantics, row damage
-   and frame sequence. Frames are self-contained and carry dirty-row hints;
-   delta-only recovery is deferred.
+   and frame sequence. Every frame includes the complete visible grid and
+   placement list. The header records the placement count and device cell
+   dimensions. A placement gives the image ID, opaque 64-bit generation,
+   asset size, crop, viewport geometry, layer and z-order. Pixel data stays
+   separate so ordinary frame pulls never retransmit unchanged images.
 7. **Use genuinely binary Tauri IPC.** Frame-ready events contain no cell
    payload. React pulls the latest frame through `tauri::ipc::Response` at
    most once per animation frame. Actor-side latest-state-wins coalescing

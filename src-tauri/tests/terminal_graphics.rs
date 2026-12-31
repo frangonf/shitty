@@ -1,0 +1,318 @@
+use shitty_lib::engine::ghostty::{EngineEffect, GhosttyEngine, ViewportScroll};
+use shitty_lib::engine::snapshot::Snapshot;
+
+const PIXEL_QUERY: &[u8] = b"\x1b7\x1b_Gi=4207,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[c";
+const TGK_QUERY: &[u8] = b"\x1b_Ga=q,i=1,s=1,v=1;AAAA/w==\x1b\\";
+const RED: &[u8] = b"\x1b_Ga=T,i=7,p=4,f=24,s=1,v=1,c=2,r=1,C=1,q=2;/wAA\x1b\\";
+const BLUE: &[u8] = b"\x1b_Ga=T,i=7,p=4,f=32,s=1,v=1,c=2,r=1,C=1,q=2;AAD//w==\x1b\\";
+
+fn enabled() -> GhosttyEngine {
+    let mut engine = GhosttyEngine::new(8, 3, 1_000_000).unwrap();
+    engine.resize(3, 8, 8, 16).unwrap();
+    engine.set_graphics(true).unwrap();
+    engine
+}
+
+fn replies(engine: &GhosttyEngine) -> Vec<u8> {
+    let mut replies = Vec::new();
+    for effect in engine.take_effects() {
+        if let EngineEffect::PtyWrite(bytes) = effect {
+            replies.extend(bytes);
+        }
+    }
+    replies
+}
+
+#[test]
+fn a_client_without_image_support_does_not_advertise_it() {
+    let mut engine = GhosttyEngine::new(80, 24, 10_000).unwrap();
+    engine.feed(PIXEL_QUERY);
+    let reply = replies(&engine);
+    assert!(
+        reply.starts_with(b"\x1b[?"),
+        "unexpected response: {reply:?}"
+    );
+    assert!(reply.ends_with(b"c"));
+}
+
+#[test]
+fn direct_probes_reply_in_order_and_disabling_revokes_assets() {
+    let mut engine = enabled();
+    for byte in PIXEL_QUERY.iter().chain(TGK_QUERY) {
+        engine.feed(&[*byte]);
+    }
+    let reply = replies(&engine);
+    assert!(reply.starts_with(b"\x1b_Gi=4207;OK\x1b\\\x1b[?"));
+    assert!(reply.ends_with(b"c\x1b_Gi=1;OK\x1b\\"));
+    engine.feed(RED);
+    let generation = engine.snapshot().unwrap().images[0].generation;
+    engine.set_graphics(false).unwrap();
+    assert!(engine.image(7, generation).is_none());
+    engine.feed(TGK_QUERY);
+    engine.feed(BLUE);
+    assert!(replies(&engine).is_empty());
+    engine.set_graphics(true).unwrap();
+    assert!(engine.snapshot().unwrap().images.is_empty());
+}
+
+#[test]
+fn snapshots_carry_identity_and_geometry_without_repeating_rgba() {
+    let mut engine = enabled();
+    engine.feed(b"\x1b[2;3H");
+    engine.feed(RED);
+    let mut red = engine.snapshot().unwrap();
+    assert_eq!(red, Snapshot::decode(&red.encode()).unwrap());
+    let place = red.images[0];
+    assert_eq!((place.id, place.placement_id), (7, 4));
+    assert_eq!((place.col, place.row), (2, 1));
+    assert_eq!((red.cell_width, red.cell_height), (8, 16));
+    assert_eq!((place.pixel_width, place.pixel_height), (16, 16));
+    assert_eq!((place.width, place.height), (1, 1));
+    assert_eq!(
+        engine.image(7, place.generation).unwrap().as_ref(),
+        [255, 0, 0, 255]
+    );
+    assert_eq!(engine.snapshot().unwrap().images, red.images);
+    engine.feed(BLUE);
+    let mut blue = engine.snapshot().unwrap();
+    red.sequence = 0;
+    blue.sequence = 0;
+    assert_ne!(red.encode(), blue.encode());
+    assert_ne!(blue.images[0].generation, place.generation);
+    assert!(engine.image(7, place.generation).is_none());
+    assert_eq!(
+        engine.image(7, blue.images[0].generation).unwrap().as_ref(),
+        [0, 0, 255, 255]
+    );
+    engine.feed(b"\x1b_Ga=d,d=I,i=7,q=2\x1b\\");
+    assert!(engine.snapshot().unwrap().images.is_empty());
+    assert!(engine.image(7, blue.images[0].generation).is_none());
+}
+
+#[test]
+fn alternate_screen_and_history_resolve_the_visible_placement() {
+    let mut engine = enabled();
+    engine.feed(RED);
+    let primary = engine.snapshot().unwrap().images;
+    assert_eq!(primary.len(), 1);
+    engine.feed(b"\x1b[?1049h");
+    assert!(engine.snapshot().unwrap().images.is_empty());
+    engine.feed(BLUE);
+    assert_ne!(engine.snapshot().unwrap().images, primary);
+    engine.feed(b"\x1b[?1049l");
+    assert_eq!(engine.snapshot().unwrap().images, primary);
+    engine.feed(b"\r\n\r\n\r\n");
+    assert!(engine.snapshot().unwrap().images.is_empty());
+    assert!(engine.scroll_viewport(ViewportScroll::Delta(-1)).unwrap());
+    assert_eq!(engine.snapshot().unwrap().images, primary);
+    engine.scroll_viewport(ViewportScroll::Bottom).unwrap();
+    assert!(engine.snapshot().unwrap().images.is_empty());
+}
+
+#[test]
+fn synchronized_snapshot_keeps_its_own_pixels() {
+    let mut engine = enabled();
+    engine.feed(b"\x1b[?2026h");
+    engine.feed(RED);
+    engine.feed(b"\x1b[?2026l\x1b[?2026h");
+    engine.feed(BLUE);
+    let generation = engine.snapshot().unwrap().images[0].generation;
+    assert_eq!(
+        engine.image(7, generation).unwrap().as_ref(),
+        [255, 0, 0, 255]
+    );
+    engine.feed(b"\x1b[?2026l");
+    let generation = engine.snapshot().unwrap().images[0].generation;
+    assert_eq!(
+        engine.image(7, generation).unwrap().as_ref(),
+        [0, 0, 255, 255]
+    );
+}
+
+#[test]
+fn decodes_split_png_zlib_and_chunked_direct_payloads() {
+    for (bytes, expected) in [
+        (
+            "a=T,i=7,f=100;iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAMAAAAoyzS7AAAAA1BMVEUAAACnej3aAAAACklEQVR42mNgAAAAAgAB5Sfe/AAAAABJRU5ErkJggg==",
+            [0, 0, 0, 255],
+        ),
+        (
+            "a=T,i=7,f=32,s=1,v=1,t=d,o=z;eJz7z8DwHwAE/wH/",
+            [255, 0, 0, 255],
+        ),
+        (
+            "a=T,i=7,f=32,s=1,v=1,m=1,t=d;/wAA\x1b\\\x1b_Gm=0;/w==",
+            [255, 0, 0, 255],
+        ),
+    ] {
+        let mut engine = enabled();
+        for split in format!("\x1b_G{bytes}\x1b\\").as_bytes().chunks(3) {
+            engine.feed(split);
+        }
+        let frame = engine.snapshot().unwrap();
+        assert_eq!(frame.images.len(), 1);
+        assert_eq!(
+            engine
+                .image(7, frame.images[0].generation)
+                .unwrap()
+                .as_ref(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn placeholder_cells_use_ghostty_virtual_placement_geometry() {
+    let mut engine = enabled();
+    engine.feed(b"\x1b_Ga=T,t=d,f=24,i=1,p=1,s=1,v=2,U=1,c=2,r=1,q=2;////////\x1b\\");
+    engine.feed("\x1b[2;4H\x1b[38;5;1;58;5;1m\u{10EEEE}\u{10EEEE}".as_bytes());
+    let frame = engine.snapshot().unwrap();
+    assert_eq!(frame.images.len(), 1);
+    let placement = frame.images[0];
+    assert_eq!((placement.row, placement.col, placement.z), (1, 3, -1));
+    assert_eq!(placement.layer, 1);
+    assert_eq!(placement.pixel_width, 8);
+    assert!(frame.grapheme_at(11).unwrap().is_empty());
+}
+
+#[test]
+fn primary_command_history_keeps_text_without_image_data_or_placeholder_marks() {
+    let mut engine = GhosttyEngine::new(40, 8, 10_000).unwrap();
+    engine.resize(8, 40, 8, 16).unwrap();
+    engine.set_graphics(true).unwrap();
+    engine.feed(b"\x1b]133;A\x07$ \x1b]133;B\x07show\x1b]133;C\x07\r\n");
+    engine.feed(b"\x1b_Ga=T,t=d,f=24,i=1,p=1,s=1,v=1,U=1,c=1,r=1,q=2;////\x1b\\");
+    engine.feed(
+        "before\x1b[38;5;1;58;5;1m\u{10EEEE}\u{305}\u{305}\x1b[0mafter\r\n\x1b]133;D;0\x07"
+            .as_bytes(),
+    );
+    let blocks = engine.completed_blocks();
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].command, "show");
+    assert_eq!(blocks[0].output, ["before after"]);
+    assert_eq!(blocks[0].exit_status, Some(0));
+}
+
+#[test]
+fn frame_edits_and_composition_invalidate_visible_pixels() {
+    let mut engine = enabled();
+    engine.feed(b"\x1b_Ga=T,f=32,i=7,s=1,v=2,p=1,C=1,q=2;AAAAAAAAAAA=\x1b\\");
+    let first = engine.snapshot().unwrap().images[0].generation;
+    engine.feed(b"\x1b_Ga=f,f=32,i=7,r=1,X=1,x=0,y=0,s=1,v=1,o=z,t=d,q=2,m=1;eJz7z8Dw\x1b\\\x1b_Gm=0;HwAE/wH/\x1b\\");
+    let edited = engine.snapshot().unwrap().images[0].generation;
+    assert_ne!(first, edited);
+    assert_eq!(
+        engine.image(7, edited).unwrap().as_ref(),
+        [255, 0, 0, 255, 0, 0, 0, 0]
+    );
+    engine.feed(b"\x1b_Ga=f,f=32,i=7,s=1,v=1,q=2;AAD//w==\x1b\\");
+    engine.feed(b"\x1b_Ga=c,i=7,r=2,c=1,w=1,h=1,y=1,C=1,q=2\x1b\\");
+    let composed = engine.snapshot().unwrap().images[0].generation;
+    assert_ne!(edited, composed);
+    assert_eq!(
+        engine.image(7, composed).unwrap().as_ref(),
+        [255, 0, 0, 255, 0, 0, 255, 255]
+    );
+}
+
+#[test]
+fn oversized_and_non_direct_uploads_cannot_gain_capabilities_or_swallow_text() {
+    let mut engine = enabled();
+    for medium in ["f", "t", "s"] {
+        engine.feed(format!("\x1b_Ga=q,i=9,t={medium},s=1,v=1;AAAA/w==\x1b\\").as_bytes());
+        assert!(!replies(&engine).windows(3).any(|word| word == b";OK"));
+    }
+    engine.feed(b"\x1b_Ga=T,i=9,f=32,s=5000,v=1,o=z;AAAA\x1b\\");
+    engine.feed(b"\x1b_Ga=T,i=9,f=32,s=1,v=1;");
+    engine.feed(&[b'A'; 65537]);
+    engine.feed(b"\x1b\\ok\x1b[6n");
+    let frame = engine.snapshot().unwrap();
+    assert!(frame.images.is_empty());
+    assert_eq!(frame.grapheme_at(0).unwrap(), vec!['o']);
+    assert!(replies(&engine).ends_with(b"\x1b[1;3R"));
+    engine.feed(BLUE);
+    assert_eq!(engine.snapshot().unwrap().images.len(), 1);
+}
+
+#[test]
+fn reply_flood_is_bounded_and_preserves_unrelated_queries() {
+    let mut engine = enabled();
+    engine.feed(&TGK_QUERY.repeat(2_000));
+    engine.feed(b"\x1b[6n");
+    let response = replies(&engine);
+    assert!(response.len() < 8192);
+    assert!(response.ends_with(b"\x1b[1;1R"));
+    engine.feed(TGK_QUERY);
+    assert_eq!(replies(&engine), b"\x1b_Gi=1;OK\x1b\\");
+}
+
+#[test]
+fn disabled_remains_disabled_after_screen_switch_reset_and_interrupted_upload() {
+    let mut engine = enabled();
+    engine.feed(b"\x1b_Ga=T,i=7,f=32,s=1,v=1,m=1;/wAA\x1b\\");
+    engine.set_graphics(false).unwrap();
+    for prefix in [b"\x1b[?1049h".as_slice(), b"\x1bc", b"\x1b[?1049l"] {
+        engine.feed(prefix);
+        engine.feed(TGK_QUERY);
+        engine.feed(RED);
+        assert!(replies(&engine).is_empty());
+        assert!(engine.snapshot().unwrap().images.is_empty());
+    }
+    engine.set_graphics(true).unwrap();
+    engine.feed(b"\x1b_Gm=0;/w==\x1b\\");
+    assert!(engine.snapshot().unwrap().images.is_empty());
+}
+
+#[test]
+fn malformed_metadata_and_oversized_dimensions_cannot_continue() {
+    let mut engine = enabled();
+    // Ghostty accepts up to 10000px per edge. The native renderer caps at 4096.
+    let data = "AAAA".repeat(4097);
+    engine.feed(format!("\x1b_Ga=T,i=7,f=24,s=4097,v=1;{data}\x1b\\").as_bytes());
+    assert!(!replies(&engine).windows(3).any(|word| word == b";OK"));
+    engine.feed(b"\x1b_Ga=T,i=7,f=32,s=1,v=1,m=1;/wAA\x1b\\");
+    engine.feed(b"\x1b_Gm=0,m=1;/w==\x1b\\\x1b_Gm=0;/w==\x1b\\");
+    assert!(engine.snapshot().unwrap().images.is_empty());
+}
+
+#[test]
+fn large_valid_uploads_cross_wire_boundaries_without_bloating_frames() {
+    let mut engine = enabled();
+    let pixels = 256 * 128;
+    for (i, chunk) in "AAAA".repeat(pixels).as_bytes().chunks(4096).enumerate() {
+        let fields = if i == 0 {
+            "a=T,i=7,f=24,s=256,v=128,C=1,q=2,"
+        } else {
+            ""
+        };
+        let more = u8::from((i + 1) * 4096 < pixels * 4);
+        engine.feed(format!("\x1b_G{fields}m={more};").as_bytes());
+        engine.feed(chunk);
+        engine.feed(b"\x1b\\");
+    }
+    let frame = engine.snapshot().unwrap();
+    assert_eq!(frame.images.len(), 1);
+    assert_eq!(
+        engine.image(7, frame.images[0].generation).unwrap().len(),
+        pixels * 4
+    );
+    assert!(frame.encode().len() < 1024);
+}
+
+#[test]
+fn tiny_images_are_also_bounded_and_eviction_recovers() {
+    let mut engine = enabled();
+    for id in 1..=1030 {
+        engine.feed(format!("\x1b_Ga=t,f=24,i={id},s=1,v=1,q=2;AAAA\x1b\\").as_bytes());
+    }
+    engine.feed(b"\x1b_Ga=p,i=1,C=1,q=2\x1b\\");
+    assert!(engine.snapshot().unwrap().images.is_empty());
+    engine.feed(RED);
+    assert_eq!(engine.snapshot().unwrap().images.len(), 1);
+    for _ in 0..520 {
+        engine.feed(b"\x1b_Ga=p,i=7,C=1,q=2\x1b\\");
+    }
+    assert!(engine.snapshot().unwrap().images.len() < 512);
+    engine.feed(BLUE);
+    assert_eq!(engine.snapshot().unwrap().images.len(), 1);
+}
