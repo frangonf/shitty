@@ -9,6 +9,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::engine::actor::{TerminalActor, TerminalEvent};
 use crate::engine::snapshot::MAX_DIM;
+use crate::session::{Grid, cancellation, display_error, forward_event, send_event, send_status};
+pub use crate::session::{SessionError, SessionEvent, SessionStatus};
 use crate::ssh::forwarding::Forwards;
 use crate::ssh::known_hosts::HostKeyBroker;
 
@@ -26,7 +28,6 @@ const MAX_HOST_BYTES: usize = 1024;
 const MAX_USERNAME_BYTES: usize = 256;
 const MAX_PASSWORD_BYTES: usize = 64 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 1024 * 1024;
-const MAX_CELL_PIXELS: u32 = 16 * 1024;
 
 // Only explicit preview builds may probe or replace the remote login shell.
 fn preview_enabled(value: Option<&str>) -> bool {
@@ -113,16 +114,13 @@ impl ConnectOptions {
         if self.port == 0 {
             return Err(SessionError::new("port must be nonzero"));
         }
-        if self.cols == 0 || self.rows == 0 || self.cell_width == 0 || self.cell_height == 0 {
-            return Err(SessionError::new("terminal dimensions must be nonzero"));
+        Grid {
+            cols: self.cols,
+            rows: self.rows,
+            cell_width: self.cell_width,
+            cell_height: self.cell_height,
         }
-        if self.cols > MAX_DIM
-            || self.rows > MAX_DIM
-            || self.cell_width > MAX_CELL_PIXELS
-            || self.cell_height > MAX_CELL_PIXELS
-        {
-            return Err(SessionError::new("terminal dimensions are too large"));
-        }
+        .validate()?;
         match &self.authentication {
             Authentication::SavedKey { key_id, passphrase } => {
                 crate::key_store::validate_id(key_id).map_err(SessionError::new)?;
@@ -157,74 +155,6 @@ impl ConnectOptions {
         }
     }
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SessionStatus {
-    Connecting,
-    Authenticating,
-    Connected,
-    Disconnected,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum SessionEvent {
-    Status {
-        status: SessionStatus,
-    },
-    MoshRoaming {
-        waiting: bool,
-    },
-    FrameReady,
-    UiRevision,
-    ShittyUiAvailable {
-        available: bool,
-    },
-    HostKeyPrompt {
-        host: String,
-        port: u16,
-        algorithm: String,
-        fingerprint: String,
-        previous_fingerprint: Option<String>,
-    },
-    Bell,
-    Title {
-        title: String,
-    },
-    WorkingDirectory {
-        path: String,
-    },
-    ClipboardDenied,
-    LongCommandFinished,
-    ExitStatus {
-        status: u32,
-    },
-    Error {
-        message: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionError(String);
-
-impl SessionError {
-    fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
-    }
-}
-
-impl std::fmt::Display for SessionError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for SessionError {}
 
 pub(crate) struct ClientHandler {
     forwards: std::sync::Weak<Forwards>,
@@ -302,44 +232,7 @@ pub(crate) struct Launch {
     pub connected: Arc<std::sync::OnceLock<ConnectedHost>>,
 }
 
-pub(crate) async fn run_session(
-    mut options: ConnectOptions,
-    mut terminal: TerminalActor,
-    broker: HostKeyBroker,
-    events: mpsc::Sender<SessionEvent>,
-    mut cancel: watch::Receiver<bool>,
-    launch: Launch,
-) -> Result<(), SessionError> {
-    let connected = launch.connected.clone();
-    let result = run_connected(
-        &mut options,
-        &mut terminal,
-        broker,
-        &events,
-        &mut cancel,
-        launch,
-    )
-    .await;
-    if let Some(host) = connected.get() {
-        host.forwards.shutdown().await;
-    }
-    if let Err(error) = &result {
-        let _ = events
-            .send(SessionEvent::Error {
-                message: error.to_string(),
-            })
-            .await;
-    }
-    let _ = events
-        .send(SessionEvent::Status {
-            status: SessionStatus::Disconnected,
-        })
-        .await;
-    let _ = terminal.close().await;
-    result
-}
-
-async fn run_connected(
+pub(super) async fn run_session(
     options: &mut ConnectOptions,
     terminal: &mut TerminalActor,
     broker: HostKeyBroker,
@@ -348,7 +241,6 @@ async fn run_connected(
     launch: Launch,
 ) -> Result<(), SessionError> {
     options.validate()?;
-    send_status(events, SessionStatus::Connecting).await?;
     let config = client::Config {
         keepalive_interval: Some(Duration::from_secs(30)),
         keepalive_max: 3,
@@ -592,59 +484,6 @@ async fn run_connected(
         .disconnect(Disconnect::ByApplication, "", "English")
         .await;
     Ok(())
-}
-
-async fn forward_event(
-    events: &mpsc::Sender<SessionEvent>,
-    event: TerminalEvent,
-) -> Result<(), SessionError> {
-    match event {
-        TerminalEvent::FrameReady => send_event(events, SessionEvent::FrameReady).await?,
-        TerminalEvent::ShittyUiRevision => send_event(events, SessionEvent::UiRevision).await?,
-        TerminalEvent::Bell => send_event(events, SessionEvent::Bell).await?,
-        TerminalEvent::Title(title) => send_event(events, SessionEvent::Title { title }).await?,
-        TerminalEvent::WorkingDirectory(path) => {
-            send_event(events, SessionEvent::WorkingDirectory { path }).await?;
-        }
-        TerminalEvent::LongCommandFinished => {
-            send_event(events, SessionEvent::LongCommandFinished).await?;
-        }
-        TerminalEvent::ClipboardDenied => {
-            send_event(events, SessionEvent::ClipboardDenied).await?;
-        }
-        TerminalEvent::TransportWrite(_) | TerminalEvent::WindowChange { .. } => {
-            unreachable!("transport handles I/O")
-        }
-    }
-    Ok(())
-}
-
-async fn send_status(
-    events: &mpsc::Sender<SessionEvent>,
-    status: SessionStatus,
-) -> Result<(), SessionError> {
-    send_event(events, SessionEvent::Status { status }).await
-}
-
-async fn send_event(
-    events: &mpsc::Sender<SessionEvent>,
-    event: SessionEvent,
-) -> Result<(), SessionError> {
-    events
-        .send(event)
-        .await
-        .map_err(|_| SessionError::new("session event receiver closed"))
-}
-
-async fn cancellation(cancel: &mut watch::Receiver<bool>) {
-    if *cancel.borrow() {
-        return;
-    }
-    let _ = cancel.changed().await;
-}
-
-fn display_error(error: impl std::fmt::Display) -> SessionError {
-    SessionError::new(error.to_string())
 }
 
 /// Whether the server accepted a channel request, or None to keep waiting.
