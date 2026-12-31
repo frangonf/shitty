@@ -50,8 +50,11 @@ export function measureGridMetrics(
 ): GridMetrics {
   context.font = `${fontSize}px ${fontFamily}`;
   const measurement = context.measureText("MMMMMMMMMM");
-  const ascent = measurement.actualBoundingBoxAscent || fontSize * 0.8;
-  const descent = measurement.actualBoundingBoxDescent || fontSize * 0.2;
+  // Capital M has no descender or accent. A baseline derived from its ink
+  // lets combining marks paint into the previous (potentially clean) row.
+  const ink = context.measureText("MÉgj");
+  const ascent = ink.actualBoundingBoxAscent || fontSize * 0.8;
+  const descent = ink.actualBoundingBoxDescent || fontSize * 0.2;
   return {
     cellWidth: Math.ceil(measurement.width / 10),
     cellHeight: Math.ceil(Math.max(fontSize * 1.2, ascent + descent + 2)),

@@ -1,9 +1,34 @@
 import { describe, expect, it } from "vitest";
 
-import { deriveRowRuns, fitGrid } from "./gridRenderer";
+import { deriveRowRuns, fitGrid, measureGridMetrics } from "./gridRenderer";
 import { demoSnapshot } from "./snapshot";
 
 describe("grid render model", () => {
+  it("leaves room for accents and descenders without changing the column width", () => {
+    const context = {
+      measureText: (text: string) =>
+        text.includes("É") && text.includes("g")
+          ? {
+              width: 36,
+              actualBoundingBoxAscent: 15,
+              actualBoundingBoxDescent: 4,
+            }
+          : {
+              width: 90,
+              actualBoundingBoxAscent: 11,
+              actualBoundingBoxDescent: 0,
+            },
+    } as CanvasRenderingContext2D;
+    const { baseline, cellWidth, cellHeight } = measureGridMetrics(
+      context,
+      16,
+      "monospace",
+    );
+    expect(cellWidth).toBe(9);
+    expect(baseline - 15).toBeGreaterThanOrEqual(1);
+    expect(cellHeight - baseline - 4).toBeGreaterThanOrEqual(1);
+  });
+
   it("fits whole terminal cells without scaling the canvas", () => {
     expect(
       fitGrid(390, 600, {

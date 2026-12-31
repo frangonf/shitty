@@ -83,6 +83,14 @@ run = "{{ vars.desktop_gui }}pnpm tauri dev"
 description = "Run the React UI in a browser"
 run = "pnpm dev:web"
 
+[tasks."bench:terminal"]
+description = "Benchmark synthetic Ghostty frames and Canvas in Chromium"
+run = """
+set -eo pipefail
+{{ vars.desktop }}cargo run --quiet --locked --manifest-path src-tauri/Cargo.toml --example render_bench |
+  node scripts/bench-terminal.ts
+"""
+
 [tasks."android:sdk"]
 description = "Install the pinned Android SDK components with sdkmanager (idempotent)"
 run = """
