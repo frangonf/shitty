@@ -156,6 +156,12 @@ The [architecture decision](ADR-0001-architecture.md) describes the budgets
 and binary snapshot contract. File, temporary-file and shared-memory transfers
 are disabled. Multiplexer passthrough is outside this compatibility check.
 
+The [loopback test](../src-tauri/tests/ssh_terminal_graphics.rs) runs
+the session manager against an embedded SSH server. It checks ordered
+replies, frame edits, asset revocation, rejected local media and pixel
+resizes. The separate browser replay checks the Canvas layers. These
+fixtures leave physical Android and live server acceptance open.
+
 For the offline check, set `CHROME` to a local Chromium executable if the
 Playwright browser is unavailable. With the Linux development shell ready,
 run the fixed synthetic image stream through Rust and a disposable headless

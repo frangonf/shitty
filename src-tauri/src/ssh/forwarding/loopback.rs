@@ -284,6 +284,7 @@ impl Fixture {
                     status: SessionStatus::Disconnected
                 }
             ) {
+                assert!(self.host().forwards.active.lock().await.is_empty());
                 assert!(self.host().forwards.list().await.is_err());
                 assert!(
                     self.host()
@@ -406,6 +407,21 @@ async fn bounded_rules_and_streams_end_on_transport_loss() {
         assert!(host.start_forward(fixture.request().await).await.is_err());
         let forwards = host.forwards.list().await.unwrap();
         let port = forwards[0].request.listen_port;
+        // Observe our listener owners. Another parallel fixture can acquire a
+        // released ephemeral port before this test gets to bind it again.
+        let listeners: Vec<_> = host
+            .forwards
+            .active
+            .lock()
+            .await
+            .values()
+            .map(|rule| match &rule.listener {
+                Listener::Local { task, .. } => task.abort_handle(),
+                Listener::Remote(_) => panic!("expected a local forward"),
+            })
+            .collect();
+        assert_eq!(listeners.len(), MAX_FORWARDS);
+        assert!(listeners.iter().all(|task| !task.is_finished()));
         let mut clients = Vec::new();
         let mut targets = Vec::new();
         for _ in 0..MAX_CONNECTIONS {
@@ -416,15 +432,9 @@ async fn bounded_rules_and_streams_end_on_transport_loss() {
         assert_eq!(extra.read(&mut [0]).await.unwrap(), 0);
         fixture.transport.abort();
         fixture.disconnected().await;
+        assert!(listeners.iter().all(|task| task.is_finished()));
         for mut client in clients {
             assert_eq!(client.read(&mut [0]).await.unwrap(), 0);
-        }
-        for forward in forwards {
-            assert!(
-                TcpListener::bind((LOCAL, forward.request.listen_port))
-                    .await
-                    .is_ok()
-            );
         }
     })
     .await
