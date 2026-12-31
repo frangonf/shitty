@@ -54,18 +54,25 @@ export function historyMatches(
         return [];
       if (filter === "pinned" && !pinned.has(item.id)) return [];
       const title = item.kind === "command" ? item.command : "Shell output";
-      const line = title.toLowerCase().includes(needle)
-        ? -1
-        : item.output.findIndex((row) => row.toLowerCase().includes(needle));
-      if (line === -1 && !title.toLowerCase().includes(needle)) return [];
+      const inTitle = title.toLowerCase().includes(needle);
+      const matchingLines: { line: number; text: string }[] = [];
+      if (needle) {
+        item.output.forEach((text, line) => {
+          if (text.toLowerCase().includes(needle))
+            matchingLines.push({ line, text });
+        });
+      }
+      if (!inTitle && !matchingLines.length) return [];
+      const line = inTitle ? -1 : matchingLines[0]!.line;
       return [
         {
           id: item.id,
           title,
           line,
+          matchingLines,
           exitStatus: item.kind === "command" ? item.exitStatus : null,
           canStage: item.kind === "command" && !item.commandTruncated,
-          preview: line >= 0 ? item.output[line] : item.output.at(-1),
+          preview: matchingLines[0]?.text ?? item.output.at(-1),
         },
       ];
     })

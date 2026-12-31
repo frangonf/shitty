@@ -145,13 +145,14 @@ function renderFeed(
   return harness;
 }
 
-function rerender(snapshot: ShittyUiSnapshot | null): void {
+function rerender(snapshot: ShittyUiSnapshot | null, presented = true): void {
   const current = harness;
   if (!current) throw new Error("render the feed first");
   act(() => {
     current.root.render(
       <ConversationFeed
         ref={current.feed}
+        presented={presented}
         snapshot={snapshot}
         liveVtFrame={current.liveVtFrame}
         cellWidth={10}
@@ -227,6 +228,16 @@ function buttonByLabel(label: string): HTMLButtonElement {
 function click(button: HTMLElement): void {
   act(() => {
     button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+}
+
+function fill(input: HTMLInputElement, value: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 
@@ -763,6 +774,117 @@ describe("ShittyUI conversation feed", () => {
     expect(container.querySelector("a")).toBeNull();
     click(button("./file"));
     expect(onCopy).toHaveBeenLastCalledWith("./file");
+  });
+
+  it("copies inclusive ranges in logical order and rejects inverted or missing lines", () => {
+    const { container, onCopy } = renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 1,
+          phase: "completed",
+          output: ["first", "界", "", "🚀"],
+        }),
+      ]),
+    );
+    const button = (text: string) =>
+      [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === text,
+      )!;
+    click(buttonByLabel("Result actions"));
+    click(button("Lines & links"));
+    const [from, through] =
+      container.querySelectorAll<HTMLInputElement>("input[type=number]");
+    fill(from!, "2");
+    fill(through!, "4");
+    click(button("Copy lines"));
+    expect(onCopy).toHaveBeenCalledExactlyOnceWith("界\n\n🚀");
+    fill(through!, "1");
+    expect(button("Copy line").disabled).toBe(true);
+    fill(through!, "5");
+    expect(button("Copy lines").disabled).toBe(true);
+    fill(through!, "2.5");
+    expect(button("Copy lines").disabled).toBe(true);
+    fill(through!, "");
+    click(button("Copy line"));
+    expect(onCopy).toHaveBeenLastCalledWith("界");
+    click(button("Wrap lines"));
+    const line = container.querySelector("[data-output-line]")!;
+    expect(line.classList.contains("whitespace-pre")).toBe(true);
+    click(button("Wrap lines"));
+    expect(line.classList.contains("wrap-anywhere")).toBe(true);
+  });
+
+  it("jumps to any matching line, remembers search and expires the pinned shortcut", () => {
+    const { container } = renderFeed(
+      snapshotWith([
+        commandItem({
+          id: 5,
+          phase: "completed",
+          output: Array.from({ length: 44 }, (_, i) => "row " + i),
+        }),
+      ]),
+    );
+    const button = (text: string) =>
+      [...container.querySelectorAll("button")].find(
+        (b) => b.textContent === text,
+      )!;
+    click(button("Search history"));
+    fill(container.querySelector("input[type=search]")!, "ROW");
+    click(buttonByLabel("Pin result"));
+    click(button("44 matching lines"));
+    expect(button("Line 14row 13")).toBeUndefined();
+    click(button("Next"));
+    click(button("Line 14row 13"));
+    expect(
+      container
+        .querySelector('[aria-current="location"]')
+        ?.getAttribute("data-output-line"),
+    ).toBe("13");
+    click(button("Search history"));
+    expect(
+      container.querySelector<HTMLInputElement>("input[type=search]")!.value,
+    ).toBe("ROW");
+    click(button("Close"));
+    click(button("Pinned · 1"));
+    expect(
+      container.querySelector<HTMLInputElement>("input[type=search]")!.value,
+    ).toBe("");
+    expect(button("pinned").getAttribute("aria-pressed")).toBe("true");
+    click(button("Close"));
+    rerender(snapshotWith([commandItem({ id: 6, phase: "completed" })], 2));
+    expect(button("Pinned · 1")).toBeUndefined();
+  });
+
+  it("leaves back and scrolling to the grid, then restores history with unread changes", () => {
+    const item = commandItem({ id: 1, phase: "completed", output: ["kept"] });
+    const { feed, container } = renderFeed(snapshotWith([item]));
+    act(() => feed.current!.openHistory());
+    const next = snapshotWith(
+      [item, commandItem({ id: 2, phase: "running" })],
+      2,
+    );
+    rerender(next, false);
+    expect(
+      container.querySelector("[data-shittyui]")!.hasAttribute("inert"),
+    ).toBe(true);
+    const back = () => {
+      const event = new Event("shitty:back", { cancelable: true });
+      act(() => {
+        window.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    expect(back()).toBe(false);
+    scrollTo(scrollContainer(), 0);
+    rerender(next, true);
+    expect(
+      container.querySelector('[aria-label="Command history"]'),
+    ).not.toBeNull();
+    expect(back()).toBe(true);
+    expect(
+      container.querySelector('[aria-label="Command history"]'),
+    ).toBeNull();
+    expect(buttonByLabel("Jump to latest").textContent).toBe("New output");
   });
 
   it("copies command, output and complete result through the deterministic formatters", () => {

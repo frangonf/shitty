@@ -42,6 +42,8 @@ export type RunningSurface = (
 export interface ShittyUiProps {
   memory?: FeedMemory | undefined;
   snapshot: ShittyUiSnapshot | null;
+  /** Keep reading state while a grid or alternate-screen app owns the display. */
+  presented?: boolean;
   theme?: "inherit" | "dark" | "light";
   externalHistory?: boolean;
   /** Host-owned launchers can stage a draft without sending any shell input. */
@@ -70,6 +72,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
   function ShittyUi(
     {
       snapshot,
+      presented = true,
       memory: sessionMemory,
       theme = "inherit",
       externalHistory,
@@ -89,7 +92,14 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
     const content = useRef<HTMLDivElement | null>(null);
     const [localMemory] = useState(() => new FeedMemory());
     const memory = sessionMemory ?? localMemory;
-    const [historyOpen, setHistoryOpen] = useState<HistoryFilter | null>(null);
+    const [historyOpen, setHistoryOpen] = useState<{
+      filter: HistoryFilter;
+      query: string;
+    } | null>(null);
+    const previousQuery = useRef("");
+    const [located, setLocated] = useState<{ id: number; line: number } | null>(
+      null,
+    );
     const [tools, setTools] = useState<number | null>(null);
     const [pinned, setPinned] = useState(memory.pinned);
     const [following, setFollowing] = useState(memory.mode === "following");
@@ -132,12 +142,12 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
         unread,
         snapshot.items,
       );
-      if (!following && container.current)
+      if (presented && !following && container.current)
         restoreAnchor(container.current, memory.anchor);
-    }, [memory, collapsed, pinned, snapshot, following, unread]);
+    }, [memory, collapsed, pinned, snapshot, following, unread, presented]);
 
     useLayoutEffect(() => {
-      if (tools === null) return;
+      if (!presented || tools === null) return;
       const node = container.current;
       const panel = node?.querySelector<HTMLElement>("[data-result-tools]");
       if (!node || !panel) return;
@@ -154,9 +164,13 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
         if (!followingRef.current)
           memory.position("inspecting", readAnchor(node));
       }
-    }, [tools, memory]);
+    }, [tools, memory, presented]);
 
     useEffect(() => {
+      if (!presented) {
+        if (memory.mode === "selecting") memory.position("inspecting");
+        return;
+      }
       const select = () => {
         const selection = document.getSelection();
         if (
@@ -170,12 +184,12 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       };
       document.addEventListener("selectionchange", select);
       return () => document.removeEventListener("selectionchange", select);
-    }, [memory, setFollowingState]);
+    }, [memory, setFollowingState, presented]);
 
     useEffect(() => {
-      if (!historyOpen) return;
+      if (!presented || !historyOpen) return;
       return subscribeBack?.(() => setHistoryOpen(null));
-    }, [historyOpen, subscribeBack]);
+    }, [historyOpen, subscribeBack, presented]);
 
     const gestureRef = useRef(false);
     const followingBeforeGestureRef = useRef(false);
@@ -217,6 +231,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       setFollowingState(true);
       setUnread(false);
       setTools(null);
+      setLocated(null);
       setHistoryOpen(null);
       scrollToLive();
     }, [scrollToLive, setFollowingState]);
@@ -225,7 +240,10 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       (filter: HistoryFilter = "all") => {
         setTools(null);
         setFollowingState(false);
-        setHistoryOpen(filter);
+        setHistoryOpen({
+          filter,
+          query: filter === "all" ? previousQuery.current : "",
+        });
       },
       [setFollowingState],
     );
@@ -266,18 +284,21 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
 
     // Follow new output while the reader is at the live end of the feed.
     useEffect(() => {
-      if (revision === null || !followingRef.current) return;
+      if (!presented || revision === null || !followingRef.current) return;
       const frame = requestAnimationFrame(() => {
         if (followingRef.current) scrollToLive();
       });
       return () => cancelAnimationFrame(frame);
-    }, [revision, scrollToLive]);
+    }, [revision, scrollToLive, presented]);
 
     // Keep the live composer anchored when Gboard changes the visual viewport
     // or the feed's content grows under it.
     useEffect(() => {
       const node = container.current;
-      if (!node) return;
+      if (!presented || !node) {
+        gestureRef.current = false;
+        return;
+      }
       let frame = 0;
       const observer = new ResizeObserver(() => {
         if (!followingRef.current) {
@@ -298,7 +319,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
         observer.disconnect();
         cancelAnimationFrame(frame);
       };
-    }, [scrollToLive, memory]);
+    }, [scrollToLive, memory, presented]);
 
     // New output while inspecting becomes unread instead of stealing position.
     useEffect(() => {
@@ -406,9 +427,11 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       });
     }
     const showConnecting = revision === null || integration === "pending";
+    const pinCount = items.filter((item) => pinned.has(item.id)).length;
     return (
       <div
         data-shittyui={theme}
+        inert={!presented}
         className="absolute inset-0 flex flex-col text-zinc-100"
       >
         {copyError && (
@@ -421,7 +444,19 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
           items.some(
             (item) => item.kind === "shellOutput" || item.phase === "completed",
           ) && (
-            <div className="flex shrink-0 justify-end border-b border-zinc-800 px-2">
+            <div
+              inert={!!historyOpen}
+              className="flex shrink-0 justify-end border-b border-zinc-800 px-2"
+            >
+              {pinCount > 0 && (
+                <button
+                  type="button"
+                  className="min-h-10 px-2 text-xs text-amber-400"
+                  onClick={() => openHistory("pinned")}
+                >
+                  Pinned · {pinCount}
+                </button>
+              )}
               <button
                 className="min-h-9 px-2 text-xs text-zinc-300"
                 onClick={() => openHistory()}
@@ -432,8 +467,12 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
           )}
         {historyOpen && (
           <History
-            key={historyOpen}
-            initialFilter={historyOpen}
+            key={historyOpen.filter}
+            initialFilter={historyOpen.filter}
+            initialQuery={historyOpen.query}
+            onQueryChange={(query) => {
+              previousQuery.current = query;
+            }}
             onStage={onStageCommand}
             items={items}
             pinned={pinned}
@@ -441,6 +480,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
             onPin={togglePin}
             onOpen={(id, line) => {
               setHistoryOpen(null);
+              setLocated(line < 0 ? null : { id, line });
               setFollowingState(false);
               toggleCollapsed(id, false);
               memory.position("inspecting", {
@@ -454,7 +494,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
         <div
           ref={container}
           inert={!!historyOpen}
-          onScroll={handleScroll}
+          onScroll={presented && !historyOpen ? handleScroll : undefined}
           onPointerDownCapture={beginGesture}
           onPointerUpCapture={endGesture}
           onPointerCancelCapture={endGesture}
@@ -472,6 +512,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
                 <CommandCard
                   key={item.id}
                   item={item}
+                  located={located?.id === item.id ? located.line : null}
                   toolsOpen={tools === item.id}
                   onTools={() => setTools(tools === item.id ? null : item.id)}
                   pinned={pinned.has(item.id)}
@@ -501,6 +542,8 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
                 <ShellOutputCard
                   key={item.id}
                   item={item}
+                  pinned={pinned.has(item.id)}
+                  located={located?.id === item.id ? located.line : null}
                   collapsed={isCollapsed(item)}
                   onToggleCollapsed={toggleCollapsed}
                   onEnterInspecting={enterInspecting}
@@ -510,7 +553,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
           </div>
           <div data-live-end aria-hidden="true" className="h-px" />
         </div>
-        {items.length > 0 && !following && (
+        {items.length > 0 && !following && !historyOpen && (
           <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-end px-2">
             <button
               type="button"
@@ -534,6 +577,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
 
 function CommandCard({
   item,
+  located,
   toolsOpen,
   onTools,
   pinned,
@@ -554,6 +598,7 @@ function CommandCard({
   onToggleCollapsed,
 }: {
   item: CommandItem;
+  located: number | null;
   toolsOpen: boolean;
   onTools: () => void;
   pinned: boolean;
@@ -574,6 +619,7 @@ function CommandCard({
   onToggleCollapsed: (id: number, collapsed: boolean) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [wrap, setWrap] = useState(true);
   const filter = toolsOpen ? query.toLowerCase() : "";
   const matches = useMemo(
     () =>
@@ -866,6 +912,19 @@ function CommandCard({
           >
             {pinned ? "Unpin" : "Pin result"}
           </button>
+          {hasOutput && (
+            <button
+              type="button"
+              className={ACTION_BUTTON}
+              aria-pressed={wrap}
+              onClick={() => {
+                if (collapsed || preview) onToggleCollapsed(item.id, false);
+                setWrap(!wrap);
+              }}
+            >
+              Wrap lines
+            </button>
+          )}
           {hasOutput && lines.length > 1 && (
             <div className="flex w-full items-center gap-2 text-xs text-zinc-400">
               <input
@@ -913,7 +972,12 @@ function CommandCard({
         lines.length > 0 &&
         (matches ? (
           matches.length ? (
-            <OutputLines lines={lines} filter={filter} />
+            <OutputLines
+              lines={lines}
+              filter={filter}
+              wrap={wrap}
+              located={located}
+            />
           ) : (
             <p className="px-3 py-2 text-sm text-zinc-400">No matching lines</p>
           )
@@ -934,7 +998,7 @@ function CommandCard({
             <OutputLines lines={lines.slice(-4)} start={lines.length - 4} />
           </>
         ) : (
-          <OutputLines lines={lines} />
+          <OutputLines lines={lines} wrap={wrap} located={located} />
         ))}
       {live?.surface}
       {finalScreen?.surface}
@@ -948,11 +1012,15 @@ function TruncatedOutput() {
 
 function ShellOutputCard({
   item,
+  pinned,
+  located,
   collapsed,
   onToggleCollapsed,
   onEnterInspecting,
 }: {
   item: ShellOutputItem;
+  pinned: boolean;
+  located: number | null;
   collapsed: boolean;
   onToggleCollapsed: (id: number, collapsed: boolean) => void;
   onEnterInspecting: () => void;
@@ -967,6 +1035,11 @@ function ShellOutputCard({
       <header className="flex items-center justify-between gap-2 px-3 py-1.5">
         <p className="text-xs tracking-wide text-zinc-500 uppercase">
           Shell output
+          {pinned && (
+            <span aria-label="Pinned" className="ml-2 text-amber-400">
+              ★
+            </span>
+          )}
         </p>
         {item.output.length > 0 && (
           <button
@@ -984,7 +1057,9 @@ function ShellOutputCard({
       </header>
       {item.outputTruncated && <TruncatedOutput />}
       {!collapsed &&
-        (item.output.length > 0 ? <OutputLines lines={item.output} /> : null)}
+        (item.output.length > 0 ? (
+          <OutputLines lines={item.output} located={located} />
+        ) : null)}
       {collapsed && (
         <p className="px-3 pb-2 text-xs text-zinc-500">
           {item.output.length} output lines hidden
@@ -1032,20 +1107,27 @@ const OutputLines = /*#__PURE__*/ memo(function OutputLines({
   lines,
   start = 0,
   filter = "",
+  wrap = true,
+  located,
 }: {
   lines: string[];
   start?: number;
   filter?: string;
+  wrap?: boolean;
+  located?: number | null;
 }) {
   return (
-    <div className="grid px-3 py-2 text-sm leading-relaxed text-zinc-300">
+    <div
+      className={`grid px-3 py-2 text-sm leading-relaxed text-zinc-300 ${wrap ? "" : "overflow-x-auto overscroll-x-contain"}`}
+    >
       {lines.map((line, index) =>
         filter && !line.toLowerCase().includes(filter) ? null : (
           <div
             // Logical lines are immutable but may repeat, so ordinal is the stable identity.
             key={index}
             data-output-line={start + index}
-            className="terminal-font min-w-0 break-words whitespace-pre-wrap"
+            aria-current={located === start + index ? "location" : undefined}
+            className={`terminal-font ${wrap ? "min-w-0 wrap-anywhere whitespace-pre-wrap" : "whitespace-pre"} ${located === start + index ? "bg-amber-800/30 underline decoration-amber-400 underline-offset-2" : ""}`}
           >
             {line || "\u00a0"}
           </div>
