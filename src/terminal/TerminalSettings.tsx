@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { PottyJobs } from "../PottyJobs";
+import { PortForwards } from "../PortForwards";
 import { InstallKey } from "../InstallKey";
 import type { SessionStatus } from "../sessionState";
 import { TerminalModeToggle } from "./TerminalModeToggle";
@@ -28,7 +29,7 @@ interface TerminalSettingsProps {
   extraKeys?: Shortcut[];
   onExtraKeys?: (keys: Shortcut[]) => void;
   session: {
-    potty?: boolean;
+    sshReady?: boolean;
     agent?: { active: boolean; open: (directory: string) => void } | undefined;
     install?: { sessionId: number; destination: string } | undefined;
     host: string;
@@ -285,8 +286,11 @@ export function TerminalSettings({
             sessionId={session.sessionId}
           />
         )}
-        {session?.potty && session.sessionId !== undefined && (
-          <PottyJobs key={session.sessionId} sessionId={session.sessionId} />
+        {session?.sshReady && session.sessionId !== undefined && (
+          <Fragment key={session.sessionId}>
+            <PortForwards sessionId={session.sessionId} />
+            <PottyJobs sessionId={session.sessionId} />
+          </Fragment>
         )}
         {session?.agent && (
           <details className="border-t border-zinc-800 py-2 text-sm">

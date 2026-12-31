@@ -9,6 +9,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::engine::actor::{TerminalActor, TerminalEvent};
 use crate::engine::snapshot::MAX_DIM;
+use crate::ssh::forwarding::Forwards;
 use crate::ssh::known_hosts::HostKeyBroker;
 
 mod mosh;
@@ -248,10 +249,28 @@ impl client::Handler for ClientHandler {
             .verify(&self.host, self.port, &algorithm, &fingerprint)
             .await)
     }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        _: russh::Channel<client::Msg>,
+        _: &str,
+        _: u32,
+        _: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        // russh accepts these by default. Local forwards never need inbound channels.
+        reply
+            .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+            .await;
+        Ok(())
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct ConnectedHost {
+    pub(super) forwards: Forwards,
     pub peer: crate::netbird::Peer,
     pub workspace: Option<String>,
     pub client: std::sync::Weak<client::Handle<ClientHandler>>,
@@ -288,6 +307,7 @@ pub(crate) async fn run_session(
     mut cancel: watch::Receiver<bool>,
     launch: Launch,
 ) -> Result<(), SessionError> {
+    let connected = launch.connected.clone();
     let result = run_connected(
         &mut options,
         &mut terminal,
@@ -297,6 +317,9 @@ pub(crate) async fn run_session(
         launch,
     )
     .await;
+    if let Some(host) = connected.get() {
+        host.forwards.shutdown().await;
+    }
     if let Err(error) = &result {
         let _ = events
             .send(SessionEvent::Error {
@@ -492,6 +515,7 @@ async fn run_connected(
     .await?;
     let client = Arc::new(client);
     let _ = launch.connected.set(ConnectedHost {
+        forwards: Forwards::default(),
         peer,
         workspace: launch.workspace.clone(),
         client: Arc::downgrade(&client),

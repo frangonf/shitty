@@ -491,6 +491,7 @@ it("keeps Mosh in Terminal, hides SSH-only tools and pauses input during roaming
   act(() => settings().click());
   expect(host.textContent).not.toContain("Start remote Pi");
   expect(host.textContent).not.toContain("Potty project jobs");
+  expect(host.textContent).not.toContain("Port forwarding");
   expect(host.textContent).toContain("Disconnect");
 });
 it.each(["ssh", "zmx", "mosh"])(
@@ -1191,6 +1192,20 @@ it.each([
     algorithm,
     name: "Tablet",
   });
+});
+
+it("offers port forwarding only on a live SSH session and leaves it idle until expanded", async () => {
+  act(() => settings().click());
+  expect(host.textContent).not.toContain("Port forwarding");
+  closeSettings();
+  await connect();
+  act(() => settings().click());
+  expect(host.textContent).toContain("Port forwarding");
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name.startsWith("session_forward_")),
+  ).toEqual([]);
 });
 
 it("keeps Potty idle through SSH login and opening the job viewer", async () => {
