@@ -112,6 +112,8 @@ try {
       "echo chart-ok",
       "read -r _",
       '"$tg" web --no-toolbar page.html',
+      "echo demo-ready",
+      "read -r _",
       '"$tg" demo',
       "echo done-ok",
       "read -r _",
@@ -160,11 +162,18 @@ try {
           TGK_TEST_USER: user.username,
           TGK_TEST_FINGERPRINT: fp,
           TGK_TEST_KEY: file("client"),
+          ...(process.argv.includes("--replay")
+            ? { TGK_TEST_REPLAY: file("demo.json") }
+            : { TGK_TEST_REPLAY: undefined }),
         },
       },
     );
     await once(test, "exit");
     assert.equal(test.exitCode, 0);
+    if (process.argv.includes("--replay")) {
+      const { replay } = await import("./replay-tgk.ts");
+      await replay(file("demo.json"));
+    }
   } finally {
     daemon.kill();
     await stopped;
