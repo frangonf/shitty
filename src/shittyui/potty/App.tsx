@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   ShittyUi,
@@ -8,21 +15,22 @@ import {
   type ShittyUiSnapshot,
 } from "../embed";
 import { copyTextToClipboard } from "../../terminal/clipboard";
-import { PottyPanel, type Guest } from "./runtime";
-import { LiveJob } from "./liveJob";
-import { FinalScreen, LiveKeys, LiveScreen } from "./LiveScreen";
+import { PottyPanel } from "@potty/react";
+import type { Listener, TerminalView } from "@potty/session";
+import type { CommandShell } from "@potty/session/guest";
+import { LiveJob, type ResultNote } from "./liveJob";
+import { LiveKeys, LiveScreen } from "./LiveScreen";
 import gridStyles from "./grid.css?inline";
 
 const examples = [
-  ["ls -la /", "Explore files"],
+  ["ls -la --color=never /", "Explore files"],
   ["uname -a", "System info"],
   ["top", "Live processes · q to quit"],
 ] as const;
-type ScreenResult = { text?: string; status?: string };
 
-export function App({ guest }: { guest: Guest }) {
+export function App({ guest }: { guest: CommandShell }) {
   const [feed] = useState(
-    () => new TaskFeed({ session: "potty", epoch: guest.sessionId }),
+    () => new TaskFeed({ session: "potty", epoch: guest.terminal.sessionId }),
   );
   const [snapshot, publish] = useState<ShittyUiSnapshot | null>(null);
   const [root, mount] = useState<ShadowRoot | null>(null);
@@ -30,7 +38,10 @@ export function App({ guest }: { guest: Guest }) {
   const [interactive, setInteractive] = useState(false);
   const [classic, setClassic] = useState(false);
   const [wide, setWide] = useState(true);
-  const [screens, setScreens] = useState<ReadonlyMap<number, ScreenResult>>(
+  const [directory, setDirectory] = useState("/work");
+  const [ended, setEnded] = useState(false);
+  const [capture, setCapture] = useState(false);
+  const [notes, setNotes] = useState<ReadonlyMap<number, ResultNote>>(
     new Map(),
   );
   const keys = useRef<HTMLTextAreaElement>(null);
@@ -41,6 +52,40 @@ export function App({ guest }: { guest: Guest }) {
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<ShittyUiHandle>(null);
   const recalled = useRef<{ index: number; draft: string } | null>(null);
+  const onEvent = useCallback<Listener>(
+    (event) => {
+      if (event.type === "notice") setError(event.message);
+      if (event.type === "exit" || event.type === "error") {
+        setEnded(true);
+        setClassic(false);
+        void guest.dispose();
+      }
+    },
+    [guest],
+  );
+  // Each view gets a copy of every snapshot. Listen separately only while idle.
+  useLayoutEffect(() => {
+    if (!interactive && !classic && !ended)
+      return guest.terminal.subscribe(onEvent);
+  }, [guest, onEvent, interactive, classic, ended]);
+  const panel = useMemo<TerminalView>(() => {
+    const terminal = guest.terminal;
+    // Keep the SDK's live commandId getter when switching renderers.
+    return {
+      sessionId: terminal.sessionId,
+      readOnly: terminal.readOnly,
+      get commandId() {
+        return terminal.commandId;
+      },
+      subscribe: (listener) => terminal.subscribe(listener),
+      send: (action) => {
+        if (job) return job.send(action);
+        if (action.type === "resize" || action.type === "scroll")
+          return terminal.send(action);
+        return false;
+      },
+    } as TerminalView;
+  }, [guest, job]);
   const history =
     snapshot?.items.filter(
       (item) => item.kind === "command" && item.phase === "completed",
@@ -57,9 +102,9 @@ export function App({ guest }: { guest: Guest }) {
     if (!el) return;
     el.style.height = "auto";
     el.style.height = el.scrollHeight + "px";
-  }, [command, interactive]);
+  }, [command, interactive, classic]);
   useEffect(() => {
-    if (job || !history.length) return;
+    if (job || classic || !history.length) return;
     const search = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key.toLowerCase() === "r") {
         e.preventDefault();
@@ -68,7 +113,7 @@ export function App({ guest }: { guest: Guest }) {
     };
     document.addEventListener("keydown", search);
     return () => document.removeEventListener("keydown", search);
-  }, [job, history.length]);
+  }, [job, classic, history.length]);
 
   function stage(value: string) {
     recalled.current = null;
@@ -104,11 +149,11 @@ export function App({ guest }: { guest: Guest }) {
   }
 
   async function run(value: string) {
-    if (job || !value.trim()) return;
+    if (job || ended || !value.trim()) return;
     setError("");
     let current: ShittyUiSnapshot;
     try {
-      current = feed.start(value, guest.directory || null);
+      current = feed.start(value, directory);
     } catch (reason) {
       setError(String(reason));
       return;
@@ -120,7 +165,7 @@ export function App({ guest }: { guest: Guest }) {
       saveDraft(null);
     }
     const id = current.items.at(-1)!.id;
-    const process = new LiveJob(value, guest.openPty, setError);
+    const process = new LiveJob(guest, value, capture, setError);
     setJob(process);
     // Keep the editor mounted for short commands. The PTY runs immediately.
     const show = window.setTimeout(() => {
@@ -130,24 +175,19 @@ export function App({ guest }: { guest: Guest }) {
     const result = await process.done;
     clearTimeout(show);
     try {
-      const finished = feed.finish(id, result);
-      const screen = process.lastScreen();
-      const stopped = "error" in result && result.error === "Stopped by user.";
-      setScreens((previous) => {
+      const finished = feed.finish(id, result.task);
+      if (result.cwd !== undefined) setDirectory(result.cwd);
+      if (result.ended) setEnded(true);
+      setNotes((previous) => {
         const next = new Map(
           [...previous].filter(([key]) =>
             finished.items.some((item) => item.id === key),
           ),
         );
-        if (stopped) next.set(id, { status: "Shell stopped" });
-        else if (!("error" in result) && screen) next.set(id, { text: screen });
+        if (result.note) next.set(id, result.note);
         return next;
       });
       publish(finished);
-      if (!guest.sessionId)
-        setError(
-          "Shell ended. Your next command starts a new shell in the same guest.",
-        );
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -173,7 +213,7 @@ export function App({ guest }: { guest: Guest }) {
           Browser Linux
         </span>
         <div className="tools">
-          {interactive && job ? (
+          {classic || (interactive && job) ? (
             <>
               {!classic && (
                 <button
@@ -189,7 +229,9 @@ export function App({ guest }: { guest: Guest }) {
                   setClassic(!classic);
                   requestAnimationFrame(() => {
                     const el = classic
-                      ? keys.current
+                      ? job
+                        ? keys.current
+                        : input.current
                       : document.querySelector<HTMLTextAreaElement>(
                           ".terminal textarea",
                         );
@@ -253,6 +295,7 @@ export function App({ guest }: { guest: Guest }) {
                         surface: (
                           <LiveScreen
                             job={job}
+                            onEvent={onEvent}
                             wide={wide}
                             viewer={viewer}
                             reader={container}
@@ -263,17 +306,15 @@ export function App({ guest }: { guest: Guest }) {
                     : null
                 }
                 renderCompleted={(item) => {
-                  const screen = screens.get(item.id);
-                  return screen
+                  const note = notes.get(item.id);
+                  return note
                     ? {
-                        ...(screen.status ? { status: screen.status } : {}),
-                        surface: screen.text ? (
-                          <FinalScreen text={screen.text} />
-                        ) : null,
+                        ...(note.status ? { status: note.status } : {}),
+                        surface: <p className="result-note">{note.message}</p>,
                       }
                     : null;
                 }}
-                onStageCommand={!job ? edit : undefined}
+                onStageCommand={!job && !ended ? edit : undefined}
                 onCopy={copyTextToClipboard}
                 theme="dark"
               />
@@ -281,20 +322,16 @@ export function App({ guest }: { guest: Guest }) {
           </>,
           root,
         )}
-      {job && classic && (
+      {classic && !ended && (
         <div className="terminal">
           <PottyPanel
-            workspace={guest.workspace}
-            sessionId={guest.sessionId}
+            terminal={panel}
+            onEvent={onEvent}
             style={{ height: "100%", minHeight: 0 }}
-            onEvent={(event) => {
-              if (event.type === "error")
-                setError(event.message ?? "Disconnected");
-            }}
           />
         </div>
       )}
-      {!snapshot && (
+      {!snapshot && !ended && !classic && (
         <section className="welcome">
           <div className="intro">
             <div className="eyebrow">
@@ -302,8 +339,9 @@ export function App({ guest }: { guest: Guest }) {
             </div>
             <h2>Run a Linux command</h2>
             <p>
-              Start typing below or try a command. Files and history last until
-              you reload this tab.
+              Turn on Capture output to keep plain text in this tab, including
+              echoed input. You can also view the live terminal. Guest files are
+              temporary.
             </p>
             <div className="examples">
               {examples.map(([value, label]) => (
@@ -330,106 +368,135 @@ export function App({ guest }: { guest: Guest }) {
         </div>
       )}
       {job && interactive ? (
-        <LiveKeys job={job} keys={keys} onStop={() => job.stop()} />
-      ) : (
-        <footer>
-          <div className="location">
-            <svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              aria-hidden="true"
-            >
-              <path d="M2 5h8l2 3h10v12H2z" />
-            </svg>
-            <code title={guest.directory}>
-              {guest.directory || "New shell"}
-            </code>
-            {savedDraft !== null ? (
-              <button type="button" onClick={restoreDraft}>
-                Restore draft
-              </button>
-            ) : (
-              <span className="shortcut">Shift + Enter for a new line</span>
-            )}
-          </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void run(command);
-            }}
+        <LiveKeys job={job} keys={keys} classic={classic} />
+      ) : ended ? (
+        <footer className="guest-ended">
+          <span role="status">
+            Guest ended. Its files are gone. Starting over clears history.
+          </span>
+          <button
+            type="button"
+            className="run"
+            onClick={() => location.reload()}
           >
-            <span aria-hidden="true">❯</span>
-            <textarea
-              autoFocus
-              ref={input}
-              rows={1}
-              aria-label="Guest command"
-              spellCheck={false}
-              autoCorrect="off"
-              autoComplete="off"
-              autoCapitalize="off"
-              maxLength={16384}
-              placeholder="Type a command…"
-              value={command}
-              onChange={(e) => {
-                recalled.current = null;
-                setCommand(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === "Escape" && savedDraft !== null) {
-                  e.preventDefault();
-                  restoreDraft();
-                  return;
-                }
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void run(command);
-                } else if (
-                  !e.altKey &&
-                  !e.ctrlKey &&
-                  !e.shiftKey &&
-                  !e.metaKey &&
-                  (e.key === "ArrowUp" || e.key === "ArrowDown") &&
-                  history.length
-                ) {
-                  const el = e.currentTarget;
-                  if (el.selectionStart !== el.selectionEnd) return;
-                  if (
-                    e.key === "ArrowUp"
-                      ? command.slice(0, el.selectionStart).includes("\n")
-                      : command.slice(el.selectionEnd).includes("\n")
-                  )
-                    return;
-                  e.preventDefault();
-                  recall(e.key === "ArrowUp" ? -1 : 1);
-                }
-              }}
-            />
-            {history.length > 0 && (
+            Start fresh guest
+          </button>
+        </footer>
+      ) : (
+        !classic && (
+          <footer>
+            <div className="location">
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden="true"
+              >
+                <path d="M2 5h8l2 3h10v12H2z" />
+              </svg>
+              <code title={directory}>{directory}</code>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={capture}
+                  disabled={!!job}
+                  onChange={(e) => setCapture(e.target.checked)}
+                />
+                Capture output
+              </label>
               <button
                 type="button"
-                className="recall"
-                title="Recall previous command"
-                aria-label="Previous command"
-                onClick={() => recall(-1)}
+                disabled={!!job}
+                onClick={() => setClassic(true)}
               >
-                ↑
+                Terminal
               </button>
-            )}
-            <button
-              className="run"
-              disabled={!!job || !command.trim()}
-              aria-label="Run command"
+              {savedDraft !== null ? (
+                <button type="button" onClick={restoreDraft}>
+                  Restore draft
+                </button>
+              ) : (
+                <span className="shortcut">Shift + Enter for a new line</span>
+              )}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void run(command);
+              }}
             >
-              Run ↵
-            </button>
-          </form>
-        </footer>
+              <span aria-hidden="true">❯</span>
+              <textarea
+                autoFocus
+                ref={input}
+                rows={1}
+                aria-label="Guest command"
+                spellCheck={false}
+                autoCorrect="off"
+                autoComplete="off"
+                autoCapitalize="off"
+                maxLength={16384}
+                placeholder="Type a command…"
+                value={command}
+                onChange={(e) => {
+                  recalled.current = null;
+                  setCommand(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === "Escape" && savedDraft !== null) {
+                    e.preventDefault();
+                    restoreDraft();
+                    return;
+                  }
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void run(command);
+                  } else if (
+                    !e.altKey &&
+                    !e.ctrlKey &&
+                    !e.shiftKey &&
+                    !e.metaKey &&
+                    (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+                    history.length
+                  ) {
+                    const el = e.currentTarget;
+                    if (el.selectionStart !== el.selectionEnd) return;
+                    if (
+                      e.key === "ArrowUp"
+                        ? command.slice(0, el.selectionStart).includes("\n")
+                        : command.slice(el.selectionEnd).includes("\n")
+                    )
+                      return;
+                    e.preventDefault();
+                    recall(e.key === "ArrowUp" ? -1 : 1);
+                  }
+                }}
+              />
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  className="recall"
+                  title="Recall previous command"
+                  aria-label="Previous command"
+                  onClick={() => recall(-1)}
+                >
+                  ↑
+                </button>
+              )}
+              <button
+                className="run"
+                disabled={!!job || !command.trim()}
+                aria-label="Run command"
+              >
+                Run ↵
+              </button>
+            </form>
+          </footer>
+        )
       )}
     </main>
   );

@@ -56,9 +56,9 @@ a component only receives a transcript function. Keep that link private.
   The experimental conversation and remote zsh bootstrap require
   `VITE_SHITTYUI_PREVIEW=1 mise run dev`. Existing Pi and job inspectors
   still use shared tool and output readers. The app also uses core helpers.
-- **Potty** owns PTYs, session control and retention. Its project demo
-  can use installed SDK exports. The separate browser Linux experiment
-  still needs a compatible Potty checkout for guest byte access.
+- **Potty** owns PTYs, session control and retention. The project demo
+  and offline Linux guest both use the packaged SDK exports. Potty owns
+  the guest shell, command boundaries and optional text capture.
 - **ShittyUI** owns the portable history model, readers and optional adapters.
   Test the archives with `mise run test:tooling`. The package test runs a
   Node consumer without React, builds the browser example before adding

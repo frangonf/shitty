@@ -1,87 +1,141 @@
 // @vitest-environment node
 import { it, expect, vi } from "vitest";
-import { LiveJob, type Controller, type Delivery } from "./liveJob";
-function setup() {
-  let emit!: (event: Delivery) => void;
-  let attach!: (controller: Controller) => void;
-  const opened = new Promise<Controller>((resolve) => {
-    attach = resolve;
-  });
-  const channel = {
+import type {
+  CommandEvent,
+  CommandResult,
+  CommandShell,
+} from "@potty/session/guest";
+import { TaskFeed } from "@shittyui/core";
+import { LiveJob } from "./liveJob";
+
+const result: CommandResult = {
+  source: "shell",
+  id: "job",
+  outcome: "succeeded",
+  exitCode: 0,
+  cwd: "/tmp",
+  durationMs: 1.75,
+  output: { kind: "text", scope: "pty", text: "hello", truncated: true },
+};
+function setup(capture = false) {
+  let listener!: (event: CommandEvent) => void;
+  let finish!: (result: CommandResult) => void;
+  const off = vi.fn();
+  const notice = vi.fn();
+  const terminal = {
+    sessionId: "shell",
+    commandId: "",
+    readOnly: false,
     send: vi.fn(() => true),
-    detach: vi.fn(() => Promise.resolve()),
+    subscribe: vi.fn(() => vi.fn()),
   };
-  const job = new LiveJob(
-    "top",
-    (_, receive) => {
-      emit = receive;
-      return opened;
+  const shell = {
+    terminal,
+    run: vi.fn(
+      () =>
+        new Promise<CommandResult>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+    onCommand: (receive) => {
+      listener = receive;
+      return off;
     },
-    vi.fn(),
-  );
-  return {
-    job,
-    channel,
-    emit,
-    connect: async () => {
-      attach(channel);
-      await opened;
-    },
+    interrupt: vi.fn(() => true),
+    dispose: vi.fn(() => Promise.resolve()),
+  } satisfies CommandShell;
+  const job = new LiveJob(shell, "echo hello", capture, notice);
+  const start = () => {
+    terminal.commandId = "job";
+    listener({ type: "started", id: "job", source: "shell" });
   };
+  return { job, shell, terminal, notice, start, finish, off };
 }
-it("sends a resize once and ignores input and stale frames after exit", async () => {
-  const { job, channel, connect, emit } = setup();
-  job.resize(90, 20);
-  await connect();
-  job.resize(90, 20);
-  const listener = vi.fn();
-  const unsubscribe = job.subscribe(listener);
-  const snapshot = {
-    cols: 90,
-    rows: 20,
-    isAltScreen: false,
-    cursorVisible: false,
-    cursorRow: 0,
-    cursorCol: 0,
-    cells: [],
-  };
-  emit({ type: "snapshot", sequence: 1, snapshot });
-  emit({ type: "exit", exitCode: 7 });
-  job.send({ type: "input", text: "q" });
-  emit({ type: "snapshot", sequence: 2, snapshot });
-  expect(await job.done).toMatchObject({ exitCode: 7 });
-  expect(listener).toHaveBeenCalledOnce();
-  expect(job.frame()?.sequence).toBe(1);
-  expect(channel.send.mock.calls).toEqual([
-    [{ type: "resize", cols: 90, rows: 20 }],
-  ]);
-  unsubscribe();
-});
-it("handles an early stop or a task exiting before the attachment resolves", async () => {
-  const early = setup();
-  early.job.send({ type: "input", text: "pending" });
-  early.job.stop();
-  await early.connect();
-  expect(early.channel.send).toHaveBeenCalledOnce();
-  expect(early.channel.send).toHaveBeenCalledWith({ type: "kill" });
-  early.emit({ type: "error", message: "PTY closed" });
-  expect(await early.job.done).toEqual({ error: "Stopped by user." });
-  const quick = setup();
-  quick.emit({ type: "exit", exitCode: 0 });
-  await quick.connect();
-  expect(quick.channel.detach).toHaveBeenCalledOnce();
-  expect(await quick.job.done).toMatchObject({ exitCode: 0 });
+
+it("only accepts input and interrupts for the started command and never replays input", async () => {
+  const { job, shell, terminal, notice, start, finish, off } = setup();
+  const input = { type: "input" as const, text: "q" };
+  expect(job.send(input)).toBe(false);
+  job.interrupt();
+  expect(shell.interrupt).not.toHaveBeenCalled();
+  start();
+  expect(terminal.send).not.toHaveBeenCalled();
+  terminal.send.mockReturnValueOnce(false);
+  expect(job.send(input)).toBe(false);
+  expect(notice).toHaveBeenLastCalledWith("Terminal input was not accepted.");
+  expect(job.send(input)).toBe(true);
+  job.interrupt();
+  expect(shell.interrupt).toHaveBeenCalledOnce();
+  terminal.commandId = "other";
+  expect(job.send(input)).toBe(false);
+  job.interrupt();
+  finish({ ...result, output: { kind: "unavailable", reason: "disabled" } });
+  expect((await job.done).note?.message).toContain("off");
+  job.stop();
+  expect(shell.dispose).not.toHaveBeenCalled();
+  expect(job.send({ type: "resize", cols: 80, rows: 24 })).toBe(false);
+  expect(shell.run).toHaveBeenCalledWith("echo hello", undefined);
+  expect(off).toHaveBeenCalledOnce();
+  expect(terminal.send).toHaveBeenCalledTimes(2);
+  expect(shell.interrupt).toHaveBeenCalledOnce();
 });
 
-it("orders early keystrokes after resize and waits for a guest exit or signal", async () => {
-  const { job, channel, emit, connect } = setup();
-  job.send({ type: "input", text: ":wq" });
-  job.resize(80, 30);
-  await connect();
-  expect(channel.send.mock.calls).toEqual([
-    [{ type: "resize", cols: 80, rows: 30 }],
-    [{ type: "input", text: ":wq" }],
-  ]);
-  emit({ type: "signal", signal: 2 });
-  expect(await job.done).toMatchObject({ exitCode: null, signal: 2 });
+it("passes captured text, truncation and integer timing to the reader", async () => {
+  const { job, shell, start, finish } = setup(true);
+  start();
+  finish(result);
+  expect(shell.run).toHaveBeenCalledWith("echo hello", { capture: true });
+  const done = await job.done;
+  expect(done.cwd).toBe("/tmp");
+  expect(done.note).toBeUndefined();
+  const feed = new TaskFeed({ session: "guest", epoch: "one" });
+  feed.start("echo hello");
+  expect(feed.finish(1, done.task).items[0]).toMatchObject({
+    durationMs: 2,
+    output: ["hello"],
+    outputTruncated: true,
+    exitStatus: 0,
+  });
+  expect(feed.start("pwd", done.cwd).items).toHaveLength(2);
+});
+
+it("distinguishes no output, control sequences and multiple writers", async () => {
+  for (const [output, message] of [
+    [{ kind: "text", scope: "pty", text: "", truncated: false }, "No output."],
+    [{ kind: "unavailable", reason: "nonlinear" }, "plain text"],
+    [{ kind: "unavailable", reason: "ambiguous" }, "multiple writers"],
+  ] as const) {
+    const { job, start, finish } = setup(true);
+    start();
+    finish({ ...result, output });
+    const done = await job.done;
+    expect(done.task).toMatchObject({ stdout: "", exitCode: 0 });
+    expect(done.note?.message).toContain(message);
+  }
+});
+
+it("ends the guest on an unknown or mismatched completion without attributing output", async () => {
+  for (const completed of [
+    { ...result, id: "wrong" },
+    {
+      id: "job",
+      source: "unknown",
+      outcome: "unknown",
+      cwd: null,
+      exitCode: null,
+      durationMs: 3,
+      output: { kind: "unavailable", reason: "unknown" },
+    },
+  ] as const) {
+    const { job, shell, start, finish } = setup(true);
+    start();
+    finish(completed);
+    expect(await job.done).toMatchObject({
+      ended: true,
+      note: { status: "Outcome unknown" },
+      task: { error: "" },
+    });
+    expect(shell.run).toHaveBeenCalledOnce();
+    expect(shell.dispose).toHaveBeenCalledOnce();
+  }
 });

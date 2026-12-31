@@ -1,29 +1,30 @@
 import { createRoot } from "react-dom/client";
+import { createCommandShell, type CommandShell } from "@potty/session/guest";
 import { App } from "./App";
-import { openGuest, type Guest } from "./runtime";
 import "./style.css";
 
 const root = createRoot(document.getElementById("root")!);
-let leaving = false;
-let active: Guest | undefined;
+const startup = new AbortController();
+let active: CommandShell | undefined;
 window.addEventListener(
   "pagehide",
   () => {
-    leaving = true;
+    startup.abort();
     void active?.dispose();
   },
   { once: true },
 );
-openGuest()
-  .then((guest) => {
-    if (leaving) {
-      void guest.dispose();
+createCommandShell({ assets: "/potty/", signal: startup.signal })
+  .then((shell) => {
+    if (startup.signal.aborted) {
+      void shell.dispose();
       return;
     }
-    active = guest;
-    root.render(<App guest={guest} />);
+    active = shell;
+    root.render(<App guest={shell} />);
   })
   .catch((reason: unknown) => {
+    if (startup.signal.aborted) return;
     root.render(
       <div className="failure" role="alert">
         <h2>Couldn’t start browser Linux</h2>

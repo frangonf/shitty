@@ -21,9 +21,9 @@
     "exactOptionalPropertyTypes": true,
     "paths": {
       "@/*": ["./src/*"],
-      "@potty/*": ["./src/shittyui/potty/sdk.d.ts"],
-      "@vt/*": ["./src/shittyui/potty/sdk.d.ts"],
-      "unkernel/web": ["./src/shittyui/potty/sdk.d.ts"]
+      "@potty/react": ["./src/shittyui/potty/sdk/react/index.d.mts"],
+      "@potty/session": ["./src/shittyui/potty/sdk/session/index.d.mts"],
+      "@potty/session/guest": ["./src/shittyui/potty/sdk/session/guest.d.mts"]
     }
   },
   "include": ["src"]

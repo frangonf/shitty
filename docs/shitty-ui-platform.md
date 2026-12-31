@@ -187,19 +187,29 @@ invalid fixtures before committing to a stable version.
 
 The [optional browser workspace](../src/shittyui/potty/App.tsx) starts one
 Unkernel Linux guest and a persistent interactive shell per tab. It uses
-Potty's session SDK, PTY provider and Ghostty adapter. The demo has no host
+the [Potty command shell SDK](https://github.com/frangonf/potty/blob/main/docs/external-sdk.md).
+The demo has no host
 terminal, file mounts, account credentials or guest network provider.
 **Reloading discards the guest, files and history.**
 
-Use a Potty checkout at `../potty` or set `POTTY_ROOT`. Run `pnpm build:sdk`
-there after each update. The optional build reads the private modules it
-emits under `dist/runtime/`, which may move as Potty evolves.
-No sibling checkout is needed for the normal app build. Keep the experiment
-local pending a distribution review.
+Set `POTTY_MODULES` to a `node_modules` directory containing matching packed
+`@potty/session` and `@potty/react` packages. Alternatively run `pnpm build:sdk`
+in a Potty checkout at `../potty` or `POTTY_ROOT` after each update.
+Both demos type-check against the selected SDK's public exports. Normal
+checks use a [type fixture](../src/shittyui/potty/sdk/README.md).
+The guest build uses `copyGuestAssets` from `@potty/session/assets` to install
+the matching worker, WASM and notices under `target/potty/potty/`.
+Replace the entire static build together when updating.
+
+The normal app builds without the sibling checkout or either browser demo.
+Its [job viewer](roadmap.md#potty-results-over-ssh) requests results through
+the remote CLI only when you list jobs or open a captured result.
+Keep the guest experiment local pending a distribution review.
 
 1. Run `mise run dev:potty` on a trusted network. It serves the static build
    on port 5190 on all IPv4 interfaces. Use a JSPI-capable browser.
-2. Run `cd /tmp`, then `pwd`. Try `name=world`, then `echo "hello $name"`.
+2. Select **Capture output** to keep plain text in the conversation.
+   Run `cd /tmp`, then `pwd`. Try `name=world`, then `echo "hello $name"`.
    Press Enter to submit or Shift+Enter to add a line. Up and Down recall
    commands and restore the draft. The return arrow on a result stages a
    command for editing without running it. Use **Restore draft** or Escape
@@ -209,30 +219,28 @@ local pending a distribution review.
    filter it and copy just the matching lines. Pin useful results there.
    **History** or Ctrl+R searches commands and captured text. Enter opens
    the first match. A failed-command count opens failures directly.
-4. Run `top`. Watch it redraw in HTML and press **q** to quit. While a
-   program runs, **Terminal** opens Potty's own renderer on the same PTY.
+4. Run `top`. Watch it redraw in HTML and press **q** to quit.
+   **Terminal** opens Potty's renderer on the same PTY, even while idle.
    Switch back to **ShittyUI** to continue. Try `sh -i` to use a traditional
    nested shell and `exit` to return to the outer prompt.
 5. Set `CHROME` to a Chromium executable and run `mise run test:potty`
-   to repeat the integration tests with Potty's Playwright dependency
-   and a temporary loopback server.
+   to repeat the integration tests with Playwright and a temporary loopback server.
 
 ### Shell and screen boundaries
 
-The [guest adapter](../src/shittyui/potty/runtime.ts) supplies a private
-prompt record with a per-shell nonce, exit code and directory. Each
-submission travels as data to a private, short-lived guest script sourced
-in the current shell. This preserves the directory, variables and previous
-exit status across submissions. The guest reserves `PS1`. Its prompt
-records are local display metadata and grant no privileges. The native
-zsh integration remains independent.
+`createCommandShell` from `@potty/session/guest` starts in `/work`. Directory,
+variables and previous exit status survive between submissions. The
+[command view](../src/shittyui/potty/liveJob.ts) uses the SDK's command ID
+to associate input and results with one submission. Shell reports are
+forgeable display metadata. The native zsh integration remains independent.
 
-The reader keeps up to 32 jobs. The host retains up to 64 Ki UTF-16 units
-and 400 logical lines of ordinary output, including simple colorized text.
-The PTY combines stdout and stderr. Background writes can interleave with
-a foreground command. Cursor-addressed output stays a grid. **Final screen**
-exposes the visible primary rows at exit. Previous repaints, alternate-screen
-content and scrollback are excluded from that copy and from text search.
+The reader keeps up to 32 commands in memory. Capture starts off. Turning it
+on requests up to 65,536 UTF-16 units of PTY text per command. The reader
+shows up to 400 lines and marks truncated results. Text can include stderr,
+echoed input and background writes. Avoid secrets. Control sequences can
+prevent plain text capture. Evidence of another writer can disable capture
+for the rest of the guest. The current terminal may still show earlier
+commands, so its grid never becomes a result or searchable text.
 
 Tap the grid to focus input. Mouse reporting uses the negotiated VT encoding.
 Hold Shift for local selection. **80 cols** keeps tables wide on narrow
@@ -240,9 +248,11 @@ devices. Pan horizontally or turn it off to request a narrower PTY. Some
 tools hide columns at smaller sizes. Inline images, graphics protocols and
 exact font fidelity remain outside the demo's scope.
 
-**Ctrl+C** sends an interrupt through the PTY. **End shell** closes the
-whole shell and discards its variables. After shell exit the next submission
-starts a fresh shell in the same guest. Guest files remain until reload.
+**Ctrl+C** requests an interrupt. **End shell**, outer-shell exit, a lost
+worker or the SDK's five-minute command timeout ends the guest and discards
+its files. Use `(exit 7)` to return a status without closing the outer shell.
+An unconfirmed command has an unknown outcome and is never retried. You can
+still inspect history until **Start fresh guest** reloads the tab.
 
 `mise run build:shittyui` produces the private React embedding module at
 `target/shittyui/index.mjs`. Its host supplies React and installs the
