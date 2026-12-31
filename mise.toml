@@ -367,6 +367,14 @@ test -z "$(gofmt -l .)"
 CGO_ENABLED=1 go test -mod=readonly .
 """
 
+[tasks."test:tgk"]
+description = "Exercise Vim and TGK through a disposable local OpenSSH server on Linux"
+run = """
+set -eo pipefail
+{{ vars.desktop }}cargo test --manifest-path src-tauri/Cargo.toml --locked --test tgk_openssh --no-run --message-format json-render-diagnostics |
+  node scripts/smoke-tgk.ts
+"""
+
 [tasks."test:netbird:relay"]
 description = "Run SSH and stock Mosh through two temporary NetBird peers on Linux"
 run = """
