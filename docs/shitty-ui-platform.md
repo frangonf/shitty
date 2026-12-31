@@ -240,8 +240,8 @@ It saves only the static build manifest, including the SDK worker, notices
 and both WASM modules. Each file must match its build digest. Close every
 guest tab before using a new revision. A fresh tab starts with an empty
 guest, no previous commands and capture off. **Remove offline copy**
-unregisters this worker and deletes its caches. The browser may also evict
-the files when space is low.
+unregisters this worker and deletes its caches. Reload the page before saving
+again. The browser may also evict the files when space is low.
 
 Run `mise run test:guest:offline` with the same SDK and Chromium settings
 to test a mobile viewport. It stops the server, disables networking, clears

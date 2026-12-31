@@ -21,8 +21,19 @@ async function installed() {
   return registration;
 }
 
+// A registration alone proves nothing. It exists while the first download is
+// still running, and it outlives a removal while the worker controls a tab.
+async function saved() {
+  const registration = await installed();
+  return (
+    !!registration &&
+    !!registration.active &&
+    (await caches.keys()).some((name) => name.startsWith(prefix))
+  );
+}
+
 async function enableOffline() {
-  if (await installed()) return;
+  if (await saved()) return;
   const registration = await navigator.serviceWorker.register(script, {
     updateViaCache: "none",
   });
@@ -38,6 +49,11 @@ async function enableOffline() {
     }
     check();
   });
+  if (await saved()) return;
+  // Registering a removed worker revives it without another install, so there
+  // is no copy. Only a page that it doesn't control can start a clean download.
+  await registration.unregister();
+  throw Error("Close other guest tabs, reload this page, then save again.");
 }
 
 async function removeOffline() {
@@ -67,7 +83,7 @@ export function GuestMenu() {
         if (enabled) await removeOffline();
         else await enableOffline();
       }
-      setEnabled(Boolean(await installed()));
+      setEnabled(await saved());
     } catch (reason) {
       setMessage(
         reason instanceof Error
