@@ -9,6 +9,7 @@ import {
 import type { TerminalTheme } from "./appearance";
 import type { LiveVtModel, LiveVtRun } from "./liveVtModel";
 import { RendererMetrics } from "./renderMetrics";
+import { TERMINAL_FONT_SIZE } from "./terminalFont";
 import {
   DEFAULT_COLOR,
   FLAG_BLINK,
@@ -29,6 +30,7 @@ interface LiveVtSurfaceProps {
   frame: LiveVtFrame;
   cellWidth: number;
   cellHeight: number;
+  fontSize?: number | undefined;
   metrics: RendererMetrics;
   theme?: TerminalTheme;
   onFocusInput?: (() => void) | undefined;
@@ -100,6 +102,7 @@ export function LiveVtSurface({
   frame,
   cellWidth,
   cellHeight,
+  fontSize = TERMINAL_FONT_SIZE,
   metrics,
   theme = "dark",
   onFocusInput,
@@ -173,6 +176,7 @@ export function LiveVtSurface({
         model={model}
         cellWidth={cellWidth}
         cellHeight={cellHeight}
+        fontSize={fontSize}
         theme={theme}
       />
     </div>
@@ -184,7 +188,7 @@ export function TerminalGrid({
   model,
   cellWidth,
   cellHeight,
-  fontSize = 16,
+  fontSize = TERMINAL_FONT_SIZE,
   theme = "dark",
 }: {
   model: LiveVtModel;
