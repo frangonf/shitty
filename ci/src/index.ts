@@ -215,6 +215,13 @@ export class Ci {
     const cargoTarget = dag.cacheVolume("shitty-cargo-target");
     const goCache = dag.cacheVolume("shitty-go-cache");
     const miseData = dag.cacheVolume("shitty-rust-mise-data");
+    // On a cold cache Zig can abort fetching translate-c's aro dependency
+    // over Git. Seed Ghostty's original archive so Zig verifies its contents
+    // against the same package hash in the pinned build.zig.zon.
+    const aroHash = "aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa";
+    const aro = dag.http(
+      "https://deps.files.ghostty.org/aro-d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b.tar.gz",
+    );
     const miseInstaller = dag.http(
       "https://github.com/jdx/mise/releases/download/v2026.11.12/install.sh",
     );
@@ -268,6 +275,8 @@ export class Ci {
       .withFile("/app/mise.lock", source.file("mise.lock"))
       .withExec(["mise", "trust", "/app/mise.toml"])
       .withExec(["mise", "install", "--locked", "zig", "go"])
+      .withEnvVariable("ZIG_GLOBAL_CACHE_DIR", "/opt/zig-cache")
+      .withFile(`/opt/zig-cache/p/${aroHash}.tar.gz`, aro)
       .withDirectory("/app", source, {
         // Rust embeds the shell bootstrap and reads fixtures shared with the UI.
         include: [
