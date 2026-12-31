@@ -57,16 +57,18 @@ def pump(stream, master, pid):
     # Android is Linux. Keep observing a closed app socket even while the
     # foreground job has stopped reading. Buffer at most one frame each way.
     hangup = getattr(select, "POLLRDHUP", 0x2000)
+    checked = time.monotonic()
     while True:
         poll.register(stream, hangup | (0 if pending else select.POLLIN))
         poll.register(master, select.POLLIN | (select.POLLOUT if pending else 0))
         ready = dict(poll.poll(1000))
-        if not ready:
-            # A background job may hold the slave open after shell exit.
+        if not ready or time.monotonic() - checked >= 1:
+            # A background job may hold the slave open after shell exit, and
+            # may keep printing.
+            checked = time.monotonic()
             child, status = os.waitpid(pid, os.WNOHANG)
             if child:
                 return status
-            continue
         network = ready.get(stream.fileno(), 0)
         terminal = ready.get(master, 0)
         if network & (hangup | select.POLLHUP | select.POLLERR | select.POLLNVAL):

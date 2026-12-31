@@ -437,3 +437,20 @@ async fn shell_starts_with_standard_signals_and_utf8_line_editing() {
     .await
     .expect("shell defaults deadline");
 }
+
+#[tokio::test]
+async fn shell_exit_ends_the_session_while_a_background_job_prints() {
+    timeout(Duration::from_secs(5), async {
+        let prefix = Prefix::new();
+        let (mut stream, child) = open_shell(
+            HELPER,
+            &prefix,
+            "(for i in 1 2 3 4 5 6 7 8 9; do for j in 1 2 3 4 5 6 7 8 9; do echo busy; sleep 0.1; done; done) & exit 3\r",
+        )
+        .await;
+        assert_eq!(read_until(&mut stream, "never printed").await, Err(3));
+        check_exit(child, true).await;
+    })
+    .await
+    .expect("background output deadline");
+}
