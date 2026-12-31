@@ -91,6 +91,8 @@ pub struct ConnectionGrid {
     rows: u16,
     cell_width: u32,
     cell_height: u32,
+    #[serde(default)]
+    graphics: bool,
 }
 
 impl ConnectionGrid {
@@ -103,6 +105,7 @@ impl ConnectionGrid {
             rows: self.rows,
             cell_width: self.cell_width,
             cell_height: self.cell_height,
+            graphics: self.graphics,
             authentication: Authentication::Deferred,
         }
     }
@@ -135,6 +138,7 @@ impl ProfileRequest {
             rows: 1,
             cell_width: 1,
             cell_height: 1,
+            graphics: false,
         }
         .options(self.host.clone(), self.port, self.username.clone())
         .validate()
@@ -352,4 +356,23 @@ pub async fn session_connect_profile(
 struct StoredCredential {
     secret: Option<String>,
     private_key: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_connections_use_the_current_clients_graphics_capability() {
+        for capability in [None, Some(true), Some(false)] {
+            let mut grid =
+                serde_json::json!({"cols": 80, "rows": 24, "cellWidth": 8, "cellHeight": 16});
+            if let Some(enabled) = capability {
+                grid["graphics"] = serde_json::Value::Bool(enabled);
+            }
+            let request: ConnectionGrid = serde_json::from_value(grid).unwrap();
+            let options = request.options("fixture.invalid".into(), 22, "fixture".into());
+            assert_eq!(options.graphics, capability.unwrap_or(false));
+        }
+    }
 }

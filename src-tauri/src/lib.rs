@@ -183,6 +183,35 @@ async fn session_frame(
 }
 
 #[tauri::command]
+async fn session_graphics(
+    session_id: u64,
+    enabled: bool,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .graphics(session_id, enabled)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_image(
+    session_id: u64,
+    image_id: u32,
+    generation: String,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<tauri::ipc::Response, String> {
+    let generation = generation
+        .parse::<u64>()
+        .map_err(|_| "Invalid image generation.")?;
+    manager
+        .image(session_id, image_id, generation)
+        .await
+        .map(|rgba| tauri::ipc::Response::new(rgba.to_vec()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn session_ui_snapshot(
     after: Option<u64>,
     session_id: u64,
@@ -436,6 +465,8 @@ pub fn run() {
             session_indicator::session_minimize,
             session_indicator::share_result,
             session_frame,
+            session_graphics,
+            session_image,
             session_ui_snapshot,
             session_key,
             session_text,

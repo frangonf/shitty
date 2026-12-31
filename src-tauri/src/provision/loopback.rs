@@ -294,6 +294,7 @@ fn target_options(host: &str, port: u16) -> ConnectOptions {
         rows: 24,
         cell_width: 8,
         cell_height: 16,
+        graphics: false,
     }
 }
 

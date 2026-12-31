@@ -10,7 +10,9 @@ use bytes::Bytes;
 use flate2::read::ZlibDecoder;
 use libghostty_vt::alloc::Allocator;
 use libghostty_vt::kitty::graphics::{Image, ImageFormat, PlacementIterator};
-use libghostty_vt::render::{ImageIterator, ImageLayer, ImageProtocol, Snapshot as RenderSnapshot};
+use libghostty_vt::render::{
+    ImageIterator, ImageLayer, ImageProtocol, KittyPlacementKind, Snapshot as RenderSnapshot,
+};
 use libghostty_vt::screen::Screen;
 use libghostty_vt::sys::{DecodePng, DecodedImage, PNG_DECODER, RustPngDecoder};
 use libghostty_vt::terminal::Boundary;
@@ -78,7 +80,33 @@ pub(super) fn configure(terminal: &mut Terminal<'_, '_>, enabled: bool) -> Resul
 pub(super) struct ImageInput {
     pub enabled: bool,
     body: Option<Vec<u8>>,
+    pending_escape: bool,
+    outer: Option<OuterString>,
     screens: [ImageBudget; 2],
+}
+
+// Ghostty reports the ESC byte as a string end even before seeing the
+// following backslash. Guard direct graphics admission through a complete
+// OSC/DCS terminator. A doubled ESC in tmux passthrough is still payload.
+#[derive(Default)]
+struct OuterString {
+    osc: bool,
+    escape: bool,
+}
+
+impl OuterString {
+    fn ended(&mut self, bytes: &[u8]) -> bool {
+        for &byte in bytes {
+            if matches!(byte, 0x18 | 0x1a)
+                || (self.osc && byte == 7)
+                || (self.escape && byte == b'\\')
+            {
+                return true;
+            }
+            self.escape = !self.escape && byte == 0x1b;
+        }
+        false
+    }
 }
 
 impl ImageInput {
@@ -92,9 +120,22 @@ impl ImageInput {
         }
     }
 
-    pub fn write(&mut self, terminal: &mut Terminal<'_, '_>, mut bytes: &[u8]) {
+    pub fn write(
+        &mut self,
+        terminal: &mut Terminal<'_, '_>,
+        mut bytes: &[u8],
+        reply: impl Fn(&[u8]),
+    ) {
         while !bytes.is_empty() {
             if let Some(mut body) = self.body.take() {
+                if std::mem::take(&mut self.pending_escape) {
+                    self.finish(terminal, body, bytes[0] == b'\\', &reply);
+                    terminal.vt_write(b"\x1b");
+                    if let Some(outer) = &mut self.outer {
+                        outer.ended(b"\x1b");
+                    }
+                    continue;
+                }
                 let len = bytes
                     .iter()
                     .position(|byte| !(32..127).contains(byte))
@@ -106,23 +147,55 @@ impl ImageInput {
                 } else {
                     body.extend_from_slice(&bytes[..len]);
                     bytes = &bytes[len..];
-                    let Some(&end) = bytes.first() else {
+                    if bytes.is_empty() || bytes == b"\x1b" {
+                        self.pending_escape = !bytes.is_empty();
                         self.body = Some(body);
                         return;
-                    };
-                    if self.enabled && matches!(end, 0x1b | 0x9c) && body.starts_with(b"G") {
-                        self.admit(terminal, body);
-                    } else {
-                        terminal.vt_write(b"!");
-                        self.abort_upload(terminal);
                     }
+                    self.finish(
+                        terminal,
+                        body,
+                        bytes.starts_with(b"\x1b\\") || bytes[0] == 0x9c,
+                        &reply,
+                    );
                 }
             }
-            let Ok(Some(start)) = terminal.vt_write_until(bytes, Boundary::APC_START) else {
+            let starts = Boundary::APC_START | Boundary::OSC_START | Boundary::DCS_START;
+            let Ok(stop) = terminal.vt_write_until(bytes, starts) else {
                 return;
             };
+            let consumed = stop.as_ref().map_or(bytes.len(), |start| start.consumed);
+            // Only APC delimiters belong between chunks. Leave a direct
+            // feature query in the middle alone, but never let a fragment
+            // outlive ordinary output, RIS or a screen switch.
+            if self.screens.iter().any(|screen| screen.upload.is_some())
+                && bytes[..consumed]
+                    .iter()
+                    .any(|byte| !matches!(byte, 0x1b | b'\\' | b'_' | 0x9c | 0x9f))
+            {
+                for screen in &mut self.screens {
+                    screen.upload = None;
+                }
+            }
+            if self
+                .outer
+                .as_mut()
+                .is_some_and(|s| s.ended(&bytes[..consumed]))
+            {
+                self.outer = None;
+            }
+            let Some(start) = stop else { return };
             bytes = &bytes[start.consumed..];
-            self.body = Some(Vec::new());
+            if start.reached.contains(Boundary::APC_START) {
+                // SOS and PM share the APC parser. Neither is Kitty.
+                let direct = self.outer.is_none() && matches!(start.byte, Some(b'_' | 0x9f));
+                self.body = Some(if direct { Vec::new() } else { vec![b'!'] });
+            } else if self.outer.is_none() {
+                self.outer = Some(OuterString {
+                    osc: start.reached.contains(Boundary::OSC_START),
+                    ..Default::default()
+                });
+            }
         }
     }
 
@@ -132,7 +205,18 @@ impl ImageInput {
         }
     }
 
-    fn admit(&mut self, terminal: &mut Terminal<'_, '_>, body: Vec<u8>) {
+    fn finish(
+        &mut self,
+        terminal: &mut Terminal<'_, '_>,
+        body: Vec<u8>,
+        terminated: bool,
+        reply: &impl Fn(&[u8]),
+    ) {
+        if !self.enabled || !terminated || !body.starts_with(b"G") {
+            terminal.vt_write(b"!");
+            self.abort_upload(terminal);
+            return;
+        }
         let Ok(screen) = terminal.active_screen() else {
             return;
         };
@@ -143,6 +227,12 @@ impl ImageInput {
         let Some((controls, payload)) = Controls::parse(&command) else {
             return;
         };
+        if controls.action() == "q" && controls.get(b'e').is_some() {
+            if let Some(response) = controls.feature_reply(payload) {
+                reply(response.as_bytes());
+            }
+            return;
+        }
         if !controls.allowed(payload) {
             return;
         }
@@ -178,7 +268,7 @@ impl ImageBudget {
             if controls.action() != "d" {
                 self.upload = previous;
             }
-            return (!more).then_some(body);
+            return (!more || controls.get(b'e').is_some()).then_some(body);
         }
         if let Some(mut upload) = previous {
             if !controls
@@ -299,6 +389,46 @@ impl<'a> Controls<'a> {
         self.get(key).map_or(0, |v| v.parse().unwrap_or(u32::MAX))
     }
 
+    // The pinned engine treats e= queries as ordinary uploads. Answer only
+    // tested direct features here, with a fixed vocabulary and no data echo.
+    fn feature_reply(&self, payload: &[u8]) -> Option<String> {
+        let id = self.number(b'i');
+        let quiet = self.number(b'q');
+        if id == 0 || quiet >= 2 || self.get(b'I').is_some() {
+            return None;
+        }
+        let action = self.get(b'e')?;
+        if !matches!(action, "T" | "f")
+            || !matches!(self.get(b't'), None | Some("d"))
+            || !payload.is_empty()
+        {
+            return Some(format!("\x1b_Gi={id};EINVAL: unsupported feature\x1b\\"));
+        }
+        if quiet != 0 {
+            return None;
+        }
+        let mut response = format!("\x1b_Gi={id},e={action}");
+        if self.get(b'o') == Some("z") {
+            response.push_str(",o=z");
+        }
+        if let Some(format @ ("24" | "32" | "100")) = self.get(b'f') {
+            response.push_str(",f=");
+            response.push_str(format);
+        }
+        // All image storage is in memory (N). U selects placeholder cells.
+        // A root frame edit r=1 can overwrite rather than blend with X=1.
+        let flags = if action == "T" { "NCU" } else { "NrX" };
+        for key in flags.bytes() {
+            if self.get(key) == Some("1") {
+                response.push(',');
+                response.push(char::from(key));
+                response.push_str("=1");
+            }
+        }
+        response.push_str(";OK\x1b\\");
+        Some(response)
+    }
+
     fn allowed(&self, payload: &[u8]) -> bool {
         if matches!(self.action(), "p" | "T")
             && (self.number(b'c') > 1024 || self.number(b'r') > 1024)
@@ -392,7 +522,7 @@ impl FrameGraphics {
                 continue;
             };
             let generation = p.image_generation()?;
-            let placement = ImagePlacement {
+            let mut placement = ImagePlacement {
                 id,
                 generation,
                 width: image.width()?,
@@ -415,6 +545,23 @@ impl FrameGraphics {
                 source_height: p.source_height()?,
                 placement_id: p.kitty_placement_id()?.unwrap_or(0),
             };
+            if p.kitty_kind()? == Some(KittyPlacementKind::Virtual)
+                && placement.width != 0
+                && placement.height != 0
+            {
+                // Ghostty reports one crop per placeholder row. A visible
+                // fraction of a texel can round to zero pixels or start one
+                // past the edge, e.g. a 1px image enlarged to four rows.
+                // Keep its destination and sample the nearest valid texel.
+                placement.source_x = placement.source_x.min(placement.width - 1);
+                placement.source_y = placement.source_y.min(placement.height - 1);
+                placement.source_width = placement
+                    .source_width
+                    .clamp(1, placement.width - placement.source_x);
+                placement.source_height = placement
+                    .source_height
+                    .clamp(1, placement.height - placement.source_y);
+            }
             if !placement.valid() || generation != image.generation()? {
                 continue;
             }

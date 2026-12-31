@@ -20,7 +20,7 @@ import {
 import type { TerminalViewMode } from "./terminal/terminalViewMode";
 import type { TerminalTheme } from "./terminal/appearance";
 import type { TerminalDisplay, TerminalHost } from "./terminal/terminalHost";
-import { tauriTerminal } from "./tauriTerminal";
+import { setTerminalGraphics, tauriTerminal } from "./tauriTerminal";
 
 export type Transport = "ssh" | "mosh";
 export type LocalKind = "desktop" | "termux";
@@ -69,6 +69,7 @@ export function useSessionNavigation(
   onEnded: (id: number) => void,
   theme: TerminalTheme,
   agentView: number | null,
+  graphicsEnabled: boolean,
 ) {
   const [navigation, setNavigation] = useState<SessionNavigation>({
     screen: "connect",
@@ -112,6 +113,31 @@ export function useSessionNavigation(
   }, []);
   const connectionAttempt = useRef<{ openOnConnect: boolean } | null>(null);
   const { screen, sessions, error } = navigation;
+  // Settings apply to every live SSH session, including background tabs.
+  // Tauri commands are concurrent, so serialize rapid preference changes.
+  const imageModes = useRef(
+    new Map<number, { enabled: boolean; update: Promise<void> }>(),
+  );
+  useEffect(() => {
+    for (const { id } of sessions) {
+      const mode = imageModes.current.get(id);
+      if (!mode || mode.enabled === graphicsEnabled) continue;
+      mode.enabled = graphicsEnabled;
+      mode.update = mode.update
+        .then(() => {
+          if (imageModes.current.has(id))
+            return setTerminalGraphics(id, graphicsEnabled);
+        })
+        .catch(() => {
+          if (imageModes.current.has(id)) {
+            setNavigation((state) => ({
+              ...state,
+              error: "Could not update SSH terminal images.",
+            }));
+          }
+        });
+    }
+  }, [graphicsEnabled, sessions]);
   const active = useRef(screen);
   useEffect(() => {
     active.current = screen;
@@ -183,6 +209,8 @@ export function useSessionNavigation(
   ): Promise<void> => {
     if (!isTauri() || connectionAttempt.current) return;
     setRetry(null);
+    const graphics =
+      graphicsEnabled && (request.transport ?? "ssh") === "ssh";
     const workspace =
       "workspace" in request && request.transport !== "mosh"
         ? request.workspace || null
@@ -230,6 +258,7 @@ export function useSessionNavigation(
           return;
         }
         if (event.type === "status" && event.status === "disconnected") {
+          imageModes.current.delete(sessionId);
           onEnded(sessionId);
           const ending = terminating.current.delete(sessionId);
           const intentional = detached.current.delete(sessionId) || ending;
@@ -303,14 +332,14 @@ export function useSessionNavigation(
                 transport,
                 profileId: request.profile.id,
                 secret: request.secret,
-                grid,
+                grid: { ...grid, graphics },
                 display,
                 events,
               })
             : await invoke<number>("session_connect", {
                 workspace,
                 transport,
-                options: { ...request, ...grid },
+                options: { ...request, ...grid, graphics },
                 display,
                 events,
               });
@@ -340,6 +369,11 @@ export function useSessionNavigation(
         viewMode: destination.transport === "ssh" ? defaultView : "terminal",
       };
       id = sessionId;
+      if (destination.transport === "ssh")
+        imageModes.current.set(sessionId, {
+          enabled: graphics,
+          update: Promise.resolve(),
+        });
       const openOnConnect = attempt.openOnConnect;
       setNavigation((state) => ({
         ...state,

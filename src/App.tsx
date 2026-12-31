@@ -28,6 +28,7 @@ import { ComposerBar } from "./terminal/ComposerBar";
 import { loadShortcuts, shortcutStorageKey } from "./terminal/shortcuts";
 import { KeyBar } from "./terminal/KeyBar";
 import { getRendererFlag, RENDERER_FLAGS } from "./terminal/rendererFlags";
+import { supportsTerminalImages } from "./terminal/terminalImages";
 import {
   applyTheme,
   loadAppearance,
@@ -169,6 +170,21 @@ function App() {
     readSystemLightTheme,
   );
   const theme = resolveTheme(appearance, systemLight);
+  const [imagesSupported] = useState(supportsTerminalImages);
+  const [imagesWanted, setImagesWanted] = useState(
+    () => !getRendererFlag("disableImages"),
+  );
+  const graphicsEnabled = imagesSupported && imagesWanted && theme !== "eink";
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        RENDERER_FLAGS.disableImages.localStorageKey,
+        imagesWanted ? "0" : "1",
+      );
+    } catch {
+      // The current app run still honors the preference.
+    }
+  }, [imagesWanted]);
   useLayoutEffect(() => applyTheme(theme), [theme]);
   useEffect(() => {
     try {
@@ -213,7 +229,13 @@ function App() {
     disconnect,
     stopRecovery,
     minimize,
-  } = useSessionNavigation(defaultView, agents.forget, theme, agents.view);
+  } = useSessionNavigation(
+    defaultView,
+    agents.forget,
+    theme,
+    agents.view,
+    graphicsEnabled,
+  );
   const checkedStartupVault = useRef(false);
   const takeStartupUnlock = useCallback(() => {
     if (checkedStartupVault.current) return false;
@@ -376,6 +398,8 @@ function App() {
       defaultView={defaultView}
       onDefaultView={setDefaultView}
       theme={theme}
+      graphicsEnabled={graphicsEnabled}
+      onGraphics={imagesSupported ? setImagesWanted : undefined}
       appearance={appearance}
       onAppearance={setAppearance}
       booxRefresh={{
@@ -474,6 +498,8 @@ interface TerminalWorkspaceProps {
   defaultView: TerminalViewMode;
   onDefaultView: (view: TerminalViewMode) => void;
   theme: TerminalTheme;
+  graphicsEnabled: boolean;
+  onGraphics: ((enabled: boolean) => void) | undefined;
   appearance: AppearancePreference;
   onAppearance: (appearance: AppearancePreference) => void;
   booxRefresh: BooxRefreshSettings;
@@ -500,6 +526,8 @@ function TerminalWorkspace({
   defaultView,
   onDefaultView,
   theme,
+  graphicsEnabled,
+  onGraphics,
   appearance,
   onAppearance,
   booxRefresh,
@@ -595,6 +623,7 @@ function TerminalWorkspace({
   const {
     feedFailed,
     snapshot,
+    images,
     uiSnapshot,
     uiSnapshotRef,
     rendererMetrics,
@@ -604,6 +633,8 @@ function TerminalWorkspace({
     session,
     viewMode === "blocks" && !!host.readFeed,
     setActionError,
+    graphicsEnabled,
+    onGraphics,
   );
   const hasSession = sessionId !== null;
   const connected = session.status === "connected";
@@ -650,6 +681,7 @@ function TerminalWorkspace({
   const modeDisabled =
     local ||
     !SHITTY_UI_PREVIEW ||
+    !!snapshot?.images.length ||
     (!feedAvailable && (legacyLiveLayout || !snapshot));
   const showingShittyUi = viewMode === "blocks" && !modeDisabled;
   const feedPresented =
@@ -1088,6 +1120,7 @@ function TerminalWorkspace({
       <div className="relative flex min-h-0 flex-1 flex-col overflow-clip group-has-[[data-saved-servers]]:hidden">
         <TerminalView
           snapshot={snapshot}
+          images={images}
           htmlGrid={htmlScreen ? gridDimensions : null}
           inactive={hasSession && (!inputReady || feedPresented)}
           theme={theme}
@@ -1293,6 +1326,8 @@ function TerminalWorkspace({
           onFontSize={changeFontSize}
           appearance={appearance}
           onAppearance={onAppearance}
+          graphicsEnabled={graphicsEnabled}
+          onGraphics={onGraphics}
           eInkHardware={eInkAvailable}
           booxRefresh={displayRefreshAvailable ? booxRefresh : undefined}
           onRefreshDisplay={

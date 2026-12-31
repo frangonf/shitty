@@ -36,6 +36,56 @@ fn a_client_without_image_support_does_not_advertise_it() {
 }
 
 #[test]
+fn feature_queries_are_ordered_quiet_and_do_not_disturb_chunks() {
+    let input = b"\x1b_Ga=T,i=7,f=32,s=1,v=1,m=1,q=2;/wAA\x1b\\\
+        \x1b_Ga=q,i=20,e=T,f=100,N=1,U=1\x1b\\\
+        \x1b_Ga=q,i=21,e=f,r=1,X=1\x1b\\\
+        \x1b_Ga=q,i=22,e=T,f=24,o=z,N=0,U=0,C=0,Z=7\x1b\\\
+        \x1b_Ga=q,i=23,e=T,f=100,q=1\x1b\\\
+        \x1b_Ga=q,i=24,e=T,t=f,q=2\x1b\\\
+        \x1b_Ga=q,i=25,e=f,q=2\x1b\\\
+        \x1b_Ga=q,e=T,f=100\x1b\\\
+        \x1b_Gm=0;/w==\x1b\\\x1b[5n";
+    for split in [1, 2, 5, 17, input.len()] {
+        let mut engine = enabled();
+        for chunk in input.chunks(split) {
+            engine.feed(chunk);
+        }
+        assert_eq!(
+            replies(&engine),
+            b"\x1b_Gi=20,e=T,f=100,N=1,U=1;OK\x1b\\\
+              \x1b_Gi=21,e=f,r=1,X=1;OK\x1b\\\
+              \x1b_Gi=22,e=T,o=z,f=24;OK\x1b\\\x1b[0n"
+        );
+        let p = engine.snapshot().unwrap().images[0];
+        assert_eq!(
+            engine.image(7, p.generation).unwrap().as_ref(),
+            [255, 0, 0, 255]
+        );
+    }
+}
+
+#[test]
+fn embedded_or_cancelled_queries_never_reply() {
+    let mut engine = enabled();
+    for wrapper in [
+        "\x1b]2;title \x1b_Ga=q,i=7,e=T,U=1\x1b\\\x07",
+        "\x1bPq\x1b_Ga=q,i=7,s=1,v=1;AAAA/w==\x1b\\\x1b\\",
+        "\x1bPtmux;\x1b\x1b[0m\x1b\x1b_Ga=q,i=7,e=f,r=1\x1b\x1b\\\x1b\x1b_Ga=q,i=8,s=1,v=1;AAAA/w==\x1b\x1b\\\x1b\\",
+        "\x1bXGa=q,i=7,e=T,U=1\x1b\\",
+        "\x1b_Ga=q,i=7,e=T,U=1\x18",
+        "\x1b_Ga=q,i=7,e=T,U=1\x1b[0m",
+    ] {
+        for byte in wrapper.as_bytes() {
+            engine.feed(&[*byte]);
+        }
+        assert!(replies(&engine).is_empty());
+        engine.feed(TGK_QUERY);
+        assert_eq!(replies(&engine), b"\x1b_Gi=1;OK\x1b\\");
+    }
+}
+
+#[test]
 fn direct_probes_reply_in_order_and_disabling_revokes_assets() {
     let mut engine = enabled();
     for byte in PIXEL_QUERY.iter().chain(TGK_QUERY) {
@@ -62,6 +112,10 @@ fn snapshots_carry_identity_and_geometry_without_repeating_rgba() {
     engine.feed(RED);
     let mut red = engine.snapshot().unwrap();
     assert_eq!(red, Snapshot::decode(&red.encode()).unwrap());
+    let mut mislabeled = red.encode();
+    assert_eq!(&mislabeled[4..8], &2u32.to_le_bytes());
+    mislabeled[4..8].copy_from_slice(&1u32.to_le_bytes());
+    assert!(Snapshot::decode(&mislabeled).is_err());
     let place = red.images[0];
     assert_eq!((place.id, place.placement_id), (7, 4));
     assert_eq!((place.col, place.row), (2, 1));
@@ -176,6 +230,38 @@ fn placeholder_cells_use_ghostty_virtual_placement_geometry() {
 }
 
 #[test]
+fn multi_row_unicode_runs_can_each_sample_from_a_one_pixel_asset() {
+    let mut engine = GhosttyEngine::new(80, 24, 10_000).unwrap();
+    engine.resize(24, 80, 9, 18).unwrap();
+    engine.set_graphics(true).unwrap();
+    // A nonzero high ID byte is carried by the third diacritic in each
+    // row's first cell. Continuation cells inherit the first cell's ID.
+    engine.feed(b"\x1b_Ga=T,i=1787734102,p=1,f=24,s=1,v=1,c=8,r=4,U=1,q=1;/wAA\x1b\\");
+    for row in ['\u{305}', '\u{30d}', '\u{30e}', '\u{310}'] {
+        engine.feed(
+            format!(
+                "\x1b[38;2;142;168;86m\u{10eeee}{row}\u{305}\u{7f1}{}\x1b[39m\r\n",
+                "\u{10eeee}".repeat(7)
+            )
+            .as_bytes(),
+        );
+    }
+    let frame = engine.snapshot().unwrap();
+    assert_eq!(frame.images.len(), 4);
+    for p in &frame.images {
+        assert_eq!(
+            (p.source_x, p.source_y, p.source_width, p.source_height),
+            (0, 0, 1, 1)
+        );
+        assert_eq!((p.pixel_width, p.pixel_height), (72, 18));
+        assert_eq!(
+            engine.image(p.id, p.generation).unwrap().as_ref(),
+            [255, 0, 0, 255]
+        );
+    }
+}
+
+#[test]
 fn primary_command_history_keeps_text_without_image_data_or_placeholder_marks() {
     let mut engine = GhosttyEngine::new(40, 8, 10_000).unwrap();
     engine.resize(8, 40, 8, 16).unwrap();
@@ -261,6 +347,21 @@ fn disabled_remains_disabled_after_screen_switch_reset_and_interrupted_upload() 
     engine.set_graphics(true).unwrap();
     engine.feed(b"\x1b_Gm=0;/w==\x1b\\");
     assert!(engine.snapshot().unwrap().images.is_empty());
+}
+
+#[test]
+fn incomplete_upload_cannot_resurrect_after_reset_or_screen_exit() {
+    for interruption in [b"\x1bc".as_slice(), b"\x1b[?1049h\x1b[?1049l"] {
+        let mut engine = enabled();
+        engine.feed(b"\x1b_Ga=T,i=7,f=32,s=1,v=1,m=1;/wAA\x1b\\");
+        for byte in interruption {
+            engine.feed(&[*byte]);
+        }
+        engine.feed(b"\x1b_Gm=0;/w==\x1b\\");
+        assert!(engine.snapshot().unwrap().images.is_empty());
+        engine.feed(RED);
+        assert_eq!(engine.snapshot().unwrap().images.len(), 1);
+    }
 }
 
 #[test]

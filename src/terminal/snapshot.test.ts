@@ -67,6 +67,15 @@ function graphicsFrame(): ArrayBuffer {
 }
 
 describe("image placement records", () => {
+  it("accepts existing text frames but rejects images presented as version one", () => {
+    const text = frameWithScroll(0, 1);
+    new DataView(text).setUint32(4, 1, true);
+    expect(decodeSnapshot(text).images).toEqual([]);
+    const image = graphicsFrame();
+    new DataView(image).setUint32(4, 1, true);
+    expect(() => decodeSnapshot(image)).toThrow(SnapshotDecodeError);
+  });
+
   it("preserves generations beyond Number precision, clipping and signed viewport coordinates", () => {
     const snapshot = decodeSnapshot(graphicsFrame());
     expect([snapshot.cellWidth, snapshot.cellHeight]).toEqual([8, 16]);

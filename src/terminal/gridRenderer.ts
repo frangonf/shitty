@@ -20,6 +20,7 @@ import {
   type Snapshot,
 } from "./snapshot";
 import { terminalPalette } from "./vtStyles";
+import { imageKey, type ImageSurfaces } from "./terminalImages";
 
 export interface GridMetrics {
   cellWidth: number;
@@ -177,6 +178,7 @@ export function paintGrid(
   hiddenRows = 0,
   theme: TerminalTheme = "dark",
   cursorRepairRow = -1,
+  images?: ImageSurfaces,
 ): void {
   context.textBaseline = "alphabetic";
   if ("fontKerning" in context) context.fontKerning = "none";
@@ -188,77 +190,137 @@ export function paintGrid(
   );
   const defaultBackground = palette.background(DEFAULT_COLOR);
 
-  if (snapshot.fullDamage || forceFullDamage) {
+  const composite =
+    theme !== "eink" && !!images?.size && !!snapshot.images.length;
+  const full = snapshot.fullDamage || forceFullDamage || composite;
+  if (full) {
     context.fillStyle = defaultBackground;
     context.fillRect(0, 0, width, snapshot.rows * metrics.cellHeight);
   }
 
-  for (let row = hiddenRows; row < snapshot.rows; row += 1) {
-    if (
-      !snapshot.fullDamage &&
-      !forceFullDamage &&
-      row !== cursorRepairRow &&
-      (snapshot.rowFlags(row) & ROW_DIRTY) === 0
-    ) {
-      continue;
-    }
-    const top = row * metrics.cellHeight;
-    context.fillStyle = defaultBackground;
-    context.fillRect(0, top, width, metrics.cellHeight);
-
-    const base = row * snapshot.cols;
-    for (let col = 0; col < snapshot.cols; col += 1) {
-      const index = base + col;
-      const flags = snapshot.cellFlags(index);
-      if ((flags & (FLAG_SPACER_HEAD | FLAG_SPACER_TAIL)) !== 0) continue;
-      const codepoint = snapshot.cellCodepoint(index);
-      const rawBackground = snapshot.cellBg(index);
+  function paintCells(pass: "all" | "backgrounds" | "text"): void {
+    for (let row = hiddenRows; row < snapshot.rows; row += 1) {
       if (
-        (codepoint === 0 || codepoint === 32) &&
-        rawBackground === DEFAULT_COLOR &&
-        flags === 0
+        !full &&
+        row !== cursorRepairRow &&
+        (snapshot.rowFlags(row) & ROW_DIRTY) === 0
       ) {
         continue;
       }
-      const rawForeground = snapshot.cellFg(index);
-      const columnSpan = (flags & FLAG_WIDE) !== 0 ? 2 : 1;
-      const reversed = (flags & FLAG_REVERSE) !== 0;
-      const foreground = reversed
-        ? palette.background(rawBackground)
-        : palette.foreground(rawForeground);
-      const background = reversed
-        ? palette.foreground(rawForeground)
-        : palette.background(rawBackground);
-      if (reversed || rawBackground !== DEFAULT_COLOR) {
-        context.fillStyle = background;
-        context.fillRect(
-          col * metrics.cellWidth,
-          top,
-          columnSpan * metrics.cellWidth,
-          metrics.cellHeight,
-        );
+      const top = row * metrics.cellHeight;
+      if (pass === "all") {
+        context.fillStyle = defaultBackground;
+        context.fillRect(0, top, width, metrics.cellHeight);
       }
-      if (codepoint !== 0 && (flags & FLAG_HIDDEN) === 0) {
-        setRunFont(context, metrics, flags);
-        context.fillStyle = foreground;
-        context.globalAlpha = (flags & FLAG_DIM) !== 0 ? palette.dimOpacity : 1;
-        context.fillText(
-          snapshot.graphemeAt(index),
-          col * metrics.cellWidth,
-          top + metrics.baseline,
-        );
-        context.globalAlpha = 1;
-        paintDecorations(
-          context,
-          col,
-          columnSpan,
-          flags,
-          row,
-          metrics,
-          foreground,
+
+      const base = row * snapshot.cols;
+      for (let col = 0; col < snapshot.cols; col += 1) {
+        const index = base + col;
+        const flags = snapshot.cellFlags(index);
+        if ((flags & (FLAG_SPACER_HEAD | FLAG_SPACER_TAIL)) !== 0) continue;
+        const codepoint = snapshot.cellCodepoint(index);
+        const rawBackground = snapshot.cellBg(index);
+        if (
+          (codepoint === 0 || codepoint === 32) &&
+          rawBackground === DEFAULT_COLOR &&
+          flags === 0
+        ) {
+          continue;
+        }
+        const rawForeground = snapshot.cellFg(index);
+        const columnSpan = (flags & FLAG_WIDE) !== 0 ? 2 : 1;
+        const reversed = (flags & FLAG_REVERSE) !== 0;
+        const foreground = reversed
+          ? palette.background(rawBackground)
+          : palette.foreground(rawForeground);
+        const background = reversed
+          ? palette.foreground(rawForeground)
+          : palette.background(rawBackground);
+        if (pass !== "text" && (reversed || rawBackground !== DEFAULT_COLOR)) {
+          context.fillStyle = background;
+          context.fillRect(
+            col * metrics.cellWidth,
+            top,
+            columnSpan * metrics.cellWidth,
+            metrics.cellHeight,
+          );
+        }
+        if (
+          pass !== "backgrounds" &&
+          codepoint !== 0 &&
+          (flags & FLAG_HIDDEN) === 0
+        ) {
+          setRunFont(context, metrics, flags);
+          context.fillStyle = foreground;
+          context.globalAlpha =
+            (flags & FLAG_DIM) !== 0 ? palette.dimOpacity : 1;
+          context.fillText(
+            snapshot.graphemeAt(index),
+            col * metrics.cellWidth,
+            top + metrics.baseline,
+          );
+          context.globalAlpha = 1;
+          paintDecorations(
+            context,
+            col,
+            columnSpan,
+            flags,
+            row,
+            metrics,
+            foreground,
+          );
+        }
+      }
+    }
+  }
+
+  if (composite) {
+    // Ghostty supplies a complete, stably z-sorted list with clipped source
+    // rectangles. Convert reported device pixels to the canvas's CSS units.
+    const scaleX = metrics.cellWidth / snapshot.cellWidth;
+    const scaleY = metrics.cellHeight / snapshot.cellHeight;
+    function paintLayer(layer: number) {
+      for (const p of snapshot.images) {
+        if (p.layer !== layer) continue;
+        const surface = images?.get(imageKey(p));
+        if (
+          !surface ||
+          surface.width !== p.width ||
+          surface.height !== p.height
+        )
+          continue;
+        context.drawImage(
+          surface,
+          p.sourceX,
+          p.sourceY,
+          p.sourceWidth,
+          p.sourceHeight,
+          p.col * metrics.cellWidth + p.offsetX * scaleX,
+          p.row * metrics.cellHeight + p.offsetY * scaleY,
+          p.pixelWidth * scaleX,
+          p.pixelHeight * scaleY,
         );
       }
     }
+    if (hiddenRows) {
+      context.save();
+      context.beginPath();
+      context.rect(
+        0,
+        hiddenRows * metrics.cellHeight,
+        width,
+        (snapshot.rows - hiddenRows) * metrics.cellHeight,
+      );
+      context.clip();
+    }
+    paintLayer(0);
+    paintCells("backgrounds");
+    paintLayer(1);
+    paintCells("text");
+    paintLayer(2);
+    if (hiddenRows) context.restore();
+  } else {
+    paintCells("all");
   }
 
   if (!snapshot.cursorVisible || snapshot.cursorY < hiddenRows) return;
@@ -287,7 +349,10 @@ export function paintGrid(
       break;
     case 0: {
       context.fillRect(cursorX, cursorY, metrics.cellWidth, metrics.cellHeight);
-      if ((cursorFlags & (FLAG_SPACER_HEAD | FLAG_SPACER_TAIL)) === 0) {
+      if (
+        (cursorFlags & (FLAG_SPACER_HEAD | FLAG_SPACER_TAIL | FLAG_HIDDEN)) ===
+        0
+      ) {
         const text = snapshot.graphemeAt(cursorIndex);
         if (text !== "") {
           setRunFont(context, metrics, cursorFlags);

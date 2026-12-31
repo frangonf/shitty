@@ -7,7 +7,9 @@
 
 /// Snapshot magic: the bytes `s`, `h`, `i`, `t` read little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"shit");
-/// Current snapshot format version.
+/// Text-only frames keep the byte-for-byte classic contract.
+const TEXT_VERSION: u32 = 1;
+/// Current graphics snapshot format version.
 pub const VERSION: u32 = 2;
 /// Header size in bytes.
 pub const HEADER_LEN: usize = 24 * std::mem::size_of::<u32>();
@@ -360,7 +362,11 @@ impl Snapshot {
         frame_flags |= u32::from(self.full_damage) * FRAME_FULL_DAMAGE;
         let header: [u32; 24] = [
             MAGIC,
-            VERSION,
+            if self.images.is_empty() {
+                TEXT_VERSION
+            } else {
+                VERSION
+            },
             HEADER_LEN as u32,
             self.sequence as u32,
             (self.sequence >> 32) as u32,
@@ -432,7 +438,7 @@ impl Snapshot {
             return Err(DecodeError::BadMagic(magic));
         }
         let version = read_u32(4);
-        if version != VERSION {
+        if version != VERSION && version != TEXT_VERSION {
             return Err(DecodeError::UnsupportedVersion(version));
         }
         if read_u32(8) as usize != HEADER_LEN {
@@ -462,7 +468,8 @@ impl Snapshot {
         let image_count = read_u32(84) as usize;
         let cell_width = read_u32(88);
         let cell_height = read_u32(92);
-        if image_count > MAX_PLACEMENTS
+        if (version == TEXT_VERSION && (image_count != 0 || cell_width != 0 || cell_height != 0))
+            || image_count > MAX_PLACEMENTS
             || (image_count > 0 && (cell_width == 0 || cell_height == 0))
         {
             return Err(DecodeError::InvalidLayout("invalid image header"));

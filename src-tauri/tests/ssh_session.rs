@@ -13,6 +13,7 @@ fn connection_options_require_a_host_user_and_nonzero_grid() {
         rows: 0,
         cell_width: 8,
         cell_height: 16,
+        graphics: false,
     };
     assert!(options.validate().is_err());
 
@@ -33,6 +34,7 @@ fn saved_key_wire_credentials_cannot_bypass_native_resolution() {
         "authentication": { "type": "savedKey", "keyId": "aabbccdd-1234-4321-abcd-0123456789ab", "passphrase": "runtime-only" },
         "cols": 80, "rows": 24, "cellWidth": 8, "cellHeight": 16
     })).unwrap();
+    assert!(!options.graphics);
     assert!(
         matches!(&options.authentication, Authentication::SavedKey { key_id, passphrase }
         if key_id == "aabbccdd-1234-4321-abcd-0123456789ab" && passphrase.as_deref() == Some("runtime-only"))

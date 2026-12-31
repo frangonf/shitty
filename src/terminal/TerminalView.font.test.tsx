@@ -351,6 +351,76 @@ describe("terminal font readiness", () => {
     }
   });
 
+  it("clears every old image pixel on deletion even when text rows are clean", async () => {
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: { load: () => Promise.resolve([]), ready: Promise.resolve() },
+    });
+    const fillRect = vi.fn();
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      measureText: () => ({
+        width: 90,
+        actualBoundingBoxAscent: 13,
+        actualBoundingBoxDescent: 3,
+      }),
+      setTransform() {},
+      fillRect,
+      drawImage,
+      fillText() {},
+    } as unknown as CanvasRenderingContext2D);
+    const visible = demoSnapshot();
+    const removed = demoSnapshot();
+    for (const snapshot of [visible, removed]) {
+      Object.defineProperties(snapshot, {
+        fullDamage: { value: false },
+        cursorVisible: { value: false },
+        cellWidth: { value: 9 },
+        cellHeight: { value: 20 },
+      });
+      vi.spyOn(snapshot, "rowFlags").mockReturnValue(0);
+    }
+    Object.defineProperty(visible, "images", {
+      value: [
+        {
+          id: 1,
+          generation: "7",
+          layer: 1,
+          width: 1,
+          height: 1,
+          col: 0,
+          row: 0,
+          offsetX: 0,
+          offsetY: 0,
+          pixelWidth: 9,
+          pixelHeight: 20,
+          sourceX: 0,
+          sourceY: 0,
+          sourceWidth: 1,
+          sourceHeight: 1,
+        },
+      ],
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const images = new Map([["1:7", canvas]]);
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(() =>
+        Promise.resolve(
+          root.render(<TerminalView snapshot={visible} images={images} />),
+        ),
+      );
+      expect(drawImage).toHaveBeenCalledOnce();
+      fillRect.mockClear();
+      act(() => root.render(<TerminalView snapshot={removed} />));
+      expect(drawImage).toHaveBeenCalledOnce();
+      expect(fillRect).toHaveBeenCalledWith(0, 0, 432, 400);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it("erases a hidden cursor even when Ghostty reports no dirty rows", async () => {
     Object.defineProperty(document, "fonts", {
       configurable: true,

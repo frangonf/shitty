@@ -159,6 +159,39 @@ impl SessionManager {
             .map_err(Into::into)
     }
 
+    pub async fn graphics(&self, session_id: u64, enabled: bool) -> Result<(), ManagerError> {
+        let entry = self.sessions.entry(session_id).await?;
+        if !entry
+            .access
+            .is_some_and(|remote| remote.supports_graphics())
+        {
+            return Err(ManagerError::new("Terminal images require SSH."));
+        }
+        entry
+            .terminal
+            .graphics(enabled, None)
+            .await
+            .map_err(Into::into)
+    }
+
+    /// The end of a session revokes its images. A viewer reading its last
+    /// frame gets the same empty answer as for a replaced generation.
+    pub async fn image(
+        &self,
+        session_id: u64,
+        id: u32,
+        generation: u64,
+    ) -> Result<bytes::Bytes, ManagerError> {
+        let Ok(entry) = self.sessions.entry(session_id).await else {
+            return Ok(bytes::Bytes::new());
+        };
+        Ok(entry
+            .terminal
+            .image(id, generation)
+            .await
+            .unwrap_or_default())
+    }
+
     pub async fn ui_update(
         &self,
         session_id: u64,

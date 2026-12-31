@@ -5,7 +5,7 @@
 
 use std::cell::{Cell as ValueCell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use libghostty_vt::color::Rgb;
 use libghostty_vt::effect::{
@@ -270,6 +270,8 @@ struct FrameRenderer {
 pub struct GhosttyEngine {
     terminal: Terminal<'static, 'static>,
     images: ImageInput,
+    image_clock: Instant,
+    pub(super) animation_deadline: Option<Instant>,
     renderer: Rc<RefCell<FrameRenderer>>,
     key_encoder: KeyEncoder<'static>,
     mouse_encoder: MouseEncoder<'static>,
@@ -442,6 +444,8 @@ impl GhosttyEngine {
         Ok(Self {
             terminal,
             images: ImageInput::default(),
+            image_clock: Instant::now(),
+            animation_deadline: None,
             renderer,
             key_encoder: KeyEncoder::new()?,
             mouse_encoder: MouseEncoder::new()?,
@@ -473,10 +477,13 @@ impl GhosttyEngine {
             self.terminal
                 .resize(size.columns, size.rows, size.cell_width, size.cell_height)?;
         } else {
+            self.animation_deadline = None;
             let mut renderer = self.renderer.borrow_mut();
             renderer.graphics.clear();
             if let Some(Ok(frame)) = renderer.buffered.as_mut() {
                 frame.images.clear();
+                frame.cell_width = 0;
+                frame.cell_height = 0;
             }
         }
         Ok(())
@@ -486,16 +493,46 @@ impl GhosttyEngine {
         self.renderer.borrow().graphics.image(id, generation)
     }
 
+    pub(super) fn initial_cell_size(&mut self, width: u32, height: u32) -> Result<(), Error> {
+        let size = self.size.get();
+        self.resize(size.rows, size.columns, width, height)
+    }
+
+    fn tick_images(&mut self) -> Result<(), Error> {
+        self.animation_deadline = None;
+        if self.images.enabled && self.render_hold.get().is_none() {
+            let now = Instant::now();
+            let elapsed = now.duration_since(self.image_clock).as_millis() as u64;
+            if let Some(next) = self.terminal.kitty_graphics()?.tick_animation(elapsed)? {
+                // Use the animation clock only to request frames. Never drive
+                // idle WebViews faster than 30 Hz (15 Hz on mobile).
+                let min_gap = if cfg!(any(target_os = "android", target_os = "ios")) {
+                    67
+                } else {
+                    34
+                };
+                let delay = Duration::from_millis(next.saturating_sub(elapsed).max(min_gap));
+                self.animation_deadline = now.checked_add(delay);
+            }
+        }
+        Ok(())
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) {
         let observed = self.observer.observe(bytes);
         let mut offset = 0;
         for observed in observed {
             self.images
-                .write(&mut self.terminal, &bytes[offset..observed.end]);
+                .write(&mut self.terminal, &bytes[offset..observed.end], |reply| {
+                    self.effects.write(reply)
+                });
             self.handle_semantic_event(observed.event);
             offset = observed.end;
         }
-        self.images.write(&mut self.terminal, &bytes[offset..]);
+        self.images
+            .write(&mut self.terminal, &bytes[offset..], |reply| {
+                self.effects.write(reply)
+            });
         self.semantic_revision = self.semantic_revision.wrapping_add(1);
     }
 
@@ -1217,6 +1254,7 @@ impl GhosttyEngine {
     }
 
     pub fn snapshot(&mut self) -> Result<Snapshot, Error> {
+        self.tick_images()?;
         let mut renderer = self.renderer.borrow_mut();
         let buffered = renderer.buffered.take();
         let mut output = match buffered {
@@ -1243,6 +1281,9 @@ impl GhosttyEngine {
         };
         renderer.completed_since_pull = false;
         renderer.graphics.publish();
+        if output.images.is_empty() {
+            self.animation_deadline = None;
+        }
         self.sequence = self.sequence.wrapping_add(1);
         output.sequence = self.sequence;
         Ok(output)

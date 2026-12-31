@@ -66,6 +66,7 @@
 !/src-tauri/tests/**
 !/src-tauri/examples/render_bench.rs
 !/src-tauri/examples/refresh_pi_vt_fixture.rs
+!/src-tauri/examples/terminal_images.rs
 !/src-tauri/tauri.conf.json
 !/test-fixtures/vt/README.md
 !/test-fixtures/vt/pi-regular.vt

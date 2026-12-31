@@ -1,6 +1,7 @@
 /** Mirrors `src-tauri/src/engine/snapshot.rs` snapshot format version 2. */
 
 export const MAGIC = 0x74696873;
+const TEXT_VERSION = 1;
 export const VERSION = 2;
 export const HEADER_LEN = 96;
 export const CELL_LEN = 16;
@@ -231,7 +232,7 @@ export function decodeSnapshot(buffer: ArrayBuffer): Snapshot {
   if (word(0) !== MAGIC) {
     throw new SnapshotDecodeError("bad snapshot magic");
   }
-  if (word(4) !== VERSION) {
+  if (word(4) !== VERSION && word(4) !== TEXT_VERSION) {
     throw new SnapshotDecodeError(`unsupported snapshot version ${word(4)}`);
   }
   if (word(8) !== HEADER_LEN) {
@@ -255,7 +256,11 @@ export function decodeSnapshot(buffer: ArrayBuffer): Snapshot {
   const expectedRowsOffset = HEADER_LEN + cols * rows * CELL_LEN;
   const expectedExtrasOffset = expectedRowsOffset + rows * ROW_LEN;
   const imageCount = word(84);
-  if (imageCount > 512 || (imageCount && (!word(88) || !word(92)))) {
+  if (
+    (word(4) === TEXT_VERSION && (imageCount || word(88) || word(92))) ||
+    imageCount > 512 ||
+    (imageCount && (!word(88) || !word(92)))
+  ) {
     throw new SnapshotDecodeError("invalid image header");
   }
   const imagesOffset = expectedExtrasOffset + extrasLength;
@@ -330,7 +335,7 @@ export function demoSnapshot(): Snapshot {
 
   const header = [
     MAGIC,
-    VERSION,
+    TEXT_VERSION,
     HEADER_LEN,
     0,
     0,

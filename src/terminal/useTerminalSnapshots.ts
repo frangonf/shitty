@@ -14,6 +14,7 @@ import {
 } from "./liveVtModel";
 import { RendererMetrics, skippedFrameCount } from "./renderMetrics";
 import type { Snapshot } from "./snapshot";
+import { TerminalImageCache, type ImageSurfaces } from "./terminalImages";
 
 // Each workspace is keyed by session ID, so a switch gets fresh pull state.
 export function useTerminalSnapshots(
@@ -21,8 +22,17 @@ export function useTerminalSnapshots(
   session: { frameRevision: number; uiRevision: number },
   requestLiveFrame: boolean,
   setActionError: (message: string) => void,
+  graphicsEnabled = false,
+  onGraphics?: (enabled: boolean) => void,
 ) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [images, setImages] = useState<ImageSurfaces>();
+  const imageFailure = useEffectEvent(() => {
+    onGraphics?.(false);
+    setActionError(
+      "SSH terminal images were disabled after a read error. You can try again in Settings.",
+    );
+  });
 
   const [uiSnapshot, setUiSnapshot] = useState<ShittyUiSnapshot | null>(null);
   const [feedFailed, setFeedFailed] = useState(false);
@@ -39,7 +49,7 @@ export function useTerminalSnapshots(
     if (skipped) rendererMetrics.frameSkipped(skipped);
     rendererMetrics.frameReceived(decoded.sequence);
     setLiveVtFrame(
-      needsModels && !decoded.altScreen
+      needsModels && !decoded.altScreen && !decoded.images.length
         ? deriveFrame(decoded, rendererMetrics)
         : null,
     );
@@ -49,17 +59,32 @@ export function useTerminalSnapshots(
   const currentRevision = useEffectEvent(() => session.frameRevision);
   useEffect(() => {
     let active = true;
+    const cache = new TerminalImageCache();
     const fail = (reason: unknown) => setActionError(String(reason));
     const grid = framePull(async () => {
       const revision = currentRevision();
       const decoded = await source.readFrame(rendererMetrics);
-      if (active) receiveFrame(decoded, revision);
+      if (!active) return;
+      let surfaces: ImageSurfaces | undefined;
+      if (graphicsEnabled && source.readImage) {
+        try {
+          surfaces = await cache.load(decoded.images, source.readImage);
+        } catch {
+          cache.close();
+          if (active) imageFailure();
+        }
+      }
+      if (active) {
+        setImages(surfaces);
+        receiveFrame(decoded, revision);
+      }
     }, fail);
     gridPull.current = grid;
     if (!source.readFeed) {
       feedPull.current = null;
       return () => {
         active = false;
+        cache.close();
         grid.close();
       };
     }
@@ -92,20 +117,22 @@ export function useTerminalSnapshots(
     feedPull.current = feed;
     return () => {
       active = false;
+      cache.close();
       grid.close();
       feed.close();
     };
-  }, [source, rendererMetrics, setActionError]);
+  }, [source, rendererMetrics, setActionError, graphicsEnabled]);
   useEffect(
     () => gridPull.current?.request(),
-    [session.frameRevision, needsModels, source],
+    [session.frameRevision, needsModels, source, graphicsEnabled],
   );
   useEffect(() => {
     if (source.readFeed) feedPull.current?.request();
-  }, [session.uiRevision, source]);
+  }, [session.uiRevision, source, graphicsEnabled]);
   return {
     feedFailed,
     snapshot,
+    images: graphicsEnabled ? images : undefined,
     uiSnapshot,
     uiSnapshotRef,
     rendererMetrics,

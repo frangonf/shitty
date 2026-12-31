@@ -10,6 +10,7 @@ import {
 
 import { deviceGrid, type GridDimensions } from "../connection";
 import type { TerminalTheme } from "./appearance";
+import type { ImageSurfaces } from "./terminalImages";
 import { getRendererFlag } from "./rendererFlags";
 import { fitGrid, measureGridMetrics, paintGrid } from "./gridRenderer";
 import { ROW_DIRTY, type Snapshot } from "./snapshot";
@@ -36,6 +37,7 @@ import {
 
 interface TerminalViewProps {
   snapshot: Snapshot | null;
+  images?: ImageSurfaces | undefined;
   htmlGrid?: { cellWidth: number; cellHeight: number } | null;
   fontSize?: number;
   onFontSize?: ((size: number) => void) | undefined;
@@ -89,6 +91,7 @@ function position(
 
 export function TerminalView({
   snapshot,
+  images,
   htmlGrid = null,
   fontSize = TERMINAL_FONT_SIZE,
   onFontSize,
@@ -102,7 +105,7 @@ export function TerminalView({
 }: TerminalViewProps) {
   const screen = useMemo(
     () =>
-      htmlGrid && snapshot
+      htmlGrid && snapshot && !snapshot.images.length
         ? deriveLiveVtModel(snapshot, { fullScreen: true })
         : null,
     [snapshot, htmlGrid],
@@ -274,8 +277,16 @@ export function TerminalView({
       previous !== null && snapshot.sequence > previous.sequence + 1;
     const gridChanged =
       previous?.cols !== snapshot.cols || previous?.rows !== snapshot.rows;
+    // Ghostty's row damage only describes text. Old pixels must disappear
+    // even if the image moved, changed generation, or was deleted on clean rows.
     const repaintAll =
-      resized || gridChanged || fontChanged || paletteChanged || skippedFrame;
+      resized ||
+      gridChanged ||
+      fontChanged ||
+      paletteChanged ||
+      skippedFrame ||
+      !!snapshot.images.length ||
+      !!previous?.images.length;
     paintGrid(
       context,
       snapshot,
@@ -284,6 +295,7 @@ export function TerminalView({
       0,
       theme,
       cursorRepairRow,
+      images,
     );
     // Dirty rows describe one frame. Repainting it for another reason must not
     // refresh those rows on the panel again.
@@ -331,6 +343,7 @@ export function TerminalView({
     }
   }, [
     snapshot,
+    images,
     debugPaint,
     theme,
     fontRevision,
