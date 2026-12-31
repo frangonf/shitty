@@ -46,10 +46,17 @@ function FrozenGrid({
     );
     const width = snapshot.cols * cellWidth;
     const height = snapshot.rows * cellHeight;
-    const ratio = window.devicePixelRatio || 1;
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
     canvas.style.width = `min(${width}px, 100cqw, ${(100 * width) / height}cqh)`;
+    // A previous frame can still have the old row and column counts after
+    // a resize. Allocate pixels for the fitted grid, even while the next
+    // frame is in flight.
+    const displayedWidth =
+      canvas.getBoundingClientRect().width || window.innerWidth;
+    const ratio =
+      (window.devicePixelRatio || 1) *
+      Math.min(1, displayedWidth / width, window.innerHeight / height);
+    canvas.width = Math.max(1, Math.round(width * ratio));
+    canvas.height = Math.max(1, Math.round(height * ratio));
     context.setTransform(
       canvas.width / (snapshot.cols * metrics.cellWidth),
       0,

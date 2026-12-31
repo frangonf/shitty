@@ -14,6 +14,57 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("fits the bitmap when a previous frame is selected during a resize", () => {
+  vi.stubGlobal("devicePixelRatio", 2.5);
+  vi.stubGlobal("innerWidth", 320);
+  vi.stubGlobal("innerHeight", 650);
+  vi.spyOn(
+    HTMLCanvasElement.prototype,
+    "getBoundingClientRect",
+  ).mockReturnValue(new DOMRect(8, 88, 304, 260));
+  const context = {
+    measureText: () => ({
+      width: 90,
+      actualBoundingBoxAscent: 13,
+      actualBoundingBoxDescent: 3,
+    }),
+    setTransform: vi.fn(),
+    fillRect: vi.fn(),
+    fillText: vi.fn(),
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    context as unknown as CanvasRenderingContext2D,
+  );
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <TerminalSelection
+          snapshot={demoSnapshot()}
+          cellWidth={19}
+          cellHeight={39}
+          theme="dark"
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    const canvas = host.querySelector("canvas")!;
+    expect([canvas.width, canvas.height]).toEqual([760, 650]);
+    expect(context.setTransform).toHaveBeenCalledWith(
+      760 / (48 * 9),
+      0,
+      0,
+      650 / (20 * 20),
+      0,
+      0,
+    );
+    expect(context.fillText).toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
 it("selects by drag or two taps, ignores extra touches and keeps the range for a copy retry", async () => {
   const snapshot = demoSnapshot();
   const writeText = vi
