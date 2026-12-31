@@ -113,13 +113,13 @@ async fn real_helper_opens_one_interactive_pty_and_propagates_exit() {
                     .await
                     .unwrap();
                 let child = helper(&path, &config, getuid().as_raw()).await;
-                assert!(send.send((child, port, stalled)).is_ok());
+                assert!(send.send((child, stalled)).is_ok());
                 Ok(())
             },
         };
         let manager = SessionManager::new(KnownHosts::default(), None);
         let (id, mut events) = manager.start_local(GRID, driver).await.unwrap();
-        let (child, port, mut stalled) = receive.await.unwrap();
+        let (child, mut stalled) = receive.await.unwrap();
         while let Some(event) = events.recv().await {
             match event {
                 SessionEvent::Status {
@@ -132,11 +132,6 @@ async fn real_helper_opens_one_interactive_pty_and_propagates_exit() {
         let mut bytes = vec![];
         stalled.read_to_end(&mut bytes).await.unwrap();
         assert_eq!(bytes.len(), 32);
-        assert!(
-            TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-                .await
-                .is_err()
-        );
         assert!(manager.connected(id).await.is_err());
         manager
             .text(id, "test -t 0 && test -t 1 && stty size </dev/tty\r".into())
@@ -189,6 +184,47 @@ async fn helper_rejects_another_uid_and_an_unauthenticated_listener() {
 }
 
 #[tokio::test]
+async fn closes_queued_peers_before_authorizing_one_shell() {
+    timeout(Duration::from_secs(5), async {
+        let (send, receive) = oneshot::channel();
+        let start = tokio::spawn(connect(GRID, move |config| async move {
+            assert!(send.send(config).is_ok());
+            Ok(())
+        }));
+        let config = receive.await.unwrap();
+        let address = (Ipv4Addr::LOCALHOST, port(&config));
+        let (_, key) = config.split_once(' ').unwrap();
+        let secret =
+            std::array::from_fn(|i| u8::from_str_radix(&key[i * 2..i * 2 + 2], 16).unwrap());
+        let mut helper = TcpStream::connect(address).await.unwrap();
+        let mut challenge = [0; 32];
+        helper.read_exact(&mut challenge).await.unwrap();
+        // Queue on the known live listener. A new connection after shutdown
+        // could reach another parallel fixture that reused the port.
+        let mut queued = TcpStream::connect(address).await.unwrap();
+        let nonce = [1; 32];
+        let answer = proof(&secret, b"termux-pty-v1", &challenge, &nonce)
+            .finalize()
+            .into_bytes();
+        helper.write_all(&nonce).await.unwrap();
+        helper.write_all(&answer).await.unwrap();
+        let mut reply = [0; 32];
+        helper.read_exact(&mut reply).await.unwrap();
+        proof(&secret, b"shitty-pty-v1", &challenge, &nonce)
+            .verify_slice(&reply)
+            .unwrap();
+        assert!(queued.read_u8().await.is_err());
+        let mut window = [0; 8];
+        helper.read_exact(&mut window).await.unwrap();
+        assert_eq!(window, size(24, 80, 640, 384));
+        helper.write_u8(1).await.unwrap();
+        assert!(start.await.unwrap().is_ok());
+    })
+    .await
+    .expect("one-use listener deadline");
+}
+
+#[tokio::test]
 async fn rejects_untrusted_peers_and_limits_startup_attempts() {
     timeout(Duration::from_secs(5), async {
         let (send, config) = oneshot::channel();
@@ -198,17 +234,19 @@ async fn rejects_untrusted_peers_and_limits_startup_attempts() {
         }));
         let address = (Ipv4Addr::LOCALHOST, config.await.unwrap());
         let mut previous = [0; 32];
+        let mut socket = TcpStream::connect(address).await.unwrap();
         for _ in 0..MAX_CANDIDATES {
-            let mut socket = TcpStream::connect(address).await.unwrap();
             let mut challenge = [0; 32];
             socket.read_exact(&mut challenge).await.unwrap();
             assert_ne!(challenge, previous);
             previous = challenge;
+            let queued = TcpStream::connect(address).await.unwrap();
             socket.write_all(&[0; 64]).await.unwrap();
             assert!(socket.read_u8().await.is_err());
+            socket = queued;
         }
         assert_eq!(start.await.unwrap().unwrap_err().to_string(), START_ERROR);
-        assert!(TcpStream::connect(address).await.is_err());
+        assert!(socket.read_u8().await.is_err());
     })
     .await
     .expect("attempt limit deadline");
@@ -228,6 +266,9 @@ async fn cancelling_during_launch_closes_the_listener_and_removes_the_session() 
         };
         let (id, mut events) = manager.start_local(GRID, driver).await.unwrap();
         let port = receive.await.unwrap();
+        let mut queued = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
         manager.disconnect(id).await.unwrap();
         while let Some(event) = events.recv().await {
             assert!(matches!(
@@ -238,11 +279,7 @@ async fn cancelling_during_launch_closes_the_listener_and_removes_the_session() 
             ));
         }
         assert!(manager.frame(id).await.is_err());
-        assert!(
-            TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-                .await
-                .is_err()
-        );
+        assert!(queued.read_u8().await.is_err());
     })
     .await
     .expect("launch cancellation deadline");
