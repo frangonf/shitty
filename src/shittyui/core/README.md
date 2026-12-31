@@ -17,5 +17,11 @@ recording under `@shittyui/core/protocol/`. Use `parseRecording` to validate
 a recording before replay. A stale base requires a fresh snapshot. A
 decoded grid alone provides no evidence of command boundaries or exit status.
 
+For live delivery, negotiate features against host policy with `negotiateFeed`
+and pass the local agreement to `new FeedReader(identity, agreement)`. Recheck
+`reader.canOffer(action)` together with host permissions at dispatch. The
+agreement schema and the stream vectors cover recovery, end and read-only
+behavior independently of the React viewer.
+
 The host owns storage, transport and authority. Treat command output as sensitive.
 The feed protocol is experimental. See the included AGPL license.

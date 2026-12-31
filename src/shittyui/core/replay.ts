@@ -1,9 +1,12 @@
 import {
   checkFeedLimits,
+  decodeFeedAgreement,
+  decodeFeedIdentity,
   decodeFeedEvent,
   FeedProtocolError,
   type FeedIdentity,
   type FeedAgreement,
+  type FeedAction,
   type FeedEvent,
 } from "./events.js";
 import {
@@ -53,14 +56,12 @@ export const MAX_RECORDING_EVENTS = 512;
 /** One instance per attachment. Accepted events and snapshots are immutable and owned by the reader. */
 export class FeedReader {
   readonly #history = new FeedHistory();
-  readonly #session: string;
-  readonly #epoch: string;
-  readonly #updates: boolean;
+  readonly #identity: FeedIdentity;
+  readonly #agreement: FeedAgreement;
   #event: FeedEvent | null = null;
   constructor(identity: FeedIdentity, agreement: FeedAgreement) {
-    this.#session = identity.session;
-    this.#epoch = identity.epoch;
-    this.#updates = agreement.features.includes("updates");
+    this.#identity = decodeFeedIdentity(identity);
+    this.#agreement = decodeFeedAgreement(agreement);
   }
   get snapshot() {
     return this.#history.snapshot;
@@ -75,11 +76,39 @@ export class FeedReader {
     return !this.snapshot || this.#history.needsRefresh;
   }
 
+  /** Recheck at dispatch time. The host still owns authorization and terminal mode. */
+  canOffer(action: FeedAction): boolean {
+    const snapshot = this.snapshot;
+    if (
+      !snapshot ||
+      this.needsSnapshot ||
+      this.end ||
+      !this.#agreement.features.includes(action)
+    )
+      return false;
+    if (action === "copy" || action === "share") return true;
+    const live = snapshot.items.at(-1);
+    if (snapshot.integration !== "active" || live?.kind !== "command")
+      return false;
+    if (action === "input")
+      return live.phase === "running" || live.phase === "editing";
+    return (
+      (action === "reuse" || action === "completions") &&
+      live.phase === "editing"
+    );
+  }
+
   receive(value: unknown): Delivery {
     const event = decodeFeedEvent(value);
-    if (event.session !== this.#session || event.epoch !== this.#epoch)
+    if (
+      event.session !== this.#identity.session ||
+      event.epoch !== this.#identity.epoch
+    )
       throw new FeedProtocolError("Event belongs to a different attachment");
-    if (event.type === "update" && !this.#updates)
+    if (
+      event.type === "update" &&
+      !this.#agreement.features.includes("updates")
+    )
       throw new FeedProtocolError("Updates were not negotiated");
     if (this.end) return "ignored";
     const current = this.snapshot?.revision ?? -1;

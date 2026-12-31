@@ -7,15 +7,16 @@ import {
 /** Experimental embedding envelope. Independent of the Rust snapshot version. */
 export const FEED_PROTOCOL = 1;
 
-export const FEED_FEATURES = [
+export const FEED_FEATURES = Object.freeze([
   "updates",
   "copy",
   "share",
   "input",
   "reuse",
   "completions",
-] as const;
+] as const);
 export type FeedFeature = (typeof FEED_FEATURES)[number];
+export type FeedAction = Exclude<FeedFeature, "updates">;
 
 export interface FeedOffer {
   versions: number[];
@@ -23,8 +24,8 @@ export interface FeedOffer {
 }
 
 export interface FeedAgreement {
-  version: typeof FEED_PROTOCOL;
-  features: readonly FeedFeature[];
+  readonly version: typeof FEED_PROTOCOL;
+  readonly features: readonly FeedFeature[];
 }
 
 export interface FeedIdentity {
@@ -68,6 +69,41 @@ function identifier(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9._-]{1,128}$/u.test(value);
 }
 
+/** Project only the attachment identity. An initial event may supply both fields. */
+export function decodeFeedIdentity(value: unknown): FeedIdentity {
+  const { session, epoch } = record(value);
+  if (!identifier(session) || !identifier(epoch)) {
+    throw new FeedProtocolError("Invalid feed identity");
+  }
+  return Object.freeze({ session, epoch });
+}
+
+/** Validate a host-owned decision. Only negotiation can determine the local policy intersection. */
+export function decodeFeedAgreement(value: unknown): FeedAgreement {
+  const data = record(value);
+  fields(data, ["version", "features"]);
+  const { version, features } = data;
+  if (
+    version !== FEED_PROTOCOL ||
+    !Array.isArray(features) ||
+    features.length > FEED_FEATURES.length
+  )
+    throw new FeedProtocolError("Invalid feed agreement");
+  const known = new Set<string>(FEED_FEATURES);
+  const accepted: FeedFeature[] = [];
+  for (const feature of features) {
+    if (typeof feature !== "string" || !known.delete(feature))
+      throw new FeedProtocolError("Unknown or duplicate feed feature");
+    accepted.push(feature as FeedFeature);
+  }
+  if (
+    !accepted.includes("input") &&
+    (accepted.includes("reuse") || accepted.includes("completions"))
+  )
+    throw new FeedProtocolError("Editing features require input");
+  return Object.freeze({ version, features: Object.freeze(accepted) });
+}
+
 export function decodeFeedOffer(value: unknown): FeedOffer {
   const data = record(value);
   fields(data, ["versions", "features"]);
@@ -98,12 +134,12 @@ export function negotiateFeed(
   const shared = FEED_FEATURES.filter(
     (f) => local.includes(f) && offer.features.includes(f),
   );
-  return {
+  return decodeFeedAgreement({
     version: FEED_PROTOCOL,
     features: shared.includes("input")
       ? shared
       : shared.filter((f) => f !== "reuse" && f !== "completions"),
-  };
+  });
 }
 
 // Own only the documented payload. Extension fields can be arbitrarily
@@ -129,10 +165,10 @@ function ownItem(item: FeedItem): FeedItem {
 
 export function decodeFeedEvent(value: unknown): FeedEvent {
   const data = record(value);
-  const { session, epoch, version, type } = data;
-  if (version !== FEED_PROTOCOL || !identifier(session) || !identifier(epoch)) {
-    throw new FeedProtocolError("Invalid feed identity or version");
-  }
+  const { version, type } = data;
+  const { session, epoch } = decodeFeedIdentity(data);
+  if (version !== FEED_PROTOCOL)
+    throw new FeedProtocolError("Invalid feed version");
   const header: Envelope = { version, session, epoch };
   const common = ["version", "session", "epoch", "type"];
   if (type === "end") {

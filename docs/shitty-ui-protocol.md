@@ -21,6 +21,14 @@ features. Reject duplicate values and unknown envelope or offer fields.
 An offer contains up to 16 positive safe integer versions and 32 feature
 identifiers. The host chooses the intersection with its local policy.
 
+The [agreement](../src/shittyui/protocol/agreement.schema.json) is a local
+decision for this attachment. Version 1 accepts only unique, recognized
+features. `reuse` and `completions` require `input`. Use `negotiateFeed` to
+intersect an offer with host policy. `decodeFeedAgreement` validates the
+shape of an existing local decision. Never use a peer's agreement as
+authorization. Both paths return a frozen copy. The reader validates the
+decision and both identity components when constructed.
+
 | Feature                | Agreed behavior                                                           |
 | ---------------------- | ------------------------------------------------------------------------- |
 | `updates`              | Allow retained history deltas. Keep full refresh available.               |
@@ -130,6 +138,13 @@ invalid events and `runtimeInvalid` events that pass schema checks but fail
 the decoder. Verify the recording in order, then drop the first update to
 test recovery. Schema validation alone cannot verify ordering or state.
 
+The `agreements` vectors also pair expected validity with data. Each
+`streams` case uses a new reader bound to the recording's first event and
+the case's agreement. Each step gives the zero-based recording index,
+delivery outcome, resulting revision and available actions in feature order.
+`rejected` means a protocol error. The last good view survives a rejection.
+Replay the indicated indexes literally, including gaps and duplicates.
+
 ## Use the headless reader
 
 For a live feed, construct a `FeedReader` with the expected identity and
@@ -138,6 +153,15 @@ the agreement from `negotiateFeed`. Call `receive` for every event. On
 `ignored` leaves the view unchanged. On `ended`, stop all controls.
 Treat messages and returned snapshots as immutable. Discard the reader
 when the attachment changes.
+
+Check `reader.canOffer(action)` before rendering a control and again when
+handling it. This excludes every action before the first snapshot, while
+recovering and after end. Copy and share otherwise require their negotiated
+feature. Input also needs active integration and a live tail. Reuse and
+completion need an editing tail. The host remains responsible for foreground
+terminal mode, authorization, valid text and user intent. A successful check
+never dispatches input. The playback playground hides copy controls during
+gaps and after end.
 
 For local playback, `replayFeed(events, agreement, count)` reconstructs
 a prefix of a recording of up to 512 events. The initial snapshot sets
