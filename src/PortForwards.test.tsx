@@ -96,11 +96,12 @@ it("starts and stops a validated local listener only on request", async () => {
   expect(node.textContent).not.toContain("127.0.0.1:8080");
 });
 
-it("recovers list errors, retains failed stops and refreshes on reopen", async () => {
+it("recovers list errors, checks failed stops and refreshes on reopen", async () => {
   vi.mocked(invoke)
     .mockRejectedValueOnce("Connection ended.")
     .mockResolvedValueOnce([{ ...rule, destinationHost: "::1" }])
     .mockRejectedValueOnce("Stop failed.")
+    .mockResolvedValueOnce([rule])
     .mockResolvedValueOnce([]);
   await toggle();
   expect(node.textContent).toContain("Connection ended.");
@@ -110,10 +111,69 @@ it("recovers list errors, retains failed stops and refreshes on reopen", async (
   expect(node.textContent).toContain("Stop failed.");
   expect(button("Stop")).toBeDefined();
   await toggle();
-  expect(invoke).toHaveBeenCalledTimes(3);
-  await toggle();
   expect(invoke).toHaveBeenCalledTimes(4);
+  await toggle();
+  expect(invoke).toHaveBeenCalledTimes(5);
   expect(button("Stop")).toBeUndefined();
+});
+
+it("clears local fields, warns and forwards only the explicit device-side destination", async () => {
+  const remote = {
+    ...rule,
+    direction: "remote",
+    id: 8,
+    destinationHost: "192.168.1.25",
+  };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce([rule])
+    .mockResolvedValueOnce(remote)
+    .mockRejectedValueOnce("Server did not confirm cancellation.")
+    .mockResolvedValueOnce([rule]);
+  await toggle();
+  fill("Device port", "9000");
+  fill("Destination host", "db.internal");
+  fill("Destination port", "5432");
+  const select = node.querySelector("select")!;
+  expect(select.value).toBe("local");
+  act(() => {
+    select.value = "remote";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(node.textContent).toContain("server settings can expose the port");
+  expect(
+    [...node.querySelectorAll("input")].map((input) => input.value),
+  ).toEqual(["", "127.0.0.1", ""]);
+  expect(button("Start remote forwarding").disabled).toBe(true);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  fill("Server port", "8080");
+  fill("Destination host from this device", remote.destinationHost);
+  fill("Destination port", "80");
+  await click("Start remote forwarding");
+  expect(invoke).toHaveBeenLastCalledWith("session_forward_start", {
+    sessionId: 42,
+    request: {
+      ...request,
+      direction: "remote",
+      destinationHost: remote.destinationHost,
+    },
+  });
+  const stopRemote = () =>
+    node.querySelector<HTMLButtonElement>(
+      '[aria-label="Stop server port 8080"]',
+    );
+  await act(() => Promise.resolve(stopRemote()!.click()));
+  expect(invoke).toHaveBeenNthCalledWith(3, "session_forward_stop", {
+    sessionId: 42,
+    id: 8,
+  });
+  expect(invoke).toHaveBeenLastCalledWith("session_forward_list", {
+    sessionId: 42,
+  });
+  expect(node.textContent).toContain("Server did not confirm cancellation.");
+  expect(stopRemote()).toBeNull();
+  expect(
+    node.querySelector('[aria-label="Stop device port 8080"]'),
+  ).not.toBeNull();
 });
 
 it("keeps the form after bind failure without automatically retrying", async () => {
