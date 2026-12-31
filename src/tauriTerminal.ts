@@ -32,6 +32,7 @@ export function tauriTerminal(
       scrollBottom: () => invoke("session_scroll_bottom", { sessionId }),
       resize: (dimensions) => send("session_resize", { ...dimensions }),
       focus: (focused) => send("session_focus", { focused }),
+      display: (display) => send("session_display", { display }),
     },
   };
   if (SHITTY_UI_PREVIEW && withFeed) {

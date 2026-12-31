@@ -287,6 +287,7 @@ pub async fn session_connect_profile(
     profile_id: String,
     secret: Option<String>,
     grid: ConnectionGrid,
+    display: Option<crate::engine::display::TerminalDisplay>,
     events: tauri::ipc::Channel<crate::ssh::session::SessionEvent>,
     manager: tauri::State<'_, crate::ssh::manager::SessionManager>,
     app: tauri::AppHandle,
@@ -338,6 +339,7 @@ pub async fn session_connect_profile(
             Some(authentication),
             workspace,
             transport.unwrap_or_default(),
+            display.unwrap_or_default(),
         )
         .await
         .map_err(|error| error.to_string())?;

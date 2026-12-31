@@ -1,4 +1,5 @@
 import type { GridDimensions } from "../connection";
+import type { TerminalTheme } from "./appearance";
 import type { RendererMetrics } from "./renderMetrics";
 import type { Snapshot } from "./snapshot";
 import type { KeyInput, MouseInput } from "./terminalInput";
@@ -8,6 +9,11 @@ export interface TerminalSource {
   readFrame(metrics: RendererMetrics): Promise<Snapshot>;
   /** Full semantic snapshot or an update retaining history through this item. */
   readFeed?(after: number | null): Promise<unknown>;
+}
+
+export interface TerminalDisplay {
+  theme: TerminalTheme;
+  visible: boolean;
 }
 
 /** Semantic input. The host owns mode-aware encoding and the shell owns its buffer. */
@@ -21,6 +27,7 @@ export interface TerminalControls {
   scrollBottom(): Promise<void>;
   resize(dimensions: GridDimensions): Promise<void>;
   focus(focused: boolean): Promise<void>;
+  display(display: TerminalDisplay): Promise<void>;
 }
 
 export interface TerminalHost extends TerminalSource {

@@ -24,7 +24,7 @@ use libghostty_vt::mouse::{self, Encoder as MouseEncoder, Event as GhosttyMouseE
 use libghostty_vt::paste;
 use libghostty_vt::point::{Coordinate as PointCoordinate, Point, Space as PointSpace};
 use libghostty_vt::render::{CellIterator, Dirty, RowIterator};
-use libghostty_vt::report::{ColorScheme, SizeReportSize};
+use libghostty_vt::report::SizeReportSize;
 use libghostty_vt::screen::{CellSemanticContent, CellWide, RowSemanticPrompt, Screen};
 use libghostty_vt::style::Underline;
 use libghostty_vt::terminal::{
@@ -38,6 +38,7 @@ use crate::blocks::{
 };
 use crate::osc::{OscObserver, SemanticEvent};
 
+use super::display::TerminalDisplay;
 use super::snapshot::{
     Cell, CursorStyle, DEFAULT_COLOR, FLAG_BLINK, FLAG_BOLD, FLAG_DIM, FLAG_HIDDEN, FLAG_ITALIC,
     FLAG_OVERLINE, FLAG_REVERSE, FLAG_SPACER_HEAD, FLAG_SPACER_TAIL, FLAG_STRIKE, FLAG_UNDERLINE,
@@ -252,6 +253,7 @@ pub struct GhosttyEngine {
     mouse_encoder: MouseEncoder<'static>,
     effects: Rc<EffectQueue>,
     size: Rc<ValueCell<SizeReportSize>>,
+    display: Rc<ValueCell<TerminalDisplay>>,
     render_hold: Rc<ValueCell<Option<Instant>>>,
     observer: OscObserver,
     capture: SemanticCapture,
@@ -314,12 +316,24 @@ impl GhosttyEngine {
             cell_height: 1,
         }));
         let mut terminal = Terminal::new(cols, rows)?;
+        let display = Rc::new(ValueCell::new(TerminalDisplay::default()));
+        display.get().theme.apply(&mut terminal)?;
 
         terminal
             .set_scrollback_max_bytes(Some(max_scrollback))?
             .on_pty_write({
                 let effects = Rc::clone(&effects);
-                move |_terminal, bytes| effects.push(EngineEffect::PtyWrite(bytes.to_vec()))
+                let display = Rc::clone(&display);
+                move |_terminal, bytes| {
+                    // Ghostty handles CSI ? 998 n and DEC 2033, but its C API
+                    // has no visibility setter. Correct only its exact reply.
+                    let reply = if bytes == TerminalDisplay::VISIBLE {
+                        display.get().visibility()
+                    } else {
+                        bytes
+                    };
+                    effects.push(EngineEffect::PtyWrite(reply.to_vec()));
+                }
             })?
             .on_bell({
                 let effects = Rc::clone(&effects);
@@ -374,7 +388,10 @@ impl GhosttyEngine {
                     }
                 }
             })?
-            .on_color_scheme(|_terminal| Some(ColorScheme::Dark))?
+            .on_color_scheme({
+                let display = Rc::clone(&display);
+                move |_terminal| Some(display.get().theme.scheme())
+            })?
             .on_xtversion(|_terminal| Some("shitty 0.1"))?
             .on_device_attributes(|_terminal| {
                 Some(DeviceAttributes {
@@ -404,6 +421,7 @@ impl GhosttyEngine {
             mouse_encoder: MouseEncoder::new()?,
             effects,
             size,
+            display,
             render_hold,
             observer: token.map_or_else(OscObserver::new, OscObserver::with_token),
             capture: SemanticCapture::Idle,
@@ -1005,6 +1023,29 @@ impl GhosttyEngine {
             cell_height: cell_height_px,
         });
         Ok(())
+    }
+
+    /// Return whether the renderer needs a fresh palette.
+    pub fn set_display(&mut self, display: TerminalDisplay) -> Result<bool, Error> {
+        let previous = self.display.get();
+        let repaint = previous.theme != display.theme;
+        if repaint {
+            display.theme.apply(&mut self.terminal)?;
+        }
+        self.display.set(display);
+        if previous.theme.scheme() != display.theme.scheme()
+            && self.terminal.mode(Mode::COLOR_SCHEME_REPORT)?
+        {
+            let mut bytes = [0; 16];
+            let len = display.theme.scheme().encode(&mut bytes)?;
+            self.effects
+                .push(EngineEffect::PtyWrite(bytes[..len].to_vec()));
+        }
+        if previous.visible != display.visible && self.terminal.mode(Mode::VISIBILITY_REPORT)? {
+            self.effects
+                .push(EngineEffect::PtyWrite(display.visibility().to_vec()));
+        }
+        Ok(repaint)
     }
 
     pub fn encode_key(&mut self, input: &KeyInput) -> Result<Vec<u8>, Error> {

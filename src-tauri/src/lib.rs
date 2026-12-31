@@ -21,6 +21,7 @@ mod session_indicator;
 pub mod ssh;
 
 use blocks::SemanticUpdate;
+use engine::display::TerminalDisplay;
 use engine::ghostty::{KeyInput, MouseInput};
 use engine::snapshot::Snapshot;
 use session::{SessionEvent, SessionManager, SessionStatus};
@@ -79,6 +80,7 @@ fn session_local_kind() -> Option<&'static str> {
 #[tauri::command]
 async fn session_local_start(
     grid: session::Grid,
+    display: Option<TerminalDisplay>,
     events: tauri::ipc::Channel<SessionEvent>,
     manager: tauri::State<'_, SessionManager>,
     app: tauri::AppHandle,
@@ -91,7 +93,7 @@ async fn session_local_start(
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let driver = session::local::Desktop::new(grid).await?;
         let (id, receiver) = manager
-            .start_local(grid, driver)
+            .start_local(grid, display.unwrap_or_default(), driver)
             .await
             .map_err(|error| error.to_string())?;
         forward_session_events(app, id, receiver, events);
@@ -99,7 +101,7 @@ async fn session_local_start(
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "android")))]
     {
-        let _ = (grid, events, manager, app);
+        let _ = (grid, display, events, manager, app);
         Err("Local sessions are unavailable on this platform.".into())
     }
 }
@@ -109,6 +111,7 @@ async fn session_connect(
     workspace: Option<String>,
     transport: Option<crate::ssh::session::Transport>,
     options: ConnectOptions,
+    display: Option<TerminalDisplay>,
     events: tauri::ipc::Channel<SessionEvent>,
     manager: tauri::State<'_, SessionManager>,
     app: tauri::AppHandle,
@@ -129,6 +132,7 @@ async fn session_connect(
             Some(unlock),
             workspace,
             transport.unwrap_or_default(),
+            display.unwrap_or_default(),
         )
         .await
         .map_err(|error| error.to_string())?;
@@ -235,6 +239,18 @@ async fn session_reuse_command(
 ) -> Result<(), String> {
     manager
         .reuse_command(session_id, text, clear_draft)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn session_display(
+    session_id: u64,
+    display: TerminalDisplay,
+    manager: tauri::State<'_, SessionManager>,
+) -> Result<(), String> {
+    manager
+        .display(session_id, display)
         .await
         .map_err(|error| error.to_string())
 }
@@ -426,6 +442,7 @@ pub fn run() {
             session_paste,
             session_reuse_command,
             session_focus,
+            session_display,
             session_scroll,
             session_scroll_bottom,
             session_mouse,

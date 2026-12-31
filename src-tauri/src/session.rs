@@ -6,6 +6,7 @@ mod registry;
 
 use crate::blocks::ShittyUiSnapshot;
 use crate::engine::actor::{ActorError, TerminalEvent};
+use crate::engine::display::TerminalDisplay;
 use crate::engine::ghostty::{KeyInput, MouseInput, ViewportScroll};
 use crate::engine::snapshot::MAX_DIM;
 use crate::ssh::manager::{RemoteAccess, SshState};
@@ -238,6 +239,20 @@ impl SessionManager {
             .await?
             .terminal
             .focus(focused)
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn display(
+        &self,
+        session_id: u64,
+        display: TerminalDisplay,
+    ) -> Result<(), ManagerError> {
+        self.sessions
+            .entry(session_id)
+            .await?
+            .terminal
+            .display(display)
             .await
             .map_err(Into::into)
     }

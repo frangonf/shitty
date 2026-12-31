@@ -38,7 +38,7 @@ impl Shell {
         let mut desktop = Desktop::new(GRID).await.unwrap();
         desktop.account.shell = "/bin/sh".into();
         desktop.account.dir = home.clone();
-        let (id, mut events) = manager.start_local(GRID, desktop).await.unwrap();
+        let (id, mut events) = manager.start_local(GRID, TerminalDisplay::default(), desktop).await.unwrap();
         loop {
             match events.recv().await.unwrap() {
                 SessionEvent::Status {

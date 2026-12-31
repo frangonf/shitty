@@ -181,7 +181,13 @@ async fn exercise_channels(key: PrivateKey) {
     });
     let manager = SessionManager::new(KnownHosts::default(), None);
     let (id, mut events) = manager
-        .connect_workspace(options(port), None, Some("dev".into()), Transport::Ssh)
+        .connect_workspace(
+            options(port),
+            None,
+            Some("dev".into()),
+            Transport::Ssh,
+            Default::default(),
+        )
         .await
         .unwrap();
     await_connected(&manager, id, &mut events).await;
@@ -240,6 +246,7 @@ async fn missing_zmx_reports_its_exit_before_the_error() {
             None,
             Some("missing".into()),
             Transport::Ssh,
+            Default::default(),
         )
         .await
         .unwrap();
@@ -323,7 +330,13 @@ async fn await_connected(
 async fn refuses_mosh_with_a_workspace_before_connecting() {
     let manager = SessionManager::new(KnownHosts::default(), None);
     let error = manager
-        .connect_workspace(options(22), None, Some("demo".into()), Transport::Mosh)
+        .connect_workspace(
+            options(22),
+            None,
+            Some("demo".into()),
+            Transport::Mosh,
+            Default::default(),
+        )
         .await
         .unwrap_err();
     assert!(error.to_string().contains("zmx"));
@@ -439,7 +452,13 @@ async fn exercise_mosh() {
     tokio::time::timeout(Duration::from_secs(25), async {
         let manager = SessionManager::new(KnownHosts::default(), None);
         let (id, mut events) = manager
-            .connect_workspace(options(port), None, None, Transport::Mosh)
+            .connect_workspace(
+                options(port),
+                None,
+                None,
+                Transport::Mosh,
+                Default::default(),
+            )
             .await
             .unwrap();
         await_connected(&manager, id, &mut events).await;

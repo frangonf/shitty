@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use shitty_lib::engine::actor::{TerminalActor, TerminalEvent};
+use shitty_lib::engine::actor::{SessionTerminal, TerminalActor, TerminalEvent};
+use shitty_lib::engine::display::{TerminalDisplay, TerminalTheme};
 use shitty_lib::engine::ghostty::{
     EngineEffect, GhosttyEngine, KeyModifiers, MouseAction, MouseButton, MouseInput,
 };
@@ -21,7 +22,11 @@ fn replies(engine: &GhosttyEngine) -> String {
 fn startup_probes_use_terminal_state_even_across_fragmented_reads() {
     let mut engine = GhosttyEngine::new(80, 24, 100).unwrap();
     engine.resize(24, 80, 17, 39).unwrap();
-    for chunk in b"\x1b[c\x1b[>q\x1b[?2026$p\x1b[?2048$p\x1b[?1003$p\x1b[?1016$p\x1b[5;8H\x1b[6n\x1b[?6n\x1b[14t\x1b[16t\x1b[18t".chunks(3) {
+    let queries = concat!(
+        "\x1b[c\x1b[>q\x1b[?2026$p\x1b[?2048$p\x1b[?1003$p\x1b[?1016$p",
+        "\x1b[5;8H\x1b[6n\x1b[?6n\x1b[14t\x1b[16t\x1b[18t"
+    );
+    for chunk in queries.as_bytes().chunks(3) {
         engine.feed(chunk);
     }
     assert_eq!(
@@ -34,6 +39,68 @@ fn startup_probes_use_terminal_state_even_across_fragmented_reads() {
     );
     engine.feed(b"\x1b[?2026h\x1b[?2026$p\x1b[?2026l\x1b[?2026$p");
     assert_eq!(replies(&engine), "\x1b[?2026;1$y\x1b[?2026;2$y");
+}
+
+#[test]
+fn color_queries_read_the_same_palette_and_defaults_as_the_grid() {
+    let mut engine = GhosttyEngine::new(80, 24, 100).unwrap();
+    engine.feed(b"\x1b]4;2;rgb:12/34/56;2;?\x1b\\\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[32mX");
+    let grid = engine.snapshot().unwrap();
+    assert_eq!(grid.cells[0].fg, 0x123456);
+    assert_eq!(grid.default_fg, 0xffffff);
+    assert_eq!(grid.default_bg, 0);
+    assert_eq!(
+        replies(&engine),
+        "\x1b]4;2;rgb:1212/3434/5656\x1b\\\x1b]10;rgb:ffff/ffff/ffff\x1b\\\x1b]11;rgb:0000/0000/0000\x1b\\"
+    );
+}
+
+#[test]
+fn clipboard_operations_remain_denied_during_startup_queries() {
+    let mut engine = GhosttyEngine::new(80, 24, 100).unwrap();
+    engine.feed(b"\x1b]52;c;dGVzdA==\x07\x1b]52;c;?\x07");
+    assert_eq!(engine.take_effects(), vec![EngineEffect::ClipboardDenied]);
+}
+
+#[test]
+fn theme_and_visibility_queries_follow_the_view_and_only_notify_subscribers() {
+    let mut engine = GhosttyEngine::new(80, 24, 100).unwrap();
+    let hidden = TerminalDisplay {
+        theme: TerminalTheme::Light,
+        visible: false,
+    };
+    engine.set_display(hidden).unwrap();
+    assert_eq!(replies(&engine), "");
+    engine.feed(b"\x1b[?2031$p\x1b[?2033$p\x1b[?996n\x1b[?998n\x1b]10;?\x07\x1b]11;?\x07");
+    assert_eq!(
+        replies(&engine),
+        concat!(
+            "\x1b[?2031;2$y\x1b[?2033;2$y\x1b[?997;2n\x1b[?999;2n",
+            "\x1b]10;rgb:1f1f/2323/2828\x07\x1b]11;rgb:ffff/ffff/ffff\x07"
+        )
+    );
+    engine.feed(b"\x1b[?2031h\x1b[?2033h\x1b[?2033h\x1b[?2033$p");
+    assert_eq!(replies(&engine), "\x1b[?999;2n\x1b[?999;2n\x1b[?2033;1$y");
+    engine
+        .set_display(TerminalDisplay {
+            theme: TerminalTheme::Eink,
+            ..hidden
+        })
+        .unwrap();
+    assert_eq!(replies(&engine), "");
+    engine.feed(b"\x1b]10;?\x07\x1b[?996n");
+    assert_eq!(
+        replies(&engine),
+        "\x1b]10;rgb:1111/1111/1111\x07\x1b[?997;2n"
+    );
+    engine.set_display(TerminalDisplay::default()).unwrap();
+    engine.set_display(TerminalDisplay::default()).unwrap();
+    assert_eq!(replies(&engine), "\x1b[?997;1n\x1b[?999;1n");
+    engine.feed(b"\x1b[?2031l\x1b[?2033l");
+    engine.set_display(hidden).unwrap();
+    assert_eq!(replies(&engine), "");
+    engine.feed(b"\x1bc\x1b[?998n\x1b[?996n");
+    assert_eq!(replies(&engine), "\x1b[?999;2n\x1b[?997;2n");
 }
 
 #[test]
@@ -153,9 +220,47 @@ async fn next_transport(actor: &mut TerminalActor) -> TerminalEvent {
 }
 
 #[tokio::test]
-async fn resize_writes_new_dimensions_without_waiting_for_more_output() {
+async fn display_and_resize_reports_do_not_wait_for_more_output() {
     // The very first probe can precede the connected view's first layout.
-    let mut actor = TerminalActor::spawn_with_token(80, 24, 17, 39, 100, "test".into()).unwrap();
+    let mut actor = TerminalActor::spawn_with_token(
+        80,
+        24,
+        100,
+        SessionTerminal {
+            token: "test".into(),
+            cell_width: 17,
+            cell_height: 39,
+            display: TerminalDisplay {
+                theme: TerminalTheme::Light,
+                visible: false,
+            },
+        },
+    )
+    .unwrap();
+    let grid =
+        shitty_lib::engine::snapshot::Snapshot::decode(&actor.frame().await.unwrap()).unwrap();
+    assert_eq!((grid.default_fg, grid.default_bg), (0x1f2328, 0xffffff));
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2031h\x1b[?2033h\x1b[?996n"))
+        .await
+        .unwrap();
+    for reply in [b"\x1b[?999;2n", b"\x1b[?997;2n"] {
+        assert_eq!(
+            next_transport(&mut actor).await,
+            TerminalEvent::TransportWrite(reply.to_vec())
+        );
+    }
+    actor
+        .handle()
+        .display(TerminalDisplay::default())
+        .await
+        .unwrap();
+    for reply in [b"\x1b[?997;1n", b"\x1b[?999;1n"] {
+        assert_eq!(
+            next_transport(&mut actor).await,
+            TerminalEvent::TransportWrite(reply.to_vec())
+        );
+    }
     actor
         .feed(Bytes::from_static(b"\x1b[?2048h"))
         .await

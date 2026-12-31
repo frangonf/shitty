@@ -7,6 +7,7 @@ import {
   useState,
   useEffect,
   useEffectEvent,
+  useSyncExternalStore,
 } from "react";
 import type { ConnectOptions, GridDimensions } from "./connection";
 import type { SavedServer } from "./SavedServers";
@@ -17,6 +18,9 @@ import {
   type SessionUiState,
 } from "./sessionState";
 import type { TerminalViewMode } from "./terminal/terminalViewMode";
+import type { TerminalTheme } from "./terminal/appearance";
+import type { TerminalDisplay, TerminalHost } from "./terminal/terminalHost";
+import { tauriTerminal } from "./tauriTerminal";
 
 export type Transport = "ssh" | "mosh";
 export type LocalKind = "desktop" | "termux";
@@ -39,6 +43,7 @@ type Destination =
     };
 
 export type LiveSession = Destination & {
+  terminal: TerminalHost;
   workspace: string | null;
   id: number;
   connectedAt: number | null;
@@ -54,9 +59,16 @@ interface SessionNavigation {
   error: string | null;
 }
 
+function subscribeVisibility(notify: () => void) {
+  document.addEventListener("visibilitychange", notify);
+  return () => document.removeEventListener("visibilitychange", notify);
+}
+
 export function useSessionNavigation(
   defaultView: TerminalViewMode,
   onEnded: (id: number) => void,
+  theme: TerminalTheme,
+  agentView: number | null,
 ) {
   const [navigation, setNavigation] = useState<SessionNavigation>({
     screen: "connect",
@@ -105,6 +117,29 @@ export function useSessionNavigation(
     active.current = screen;
   }, [screen]);
   const current = sessions.find((session) => session.id === screen) ?? null;
+  // Keep the command queue for the lifetime of the session, even while the
+  // workspace is unmounted. A background shell can still query its display.
+  const displays = useRef(new WeakMap<TerminalHost, TerminalDisplay>());
+  const hidden = useSyncExternalStore(
+    subscribeVisibility,
+    () => document.hidden,
+  );
+  const visibleId =
+    hidden || retry || agentView === screen ? null : current?.id;
+  useEffect(() => {
+    for (const { id, terminal } of sessions) {
+      const visible = id === visibleId;
+      const previous = displays.current.get(terminal);
+      if (previous?.theme === theme && previous.visible === visible) continue;
+      const display = { theme, visible };
+      displays.current.set(terminal, display);
+      void terminal.controls?.display(display).catch((error) => {
+        setNavigation((state) =>
+          state.screen === id ? { ...state, error: String(error) } : state,
+        );
+      });
+    }
+  }, [sessions, theme, visibleId]);
   const hasActiveSession =
     isTauri() &&
     sessions.some((session) => session.state.status === "connected");
@@ -241,12 +276,14 @@ export function useSessionNavigation(
           ),
         }));
       };
+      const display = { theme, visible: !document.hidden };
       let destination: Destination;
       let sessionId: number;
       if (!("host" in request) && !("profile" in request)) {
         destination = { transport: request.transport };
         sessionId = await invoke<number>("session_local_start", {
           grid,
+          display,
           events,
         });
       } else {
@@ -267,12 +304,14 @@ export function useSessionNavigation(
                 profileId: request.profile.id,
                 secret: request.secret,
                 grid,
+                display,
                 events,
               })
             : await invoke<number>("session_connect", {
                 workspace,
                 transport,
                 options: { ...request, ...grid },
+                display,
                 events,
               });
       }
@@ -281,7 +320,13 @@ export function useSessionNavigation(
         setNavigation((state) => ({ ...state, error: initialState.error }));
         return;
       }
+      const terminal = tauriTerminal(
+        sessionId,
+        destination.transport === "ssh",
+      );
+      displays.current.set(terminal, display);
       const session: LiveSession = {
+        terminal,
         id: sessionId,
         workspace,
         ...destination,

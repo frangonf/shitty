@@ -11,7 +11,8 @@ use super::{
     SessionStatus, cancellation, display_error, forward_event, integration_token, send_event,
     send_status,
 };
-use crate::engine::actor::{TerminalActor, TerminalEvent};
+use crate::engine::actor::{SessionTerminal, TerminalActor, TerminalEvent};
+use crate::engine::display::TerminalDisplay;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod desktop;
@@ -27,16 +28,24 @@ impl SessionManager {
     pub(crate) async fn start_local(
         &self,
         grid: Grid,
+        display: TerminalDisplay,
         driver: impl Driver,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         grid.validate()?;
         // Never export this tag to the shell. Local programs cannot opt
         // themselves into the preview by printing untagged OSC markers.
         let terminal =
-            TerminalActor::spawn_with_token(grid.cols, grid.rows, 10_000, integration_token())?;
-        terminal
-            .resize(grid.rows, grid.cols, grid.cell_width, grid.cell_height)
-            .await?;
+            TerminalActor::spawn_with_token(
+            grid.cols,
+            grid.rows,
+            10_000,
+            SessionTerminal {
+                token: integration_token(),
+                cell_width: grid.cell_width,
+                cell_height: grid.cell_height,
+                display,
+            },
+        )?;
         Ok(self.sessions.start(terminal, None, driver).await)
     }
 }

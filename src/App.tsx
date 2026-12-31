@@ -1,6 +1,6 @@
 import { SHITTY_UI_PREVIEW } from "./terminal/rendererFlags";
 import { NetBird } from "./NetBird";
-import { demoTerminal, tauriTerminal } from "./tauriTerminal";
+import { demoTerminal } from "./tauriTerminal";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import { ShittyUiPreview } from "./ShittyUiPreview";
 import { makeKeyInput } from "./terminal/terminalInput";
@@ -213,7 +213,7 @@ function App() {
     disconnect,
     stopRecovery,
     minimize,
-  } = useSessionNavigation(defaultView, agents.forget);
+  } = useSessionNavigation(defaultView, agents.forget, theme, agents.view);
   const checkedStartupVault = useRef(false);
   const takeStartupUnlock = useCallback(() => {
     if (checkedStartupVault.current) return false;
@@ -532,11 +532,13 @@ function TerminalWorkspace({
     SHITTY_UI_PREVIEW &&
     session.shittyUiAvailable !== false &&
     liveSession?.transport === "ssh";
-  const host = useMemo(
-    () =>
-      sessionId === null ? demoTerminal : tauriTerminal(sessionId, withFeed),
-    [sessionId, withFeed],
-  );
+  const terminal = liveSession?.terminal ?? demoTerminal;
+  const host = useMemo(() => {
+    if (withFeed || !terminal.readFeed) return terminal;
+    const classic = { ...terminal };
+    delete classic.readFeed;
+    return classic;
+  }, [terminal, withFeed]);
   const [workspace, setWorkspace] = useState("");
   const [mosh, setMosh] = useState(false);
   const target = mosh ? { transport: "mosh" as const } : { workspace };

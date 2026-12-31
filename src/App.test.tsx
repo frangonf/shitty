@@ -285,6 +285,46 @@ it("defaults to dark without a system preference and follows system theme change
   expect(documentUsesLight()).toBe(true);
 });
 
+it("reports theme and document visibility independently of window focus", async () => {
+  const setSystemLight = mockSystemTheme(true);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  await restartApp();
+  await connect();
+  const initial = vi
+    .mocked(invoke)
+    .mock.calls.find(([name]) => name === "session_connect");
+  expect(initial?.[1]).toMatchObject({
+    display: { theme: "light", visible: true },
+  });
+  const displays = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name === "session_display")
+      .map(([, args]) => args);
+  const count = displays().length;
+  await act(() => {
+    window.dispatchEvent(new Event("blur"));
+    return Promise.resolve();
+  });
+  expect(displays()).toHaveLength(count);
+  const visibility = (value: boolean) => {
+    hidden.mockReturnValue(value);
+    return act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      return Promise.resolve();
+    });
+  };
+  await visibility(true);
+  setSystemLight(false);
+  await act(() => Promise.resolve());
+  await visibility(false);
+  expect(displays().slice(count)).toEqual([
+    { sessionId: 1, display: { theme: "light", visible: false } },
+    { sessionId: 1, display: { theme: "dark", visible: false } },
+    { sessionId: 1, display: { theme: "dark", visible: true } },
+  ]);
+});
+
 it("uses System for a previous default and retains a previous E-ink opt-in", async () => {
   mockDisplayRefresh(true);
   mockSystemTheme(true);
@@ -627,6 +667,7 @@ it.each(["ssh", "zmx", "mosh"])(
         )?.[1],
     ).toMatchObject({
       profileId: profiles[0]!.id,
+      display: { theme: "dark", visible: true },
       workspace: persistent ? "dev" : null,
       transport: mode === "mosh" ? "mosh" : "ssh",
       secret: null,
@@ -986,7 +1027,7 @@ it.each([
     vi.mocked(invoke).mockImplementation((command, args, options) => {
       if (command === "session_local_kind") return Promise.resolve(kind);
       if (command === "session_local_start") {
-        expect(Object.keys(args!).sort()).toEqual(["events", "grid"]);
+        expect(Object.keys(args!).sort()).toEqual(["display", "events", "grid"]);
         local = (args as { events: typeof local }).events;
         local.onmessage({ type: "status", status: "connected" });
         return Promise.resolve(2);
@@ -1045,7 +1086,7 @@ it("explains Termux before requesting permission and retries only on a new tap",
   vi.mocked(invoke).mockImplementation((command, args, options) => {
     if (command === "session_local_kind") return Promise.resolve("termux");
     if (command === "session_local_start") {
-      expect(Object.keys(args!).sort()).toEqual(["events", "grid"]);
+      expect(Object.keys(args!).sort()).toEqual(["display", "events", "grid"]);
       if (++attempts === 1)
         return Promise.reject(new Error("Termux permission denied."));
       const { events } = args as {
@@ -1190,6 +1231,10 @@ it("switches two live sessions and disconnects only the selected connection", as
   click("New connection");
   await connect();
   expect(await sendKey()).toMatchObject({ sessionId: 2 });
+  expect(invoke).toHaveBeenCalledWith("session_display", {
+    sessionId: 1,
+    display: { theme: "dark", visible: false },
+  });
   act(() =>
     channels.get(2)?.onmessage({ type: "title", title: "First shell" }),
   );
@@ -1201,6 +1246,14 @@ it("switches two live sessions and disconnects only the selected connection", as
     ),
   ).toContain("ShittyUI");
   expect(await sendKey()).toMatchObject({ sessionId: 1 });
+  expect(invoke).toHaveBeenCalledWith("session_display", {
+    sessionId: 1,
+    display: { theme: "dark", visible: true },
+  });
+  expect(invoke).toHaveBeenCalledWith("session_display", {
+    sessionId: 2,
+    display: { theme: "dark", visible: false },
+  });
   act(() =>
     channels
       .get(2)
