@@ -17,3 +17,29 @@ article[data-live-fill]:has(.live-grid) {
   padding: 4px 12px 10px;
   color: #a1b1c1;
 }
+
+/* Potty paints cell backgrounds and pixels while the DOM keeps text selectable. */
+.image-grid {
+  position: relative;
+  isolation: isolate;
+  background-color: #0d141b;
+}
+.image-grid [data-image-plane] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+}
+.image-grid [data-image-plane="above"] {
+  z-index: 2;
+}
+.image-grid [role="grid"],
+.image-grid [role="gridcell"] {
+  background-color: transparent !important;
+}
+.image-grid [role="grid"] {
+  position: relative;
+  z-index: 1;
+}

@@ -12,7 +12,10 @@ try {
   server = served.server;
   const { url } = served;
   for (const width of [1350, 360]) {
-    const page = await browser.newPage({ viewport: { width, height: 780 } });
+    const page = await browser.newPage({
+      viewport: { width, height: 780 },
+      deviceScaleFactor: width < 600 ? 2 : 1,
+    });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const click = (name: string) =>
@@ -189,6 +192,59 @@ try {
     await exit(7);
     await last.getByText(/could not be captured as plain text/).waitFor();
     assert.equal(await last.locator("[data-output-line]").count(), 0);
+    // The guest owns one PTY while the DOM view and PottyPanel trade places.
+    // Probe the two image planes independently of selectable screen text.
+    await run(
+      [
+        "printf '\\033[?1049h\\033[?25l\\033[?2026h\\033[H\\033_Ga=T,q=2,i=21,s=1,v=1,c=2,r=1,C=1,z=-1;/wAA/w==\\033\\134TEXT\\033_Ga=T,q=2,i=22,s=1,v=1,c=2,r=1,C=1;AAD//w==\\033\\134\\033[?2026l'",
+        "read one",
+        "printf '\\033_Ga=f,i=21,q=2,r=1,s=1,v=1,X=1;AP8A/w==\\033\\134\\033[3;1HEDITED'",
+        "read two",
+        "printf '\\033_Ga=d,d=I,i=21,q=2\\033\\134\\033_Ga=d,d=I,i=22,q=2\\033\\134\\033[?25h\\033[?1049l'",
+      ].join("; "),
+    );
+    const pixel = (layer: "below" | "above", x: number) =>
+      page
+        .locator('.reader [data-image-plane="' + layer + '"]')
+        .evaluate((node, x) => {
+          const canvas = node as HTMLCanvasElement;
+          const grid = canvas.parentElement!.querySelector('[role="grid"]')!;
+          const w = canvas.width / Number(grid.ariaColCount);
+          const h = canvas.height / Number(grid.ariaRowCount);
+          return Array.from(
+            canvas
+              .getContext("2d")!
+              .getImageData(Math.floor(x * w), Math.floor(h / 2), 1, 1).data,
+          );
+        }, x);
+    await alt.filter({ hasText: "TEXT" }).waitFor();
+    assert.deepEqual(await pixel("below", 1), [255, 0, 0, 255]);
+    assert.deepEqual(await pixel("above", 5), [0, 0, 255, 255]);
+    assert.equal(
+      await alt.evaluate((el) => getComputedStyle(el).backgroundColor),
+      "rgba(0, 0, 0, 0)",
+    );
+    await click("Terminal");
+    await page
+      .locator(".terminal pre")
+      .filter({ hasText: "TEXT" })
+      .waitFor({ state: "attached" });
+    await page.locator(".terminal textarea").first().press("Enter");
+    await page
+      .locator(".terminal pre")
+      .filter({ hasText: "EDITED" })
+      .waitFor({ state: "attached" });
+    await click("ShittyUI");
+    await alt.filter({ hasText: "EDITED" }).waitFor();
+    assert.deepEqual(await pixel("below", 1), [0, 255, 0, 255]);
+    assert.deepEqual(await pixel("above", 5), [0, 0, 255, 255]);
+    assert.equal(page.workers().length, 1);
+    assert.equal(page.workers()[0], worker);
+    await click("Enter");
+    await exit();
+    assert.equal(await page.locator(".reader canvas").count(), 0);
+    await last.getByText(/could not be captured as plain text/).waitFor();
+    assert.equal(await last.locator("[data-output-line]").count(), 0);
     // Rapid input stays ordered. DECCKM changes the left-arrow encoding.
     await run(
       [
@@ -223,6 +279,48 @@ try {
       };
     });
     await grid.click({ position: cell });
+    await exit();
+    // Confirm the live DOM consumer and guest agree on physical pixels even
+    // when several positions share the same cell.
+    await run(
+      [
+        "saved=$(stty -g); stty -echo",
+        "printf '\\033[2J\\033[H\\033[?1000h\\033[?1006h\\033[?1016h\\033[16tPIXEL-CHECK'",
+        "IFS= read -r line",
+        'stty "$saved"',
+        "printf '\\033[?1016l\\033[?1006l\\033[?1000l\\033[2J\\033[HBYTES='",
+        "printf '%s' \"$line\" | od -An -tx1 -v | tr -d ' \\n'",
+        "printf '!'",
+        "read done",
+      ].join("; "),
+    );
+    await screenContains("PIXEL-CHECK");
+    await grid.scrollIntoViewIfNeeded();
+    const point = await grid.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const cols = Number(el.ariaColCount),
+        rows = Number(el.ariaRowCount);
+      const w = Math.round((rect.width / cols) * devicePixelRatio),
+        h = Math.round((rect.height / rows) * devicePixelRatio);
+      const x = Math.ceil(rect.left) + 13,
+        y = Math.ceil(rect.top) + 15;
+      // Ghostty encodes physical pixels from zero and ordinary cells from one.
+      const px = Math.floor(((x - rect.left) * cols * w) / rect.width);
+      const py = Math.floor(((y - rect.top) * rows * h) / rect.height);
+      return { x, y, px, py, w, h };
+    });
+    await page.mouse.click(point.x, point.y);
+    await keys.press("Enter");
+    await grid.filter({ hasText: /BYTES=[\da-f\s]+!/ }).waitFor();
+    const bytes = (await grid.textContent())!
+      .match(/BYTES=([\da-f\s]+)!/)![1]!
+      .replace(/\s/g, "");
+    const report = "\x1b[<0;" + point.px + ";" + point.py;
+    assert.equal(
+      Buffer.from(bytes, "hex").toString(),
+      "\x1b[6;" + point.h + ";" + point.w + "t" + report + "M" + report + "m",
+    );
+    await keys.press("Enter");
     await exit();
     await run("watch -n 1 date");
     await screenContains("Every");

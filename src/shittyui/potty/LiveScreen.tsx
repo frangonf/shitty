@@ -1,7 +1,14 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { TerminalGrid } from "../../terminal/LiveVtSurface";
 import type { ShittyUiHandle } from "@shittyui/react";
-import { keyEvent, type Listener, type TerminalInput } from "@potty/session";
+import {
+  createGraphicsRenderer,
+  keyEvent,
+  type GraphicsRenderer,
+  type Snapshot,
+  type Listener,
+  type TerminalInput,
+} from "@potty/session";
 import type { LiveJob } from "./liveJob";
 import { projectScreen } from "./screen";
 
@@ -11,17 +18,68 @@ type MouseRequest = Extract<TerminalInput, { type: "mouse" }>;
 const fontSize = 13;
 const cellHeight = 18;
 
+type Pitch = { width: number; height: number };
+const pitch = (n: number) =>
+  Math.max(1, Math.min(256, Math.round(n * window.devicePixelRatio)));
+
+function ImagePlanes({ snapshot, cell }: { snapshot: Snapshot; cell: Pitch }) {
+  const below = useRef<HTMLCanvasElement>(null);
+  const above = useRef<HTMLCanvasElement>(null);
+  const renderer = useRef<GraphicsRenderer | null>(null);
+  const width = snapshot.cols * cell.width,
+    height = snapshot.rows * cell.height;
+  // Bound both transparent backing stores even on dense mobile displays.
+  const scale = Math.min(
+    1,
+    8192 / width,
+    8192 / height,
+    Math.sqrt(4_194_304 / (width * height)),
+  );
+  const dimensions = {
+    width: Math.max(1, Math.floor(width * scale)),
+    height: Math.max(1, Math.floor(height * scale)),
+  };
+  useLayoutEffect(() => {
+    const view = createGraphicsRenderer(below.current!, above.current!);
+    renderer.current = view;
+    return () => {
+      renderer.current = null;
+      view.dispose();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    renderer.current?.render(snapshot, "#e1e7ef");
+  }, [snapshot, cell]);
+  return (
+    <>
+      <canvas
+        aria-hidden="true"
+        data-image-plane="below"
+        ref={below}
+        {...dimensions}
+      />
+      <canvas
+        aria-hidden="true"
+        data-image-plane="above"
+        ref={above}
+        {...dimensions}
+      />
+    </>
+  );
+}
+
 /** Leave ordinary selection and scrolling alone unless the VT requests mouse reports. */
 function useTerminalMouse(
   job: LiveJob,
   frame: ReturnType<typeof projectScreen> | null,
+  cell: Pitch,
   keys: RefObject<HTMLTextAreaElement | null>,
 ) {
   const ref = useRef<HTMLDivElement>(null);
-  const latest = useRef(frame);
+  const latest = useRef({ frame, cell });
   useLayoutEffect(() => {
-    latest.current = frame;
-  }, [frame]);
+    latest.current = { frame, cell };
+  }, [frame, cell]);
   const enabled = !!frame?.mouseTracking;
   useLayoutEffect(() => {
     const el = ref.current;
@@ -33,16 +91,28 @@ function useTerminalMouse(
       button: MouseRequest["button"],
     ) => {
       const bounds = el.getBoundingClientRect();
-      const frame = latest.current;
+      const { frame, cell } = latest.current;
       if (!frame?.mouseTracking || !bounds.width || !bounds.height) return;
       const coordinate = (offset: number, pixels: number, cells: number) =>
         Math.min(cells - 1, Math.max(0, Math.floor((offset * cells) / pixels)));
+      const pixelX = coordinate(
+        e.clientX - bounds.left,
+        bounds.width,
+        frame.cols * cell.width,
+      );
+      const pixelY = coordinate(
+        e.clientY - bounds.top,
+        bounds.height,
+        frame.rows.length * cell.height,
+      );
       return job.send({
         type: "mouse",
         action,
         button,
-        x: coordinate(e.clientX - bounds.left, bounds.width, frame.cols),
-        y: coordinate(e.clientY - bounds.top, bounds.height, frame.rows.length),
+        x: Math.floor(pixelX / cell.width),
+        y: Math.floor(pixelY / cell.height),
+        pixelX,
+        pixelY,
         mods: (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0),
       });
     };
@@ -112,24 +182,29 @@ export function LiveScreen({
   wide: boolean;
   keys: RefObject<HTMLTextAreaElement | null>;
 }) {
-  const [screen, setScreen] = useState<ReturnType<typeof projectScreen> | null>(
-    null,
-  );
+  const [screen, setScreen] = useState<
+    (ReturnType<typeof projectScreen> & { image: Snapshot | null }) | null
+  >(null);
   useLayoutEffect(
     () =>
       job.terminal.subscribe((event) => {
         if (event.type === "snapshot")
-          setScreen(projectScreen(event.snapshot, event.sequence));
+          setScreen({
+            ...projectScreen(event.snapshot, event.sequence),
+            image: event.snapshot.graphics ? event.snapshot : null,
+          });
         else onEvent(event);
       }),
     [job, onEvent],
   );
-  const mouse = useTerminalMouse(job, screen, keys);
+  const [cell, setCell] = useState<Pitch>({ width: 8, height: cellHeight });
+  const mouse = useTerminalMouse(job, screen, cell, keys);
   const probe = useRef<HTMLSpanElement>(null);
   const [cellWidth, setWidth] = useState(8);
   useLayoutEffect(() => {
     const el = reader.current!;
-    let size: { cols: number; rows: number } | undefined;
+    let size:
+      (Pitch & { cols: number; rows: number; visible: boolean }) | undefined;
     const resize = () => {
       const width = probe.current!.getBoundingClientRect().width / 10;
       if (!width || !el.clientWidth || !el.clientHeight) return;
@@ -142,14 +217,48 @@ export function LiveScreen({
         100,
         Math.max(4, Math.floor((el.clientHeight - 45) / cellHeight)),
       );
-      if (cols === size?.cols && rows === size.rows) return;
-      if (job.send({ type: "resize", cols, rows })) size = { cols, rows };
+      const grid = {
+        width: pitch(width),
+        height: pitch(cellHeight),
+        cols,
+        rows,
+        visible: !document.hidden,
+      };
+      if (
+        cols === size?.cols &&
+        rows === size.rows &&
+        size.width === grid.width &&
+        size.height === grid.height &&
+        size.visible === grid.visible
+      )
+        return;
+      if (
+        job.send({
+          type: "resize",
+          cols,
+          rows,
+          cellWidth: grid.width,
+          cellHeight: grid.height,
+          visible: grid.visible,
+          foreground: "#e1e7ef",
+          background: "#0d141b",
+        })
+      ) {
+        size = grid;
+        setCell({ width: grid.width, height: grid.height });
+      }
     };
     const observer = new ResizeObserver(resize);
     observer.observe(el);
     observer.observe(probe.current!);
     resize();
-    return () => observer.disconnect();
+    window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", resize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", resize);
+    };
   }, [job, reader, wide]);
   const rows = screen?.rows.length;
   const cols = screen?.cols;
@@ -170,11 +279,13 @@ export function LiveScreen({
       {screen ? (
         <div
           ref={mouse}
+          className={screen.image ? "image-grid" : undefined}
           style={{
             width: "max-content",
             touchAction: screen.mouseTracking ? "none" : "auto",
           }}
         >
+          {screen.image && <ImagePlanes snapshot={screen.image} cell={cell} />}
           <TerminalGrid
             model={screen}
             cellWidth={cellWidth}

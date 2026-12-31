@@ -1,6 +1,6 @@
 import type { TerminalInput, Snapshot } from "./protocol.mjs";
 export type { TerminalInput, Snapshot };
-export type { CommandStatus } from "./protocol.mjs";
+export type { CommandStatus, Graphics, ImageAsset, ImagePlacement, ImageTile, } from "./protocol.mjs";
 export type SessionInfo = {
     id: string;
     name: string;
@@ -103,4 +103,4 @@ export declare const projectClient: (token: string, request?: typeof fetch) => P
 export declare function hostWorkspace(link: string, request?: typeof fetch): Workspace;
 export declare function sessions(provider: Provider): Workspace;
 export { agentSession, type AgentInput, type AgentRequest, type AgentSession, type AgentSessionOptions, } from "./agent.mjs";
-export { keyEvent, openTerminal, type KeyInput, type TerminalHandle, type TerminalView, } from "./terminal.mjs";
+export { createGraphicsRenderer, type GraphicsRenderer, keyEvent, openTerminal, type KeyInput, type TerminalHandle, type TerminalView, } from "./terminal.mjs";

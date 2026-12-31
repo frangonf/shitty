@@ -1,4 +1,12 @@
 export type Grid = { cols: number; rows: number }
+export type TerminalResize = Grid & {
+  type: 'resize'
+  cellWidth?: number
+  cellHeight?: number
+  foreground?: string
+  background?: string
+  visible?: boolean
+}
 export type ShellProfile =
   { mode: 'clean' } | { mode: 'user'; executable?: string }
 export type TerminalInput =
@@ -15,12 +23,15 @@ export type TerminalInput =
       button: 'left' | 'middle' | 'right' | 'none' | 'up' | 'down'
       x: number
       y: number
+      /** Optional zero-based device pixels relative to the same grid origin. */
+      pixelX?: number
+      pixelY?: number
       mods: number
     }
   | { type: 'input' | 'paste'; text: string }
   | { type: 'scroll'; delta: number }
   | { type: 'focus'; focused: boolean }
-  | ({ type: 'resize' } & Grid)
+  | TerminalResize
 export type Request =
   | TerminalInput
   | { type: 'hello'; version: number; vault: string; runId: string }
@@ -73,7 +84,32 @@ export type CommandStatus = {
   endedAt: number | null
   exitCode: number | null
 }
+export type ImageTile = { readonly key: number; readonly rgba: string }
+export type ImageAsset = {
+  id: number
+  width: number
+  height: number
+  tiles: ImageTile[]
+}
+export type ImagePlacement = {
+  id: number
+  sx: number
+  sy: number
+  sw: number
+  sh: number
+  x: number
+  y: number
+  width: number
+  height: number
+  z: number
+}
+export type Graphics = {
+  tileSize: 128
+  images: ImageAsset[]
+  placements: ImagePlacement[]
+}
 export type Snapshot = Grid & {
+  graphics?: Graphics
   cursorVisible: boolean
   cursorRow: number
   cursorCol: number
