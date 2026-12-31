@@ -105,6 +105,31 @@ impl Shell {
     }
 }
 
+#[test]
+fn shells_inherit_only_locale_and_display_settings() {
+    let app = |key: &str| match key {
+        "DISPLAY" => Some(":0".into()),
+        "XAUTHORITY" => Some("/run/user/1/auth".into()),
+        "LANG" => Some("de_DE.UTF-8".into()),
+        "SSH_AUTH_SOCK" | "LD_LIBRARY_PATH" => panic!("unexpected {key}"),
+        _ => None,
+    };
+    let expected = [
+        ("LANG", "de_DE.UTF-8".into()),
+        ("DISPLAY", ":0".into()),
+        // Without this, X programs cannot use the inherited display.
+        ("XAUTHORITY", "/run/user/1/auth".into()),
+    ];
+    assert_eq!(inherited(false, app), expected);
+    assert_eq!(inherited(true, app), expected);
+    // Finder starts apps without any locale.
+    assert_eq!(
+        inherited(true, |_| None),
+        [("LC_CTYPE", "en_US.UTF-8".into())]
+    );
+    assert!(inherited(false, |_| None).is_empty());
+}
+
 #[tokio::test]
 async fn interactive_shell_has_a_controlling_tty_and_observes_resize() {
     timeout(Duration::from_secs(10), async {

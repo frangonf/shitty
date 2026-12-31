@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
@@ -44,6 +45,31 @@ fn size(rows: u16, cols: u16, width: u32, height: u32) -> Winsize {
     }
 }
 
+/// Select the locale and display settings a login shell cannot derive itself.
+fn inherited(macos: bool, get: impl Fn(&str) -> Option<OsString>) -> Vec<(&'static str, OsString)> {
+    let mut selected: Vec<_> = [
+        "LANG",
+        "LC_CTYPE",
+        "LC_ALL",
+        "DISPLAY",
+        "XAUTHORITY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+    ]
+    .into_iter()
+    .filter_map(|key| Some((key, get(key)?)))
+    .collect();
+    // macOS starts apps from Finder without a locale. This terminal is UTF-8.
+    if macos
+        && !selected
+            .iter()
+            .any(|(key, _)| matches!(*key, "LANG" | "LC_CTYPE" | "LC_ALL"))
+    {
+        selected.push(("LC_CTYPE", "en_US.UTF-8".into()));
+    }
+    selected
+}
+
 impl Desktop {
     pub(crate) async fn new(grid: Grid) -> Result<Self, String> {
         let account = tokio::task::spawn_blocking(|| User::from_uid(unistd::getuid()))
@@ -80,19 +106,10 @@ impl Desktop {
             .env("TERM", "xterm-256color")
             .env("COLORTERM", "truecolor")
             .env("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+            .envs(inherited(cfg!(target_os = "macos"), |key| {
+                std::env::var_os(key)
+            }))
             .kill_on_drop(true);
-        for key in [
-            "LANG",
-            "LC_CTYPE",
-            "LC_ALL",
-            "DISPLAY",
-            "WAYLAND_DISPLAY",
-            "XDG_RUNTIME_DIR",
-        ] {
-            if let Some(value) = std::env::var_os(key) {
-                command.env(key, value);
-            }
-        }
         let initial = size(
             grid.rows,
             grid.cols,
