@@ -35,6 +35,15 @@ better in isolated cases, but did not correct the terminal or remote PTY size.
   Dark and Light; BOOX hardware adds **E-ink**, a light high-contrast display
   with steady controls.
 
+## Terminal font size
+
+Use **Settings → Terminal font** to adjust the grid from 8 to 32 pixels.
+**Reset** restores 16 pixels. The preference is shared across sessions on
+this device. On the classic grid, pinch with two fingers before starting a
+scroll. The preview shows the new size and releasing a finger applies the
+resize. Programs with mouse tracking keep their normal touch controls, so
+use Settings to change the size there.
+
 ## Tauri and input
 
 Tauri uses the device's Android WebView. The terminal focuses a hidden

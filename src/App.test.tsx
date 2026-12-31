@@ -323,6 +323,43 @@ it("remembers dark, light and E-ink choices and can return to System", async () 
   expect(documentUsesLight()).toBe(true);
 });
 
+it("remembers a bounded terminal font size across sessions and can restore the default", async () => {
+  const size = () =>
+    host.querySelector('[aria-label="Terminal font size"]')?.textContent;
+  const button = (action: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[aria-label="${action} terminal font size"]`,
+    )!;
+  act(() => settings().click());
+  expect(size()).toBe("16 px");
+  expect(button("Reset").disabled).toBe(true);
+  act(() => button("Increase").click());
+  expect(size()).toBe("17 px");
+  closeSettings();
+  await connect();
+  act(() => settings().click());
+  expect(size()).toBe("17 px");
+  act(() => button("Decrease").click());
+  act(() => button("Decrease").click());
+  expect(size()).toBe("15 px");
+  await restartApp();
+  act(() => settings().click());
+  expect(size()).toBe("15 px");
+  act(() => button("Reset").click());
+  expect(localStorage.getItem("shitty:terminal-font-size")).toBe("16");
+  for (const [stored, expected, action] of [
+    ["0", "8 px", "Decrease"],
+    ["999", "32 px", "Increase"],
+    ["bad", "16 px", "Reset"],
+  ] as const) {
+    localStorage.setItem("shitty:terminal-font-size", stored);
+    await restartApp();
+    act(() => settings().click());
+    expect(size()).toBe(expected);
+    expect(button(action).disabled).toBe(true);
+  }
+});
+
 it("offers the E-ink appearance only when native display support is available", async () => {
   const values = () => [...appearance().options].map((option) => option.value);
 
@@ -491,6 +528,7 @@ it("keeps Mosh in Terminal, hides SSH-only tools and pauses input during roaming
   act(() => settings().click());
   expect(host.textContent).not.toContain("Start remote Pi");
   expect(host.textContent).not.toContain("Potty project jobs");
+  expect(host.textContent).not.toContain("Port forwarding");
   expect(host.textContent).toContain("Disconnect");
 });
 it.each(["ssh", "zmx", "mosh"])(
@@ -1282,6 +1320,20 @@ it.each([
     algorithm,
     name: "Tablet",
   });
+});
+
+it("offers port forwarding only on a live SSH session and leaves it idle until expanded", async () => {
+  act(() => settings().click());
+  expect(host.textContent).not.toContain("Port forwarding");
+  closeSettings();
+  await connect();
+  act(() => settings().click());
+  expect(host.textContent).toContain("Port forwarding");
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name.startsWith("session_forward_")),
+  ).toEqual([]);
 });
 
 it("keeps Potty idle through SSH login and opening the job viewer", async () => {

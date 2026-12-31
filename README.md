@@ -35,6 +35,8 @@ grid.
 
 You can switch between live SSH sessions and
 [save server profiles on Android or server bookmarks on desktop and Android](docs/ssh-keys.md).
+In a live SSH session, use [**Settings → Port forwarding**](docs/ssh-forwarding.md)
+to forward a TCP port for that connection.
 In **Settings**, set **Appearance** to System, Dark or Light. On BOOX
 hardware, Android debug builds also offer **E-ink** with a manual **Refresh
 display** action. Fast scrolling, regional refresh and clean refresh after
