@@ -1091,6 +1091,37 @@ it("reports local startup failures on the connection screen without trying SSH",
   expect(invoke).not.toHaveBeenCalledWith("session_connect", expect.anything());
 });
 
+it("sends a key-row tap once and applies a sticky modifier to one hardware key", async () => {
+  await connect();
+  const input = host.querySelector<HTMLTextAreaElement>(
+    '[aria-label="Terminal input"]',
+  )!;
+  const buttons = [...keyRow()!.querySelectorAll("button")];
+  act(() => buttons.find((button) => button.textContent === "Tab")!.click());
+  act(() => buttons.find((button) => button.textContent === "Ctrl")!.click());
+  for (const key of ["p", "x"]) {
+    await act(() => {
+      for (const type of ["keydown", "keyup"]) {
+        input.dispatchEvent(
+          new KeyboardEvent(type, { key, bubbles: true, cancelable: true }),
+        );
+      }
+      return Promise.resolve();
+    });
+  }
+  const inputs = vi
+    .mocked(invoke)
+    .mock.calls.filter(([cmd]) => cmd === "session_key")
+    .map(([, args]) => args);
+  expect(inputs).toMatchObject([
+    { input: { action: "tap", code: { kind: "tab" } } },
+    { input: { action: "press", modifiers: { control: true } } },
+    { input: { action: "release", modifiers: { control: true } } },
+    { input: { action: "press", modifiers: { control: false } } },
+    { input: { action: "release", modifiers: { control: false } } },
+  ]);
+});
+
 it("switches two live sessions and disconnects only the selected connection", async () => {
   const channels = new Map<
     number,

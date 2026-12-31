@@ -9,8 +9,11 @@ import { makeKeyInput, type KeyInput } from "./terminalInput";
 export function newlineInputForShittyUi(
   feedPresented: boolean,
   snapshot: ShittyUiSnapshot | null,
+  input = makeKeyInput("enter"),
 ): KeyInput {
   const editingShellCommand =
     feedPresented && liveEditingItem(snapshot) !== null;
-  return makeKeyInput("enter", editingShellCommand ? { alt: true } : undefined);
+  return editingShellCommand
+    ? makeKeyInput("enter", { ...input.modifiers, alt: true }, input.action)
+    : input;
 }

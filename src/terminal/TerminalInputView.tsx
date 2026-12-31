@@ -10,10 +10,13 @@ import {
 import { activateTerminalInput } from "./terminalFocus";
 import {
   diffImeText,
+  isModifier,
   isPlainEnter,
   keyboardEventToInput,
   makeKeyInput,
+  NO_MODIFIERS,
   type KeyInput,
+  type KeyModifiers,
 } from "./terminalInput";
 
 export interface TerminalInputHandle {
@@ -28,9 +31,11 @@ interface TerminalInputProps {
    * never mirrored as backspaces in this mode; only inserted text is sent.
    */
   appendOnly: boolean;
+  armed?: KeyModifiers;
+  onConsumeModifiers?: () => void;
   onKey: (input: KeyInput) => void;
   onText: (text: string) => void;
-  onNewline: () => void;
+  onNewline: (input?: KeyInput) => void;
   onPaste: (text: string) => void;
 }
 
@@ -40,12 +45,24 @@ export const TerminalInput = forwardRef<
   TerminalInputHandle,
   TerminalInputProps
 >(function TerminalInput(
-  { appendOnly, disabled, onKey, onText, onNewline, onPaste },
+  {
+    appendOnly,
+    disabled,
+    armed = NO_MODIFIERS,
+    onConsumeModifiers,
+    onKey,
+    onText,
+    onNewline,
+    onPaste,
+  },
   ref,
 ) {
   const textarea = useRef<HTMLTextAreaElement | null>(null);
   const mirror = useRef("");
   const composing = useRef(false);
+  // Only release keys this sink accepted. A key-up can land in a new
+  // session, after composition or after the remote app handed back the PTY.
+  const held = useRef(new Map<string, KeyModifiers>());
 
   const resetMirror = (): void => {
     composing.current = false;
@@ -66,12 +83,13 @@ export const TerminalInput = forwardRef<
   // buffer.
   const inputMode = useRef(appendOnly);
   useEffect(() => {
-    if (inputMode.current === appendOnly) return;
+    if (!disabled && inputMode.current === appendOnly) return;
     inputMode.current = appendOnly;
+    held.current.clear();
     composing.current = false;
     mirror.current = "";
     if (textarea.current) textarea.current.value = "";
-  }, [appendOnly]);
+  }, [appendOnly, disabled]);
 
   const emitMutation = (next: string): void => {
     const edit = diffImeText(mirror.current, next);
@@ -108,19 +126,50 @@ export const TerminalInput = forwardRef<
     released: boolean,
   ): void => {
     // Candidate selection belongs to the IME until compositionend commits it.
-    if (composing.current || event.nativeEvent.isComposing) return;
+    if (disabled || composing.current) return;
+    // Let the platform deliver Cmd+V through the existing paste handler.
+    if (
+      event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === "v"
+    )
+      return;
     const input = keyboardEventToInput(
       event.nativeEvent,
       released ? "release" : undefined,
     );
     if (!input) return;
+    const id = event.code || event.key.toLowerCase();
+    const modifier = isModifier(input);
+    if (released && !held.current.has(id)) return;
+    // A non-cancelable text event belongs to the IME. Sending it here as
+    // well as in onInput would insert it twice.
+    if (
+      !released &&
+      !event.cancelable &&
+      input.text &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey
+    )
+      return;
     event.preventDefault();
-    if (isPlainEnter(input)) {
-      if (!released) onNewline();
-    } else {
-      onKey(input);
+    const sticky = held.current.get(id) ?? (modifier ? NO_MODIFIERS : armed);
+    if (released) held.current.delete(id);
+    else {
+      if (event.repeat && !held.current.has(id)) return;
+      held.current.set(id, sticky);
+      if (!modifier) resetMirror();
     }
-    resetMirror();
+    if (sticky.control || sticky.shift || sticky.alt) {
+      input.modifiers.control ||= sticky.control;
+      input.modifiers.shift ||= sticky.shift;
+      input.modifiers.alt ||= sticky.alt;
+      if (input.action === "press") onConsumeModifiers?.();
+    }
+    if (isPlainEnter(input)) onNewline(input);
+    else onKey(input);
   };
 
   return (
@@ -138,7 +187,9 @@ export const TerminalInput = forwardRef<
       onInput={onInput}
       onKeyDown={(event) => emitKey(event, false)}
       onKeyUp={(event) => emitKey(event, true)}
+      onBlur={() => held.current.clear()}
       onCompositionStart={() => {
+        held.current.clear();
         composing.current = true;
       }}
       onCompositionEnd={(event) => {

@@ -1357,6 +1357,8 @@ function TerminalWorkspace({
         ref={terminalInput}
         disabled={!inputReady || settingsOpen}
         appendOnly={appendOnlyInput}
+        armed={keyModifiers}
+        onConsumeModifiers={clearKeyModifiers}
         onKey={sendKey}
         onText={sendText}
         onNewline={sendInputNewline}

@@ -468,12 +468,15 @@ fn run(
                 }
             }
             TerminalCommand::Key(input, reply) => {
-                let result =
-                    snap_to_live(&mut engine, &events, &mut frame_notified).and_then(|()| {
-                        engine
-                            .encode_key(&input)
-                            .map_err(|error| ActorError::new(error.to_string()))
-                            .and_then(|bytes| emit_write(&events, bytes))
+                let result = engine
+                    .encode_key(&input)
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|bytes| {
+                        // Merely holding a modifier must not dismiss scrollback.
+                        if !bytes.is_empty() && input.action != KeyAction::Release {
+                            snap_to_live(&mut engine, &events, &mut frame_notified)?;
+                        }
+                        emit_write(&events, bytes)
                     });
                 let _ = reply.send(result);
             }
