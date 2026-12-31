@@ -191,6 +191,15 @@ async fn ssh_carries_ordered_graphics_replies_edits_and_pixel_resize() {
             }
         }
         session.await.unwrap();
+        // A viewer can still be reading its last frame when the session ends.
+        timeout(Duration::from_secs(5), async {
+            while manager.frame(id).await.is_ok() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(manager.image(id, 7, blue).await.unwrap().is_empty());
     })
     .await
     .expect("loopback SSH deadline");
