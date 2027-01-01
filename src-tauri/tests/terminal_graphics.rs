@@ -452,6 +452,78 @@ fn a_chunked_image_appears_at_the_final_cursor_position() {
 }
 
 #[test]
+fn tmux_redraws_preserve_direct_image_chunks_and_mouse_state() {
+    // tmux restores the margins after resetting its rendition and mouse modes.
+    // Some redraws restore the application's mouse modes in the same gap.
+    let redraw = "\x1b(B\x1b[m\x1b[?12l\x1b[?25h\
+        \x1b[?1006l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[1;1H\x1b[1;24r";
+    let restore = "\x1b[?1006l\x1b[?1000l\x1b[?1002l\x1b[?1003l\
+        \x1b[?1006h\x1b[?1000h\x1b[?1002h\x1b[?1003h";
+    // Exactly 256 bytes before the next APC. Each gap gets its own budget.
+    let limit = "\x1b[0m".repeat(64);
+    let input = format!(
+        "\x1b_Ga=T,i=7,f=24,s=64,v=64,C=1,m=1;{}\x1b\\{limit}\
+         \x1b_Gm=1;{}\x1b\\{redraw}\x1b_Gm=1;{}\x1b\\{redraw}{restore}\
+         \x1b_Gm=0;{}\x1b\\\x1b[?1003$p",
+        "/wAA".repeat(1024),
+        "AP8A".repeat(1024),
+        "AAD/".repeat(1024),
+        "AAAA".repeat(1024),
+    );
+    for split in [1, 2, 7, 4096, input.len()] {
+        let mut engine = enabled();
+        engine.resize(24, 80, 9, 18).unwrap();
+        for bytes in input.as_bytes().chunks(split) {
+            engine.feed(bytes);
+        }
+        assert_eq!(replies(&engine), b"\x1b_Gi=7;OK\x1b\\\x1b[?1003;1$y");
+        let frame = engine.snapshot().unwrap();
+        assert_eq!(frame.images.len(), 1);
+        let rgba = engine.image(7, frame.images[0].generation).unwrap();
+        assert_eq!(rgba.len(), 4 * 4096);
+        for (i, band) in rgba.as_chunks::<4096>().0.iter().enumerate() {
+            let color = match i {
+                0 => [255, 0, 0, 255],
+                1 => [0, 255, 0, 255],
+                2 => [0, 0, 255, 255],
+                _ => [0, 0, 0, 255],
+            };
+            assert!(band.as_chunks::<4>().0.iter().all(|pixel| *pixel == color));
+        }
+    }
+}
+
+#[test]
+fn unrelated_modes_and_unbounded_redraws_abort_chunked_images() {
+    let over_limit = "\x1b[0m".repeat(63) + "\x1b[31m";
+    for gap in [
+        b"\x1b(0".as_slice(),
+        b"\x1b)B",
+        b"\x1b[?1004h",
+        b"\x1b[?25;1049h\x1b[?1049l",
+        b"\x1b[?1003;25l",
+        b"\x1b[1003h",
+        b"\x1b[?1049r",
+        b"\x1b[1;2;3r",
+        b"\x1b[!p",
+        b"\x1b(Btext",
+        over_limit.as_bytes(),
+    ] {
+        for split in [1, gap.len()] {
+            let mut engine = enabled();
+            engine.feed(b"\x1b_Ga=T,i=7,f=32,s=1,v=1,m=1;/wAA\x1b\\");
+            for bytes in gap.chunks(split) {
+                engine.feed(bytes);
+            }
+            engine.feed(b"\x1b_Gm=0;/w==\x1b\\");
+            assert!(engine.snapshot().unwrap().images.is_empty(), "gap {gap:?}");
+            engine.feed(RED);
+            assert_eq!(engine.snapshot().unwrap().images.len(), 1);
+        }
+    }
+}
+
+#[test]
 fn incomplete_upload_cannot_resurrect_after_reset_or_screen_exit() {
     for interruption in [
         b"\x1bc".as_slice(),

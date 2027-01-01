@@ -154,7 +154,16 @@ The rigid Canvas grid follows Ghostty through primary scrollback and the
 alternate screen. Visible images temporarily take precedence over ShittyUI.
 The [architecture decision](ADR-0001-architecture.md) describes the budgets
 and binary snapshot contract. File, temporary-file and shared-memory transfers
-are disabled. Multiplexer passthrough is outside this compatibility check.
+are disabled.
+
+With passthrough enabled, tmux can redraw between the image chunks it
+forwards. Shitty accepts up to 256 bytes of redraw controls per gap,
+including the ASCII character set, scroll margins and the cursor and mouse
+modes used by tmux. Ordinary text, resets, screen switches and unrelated
+mode changes cancel the upload. The [graphics tests](../src-tauri/tests/terminal_graphics.rs)
+replay both observed redraw patterns with reads as small as one byte.
+Shitty leaves tmux configuration unchanged and ignores images nested in
+unprocessed passthrough wrappers.
 
 The [loopback test](../src-tauri/tests/ssh_terminal_graphics.rs) runs
 the session manager against an embedded SSH server. It checks ordered
