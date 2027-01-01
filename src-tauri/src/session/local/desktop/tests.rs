@@ -259,6 +259,46 @@ async fn closing_a_terminal_reaps_even_a_child_ignoring_hangup() {
 }
 
 #[tokio::test]
+async fn closing_a_terminal_kills_a_pipeline_whose_leader_exited() {
+    timeout(Duration::from_secs(8), async {
+        let manager = SessionManager::new(KnownHosts::default(), None);
+        let mut shell = Shell::start(&manager).await;
+        // The first command leads the foreground group and exits at once.
+        shell
+            .send("trap '' HUP; true | sh -c 'sleep 0.3; printf \"child=%d!\\n\" $$; exec sleep 15'\r")
+            .await;
+        let mut found = None;
+        let text = shell
+            .wait(|_, text| {
+                text.split("child=").any(|s| {
+                    s.split_once('!')
+                        .is_some_and(|(pid, _)| pid.parse::<i32>().is_ok())
+                })
+            })
+            .await;
+        for part in text.split("child=") {
+            if let Some((pid, _)) = part.split_once('!')
+                && let Ok(pid) = pid.parse::<i32>()
+            {
+                found = Some(Pid::from_raw(pid));
+            }
+        }
+        let child = found.unwrap();
+        let group = unistd::getpgid(Some(child)).unwrap();
+        assert_ne!(group, child);
+        assert_eq!(unistd::getsid(Some(group)), Err(Errno::ESRCH));
+        manager.disconnect(shell.id).await.unwrap();
+        shell.finish().await;
+        // Another process reaps the orphan shortly after the signal.
+        while unistd::getpgid(Some(child)).is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("pipeline cleanup deadline");
+}
+
+#[tokio::test]
 #[ignore = "requires Vim and xterm-256color terminfo"]
 async fn vim_enters_resizes_and_leaves_the_alternate_screen() {
     timeout(Duration::from_secs(20), async {

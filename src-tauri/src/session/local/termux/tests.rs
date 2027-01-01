@@ -256,7 +256,10 @@ async fn closes_queued_peers_before_authorizing_one_shell() {
         proof(&secret, b"shitty-pty-v1", &challenge, &nonce)
             .verify_slice(&reply)
             .unwrap();
-        assert!(queued.read_u8().await.is_err());
+        // It may have received a challenge, but never an authorization.
+        let mut rest = vec![];
+        let _ = queued.read_to_end(&mut rest).await;
+        assert!(rest.len() <= 32);
         let mut window = [0; 8];
         helper.read_exact(&mut window).await.unwrap();
         assert_eq!(window, size(24, 80, 640, 384));
@@ -268,31 +271,80 @@ async fn closes_queued_peers_before_authorizing_one_shell() {
 }
 
 #[tokio::test]
-async fn rejects_untrusted_peers_and_limits_startup_attempts() {
-    timeout(Duration::from_secs(5), async {
-        let (send, config) = oneshot::channel();
-        let start = tokio::spawn(connect(GRID, move |value| async move {
-            assert!(send.send(port(&value)).is_ok());
+async fn untrusted_peers_cannot_use_up_a_launch() {
+    timeout(Duration::from_secs(10), async {
+        let prefix = Prefix::new();
+        let (send, receive) = oneshot::channel();
+        let home = &prefix.0;
+        let stream = connect(GRID, |config| async move {
+            let address = (Ipv4Addr::LOCALHOST, port(&config));
+            // Fill every slot with silent peers, then queue wrong answers.
+            let mut silent = vec![];
+            for _ in 0..MAX_CANDIDATES {
+                silent.push(TcpStream::connect(address).await.unwrap());
+            }
+            let wrong = tokio::spawn(async move {
+                let mut previous = [0; 32];
+                for _ in 0..MAX_CANDIDATES {
+                    let mut socket = TcpStream::connect(address).await.unwrap();
+                    let mut challenge = [0; 32];
+                    socket.read_exact(&mut challenge).await.unwrap();
+                    assert_ne!(challenge, previous);
+                    previous = challenge;
+                    socket.write_all(&[0; 64]).await.unwrap();
+                    assert!(socket.read_u8().await.is_err());
+                }
+            });
+            let home = home.clone();
+            tokio::spawn(async move {
+                wrong.await.unwrap();
+                let child = helper(&home, &config, getuid().as_raw()).await;
+                assert!(send.send((child, silent)).is_ok());
+            });
             Ok(())
-        }));
-        let address = (Ipv4Addr::LOCALHOST, config.await.unwrap());
-        let mut previous = [0; 32];
-        let mut socket = TcpStream::connect(address).await.unwrap();
-        for _ in 0..MAX_CANDIDATES {
-            let mut challenge = [0; 32];
-            socket.read_exact(&mut challenge).await.unwrap();
-            assert_ne!(challenge, previous);
-            previous = challenge;
-            let queued = TcpStream::connect(address).await.unwrap();
-            socket.write_all(&[0; 64]).await.unwrap();
-            assert!(socket.read_u8().await.is_err());
-            socket = queued;
+        })
+        .await
+        .unwrap();
+        let (child, silent) = receive.await.unwrap();
+        for mut socket in silent {
+            let mut bytes = vec![];
+            let _ = socket.read_to_end(&mut bytes).await;
+            assert!(bytes.len() <= 32);
         }
-        assert_eq!(start.await.unwrap().unwrap_err().to_string(), START_ERROR);
-        assert!(socket.read_u8().await.is_err());
+        drop(stream);
+        check_exit(child, true).await;
     })
     .await
-    .expect("attempt limit deadline");
+    .expect("untrusted peer deadline");
+}
+
+#[tokio::test]
+async fn closing_the_app_socket_kills_a_pipeline_whose_leader_exited() {
+    timeout(Duration::from_secs(6), async {
+        let prefix = Prefix::new();
+        let pid_file = prefix.0.join("pid");
+        let (mut stream, child) = open_shell(
+            HELPER,
+            &prefix,
+            "trap '' HUP; true | sh -c 'sleep 0.3; echo $$ >pid; printf \"ready=%d!\" 1; exec sleep 15'\r",
+        )
+        .await;
+        read_until(&mut stream, "ready=1!").await.unwrap();
+        let pid = std::fs::read_to_string(pid_file).unwrap();
+        let pid = nix::unistd::Pid::from_raw(pid.trim().parse().unwrap());
+        let group = nix::unistd::getpgid(Some(pid)).unwrap();
+        assert_eq!(
+            nix::unistd::getsid(Some(group)),
+            Err(nix::errno::Errno::ESRCH)
+        );
+        drop(stream);
+        check_exit(child, true).await;
+        while nix::unistd::getpgid(Some(pid)).is_ok() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("helper pipeline deadline");
 }
 
 #[tokio::test]
