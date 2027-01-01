@@ -30,3 +30,34 @@ it("searches commands and output in feed order and expires pins on eviction", ()
   memory.prune(items.slice(0, 1));
   expect(memory.pinned.size).toBe(0);
 });
+
+it("keeps every matching logical line even when the title matches too", () => {
+  const [hit] = historyMatches(
+    [{ ...items[1]!, output: ["LS", "no", "ls", "ls"] }],
+    " ls ",
+    "all",
+    new Set(),
+  );
+  expect(hit).toMatchObject({
+    line: -1,
+    matchingLines: [
+      { line: 0, text: "LS" },
+      { line: 2, text: "ls" },
+      { line: 3, text: "ls" },
+    ],
+  });
+  expect(historyMatches(items, "", "all", new Set())[0]?.matchingLines).toEqual(
+    [],
+  );
+});
+
+it("finds composed and decomposed accents alike and returns the original line", () => {
+  const decomposed = "re\u0301sume\u0301.txt";
+  const item = { ...items[1]!, output: ["other", decomposed] };
+  for (const query of ["r\u00e9sum\u00e9", "RE\u0301SUME\u0301"])
+    expect(historyMatches([item], query, "all", new Set())[0]).toMatchObject({
+      line: 1,
+      matchingLines: [{ line: 1, text: decomposed }],
+    });
+  expect(historyMatches([item], "resume", "all", new Set())).toEqual([]);
+});

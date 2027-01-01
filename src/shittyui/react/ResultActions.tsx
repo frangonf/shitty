@@ -16,15 +16,26 @@ export function ResultActions({
 }) {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState("1");
+  const [through, setThrough] = useState("");
   const [note, setNote] = useState("");
   const references = useMemo(
     () => (open && copy ? outputReferences(item.output) : []),
     [item.output, open, copy],
   );
   const index = Number(selected) - 1;
-  const line = item.output[index];
+  const end = through === "" ? index : Number(through) - 1;
+  const valid =
+    Number.isInteger(index) &&
+    Number.isInteger(end) &&
+    index >= 0 &&
+    end >= index &&
+    end < item.output.length;
+  const lines = useMemo(
+    () => (valid ? item.output.slice(index, end + 1).join("\n") : null),
+    [valid, item.output, index, end],
+  );
   if (!share && (!copy || !item.output.length)) return null;
-  const lineKey = "line-" + item.id + "-" + index;
+  const lineKey = "line-" + item.id + "-" + index + "-" + end;
   return (
     <>
       <button
@@ -59,22 +70,40 @@ export function ResultActions({
                     value={selected}
                     className="w-20 rounded bg-zinc-800 p-2"
                     onChange={(event) => setSelected(event.target.value)}
-                  />{" "}
-                  of {item.output.length}
+                  />
                 </label>
+                <label>
+                  Through{" "}
+                  <input
+                    type="number"
+                    aria-label="Through line"
+                    inputMode="numeric"
+                    min={Math.max(1, index + 1)}
+                    max={item.output.length}
+                    value={through}
+                    placeholder={selected}
+                    className="w-20 rounded bg-zinc-800 p-2"
+                    onChange={(event) => setThrough(event.target.value)}
+                  />
+                </label>
+                <span>of {item.output.length}</span>
                 <button
                   type="button"
                   className={style}
-                  disabled={line === undefined}
+                  disabled={!valid}
                   onClick={() => {
-                    if (line !== undefined) copy(lineKey, line);
+                    if (lines !== null) copy(lineKey, lines);
                   }}
                 >
-                  {copied === lineKey ? "Copied" : "Copy line"}
+                  {copied === lineKey
+                    ? "Copied"
+                    : end > index
+                      ? "Copy lines"
+                      : "Copy line"}
                 </button>
               </div>
               <pre className="max-h-24 overflow-auto bg-zinc-900 p-2 text-xs">
-                {line ?? "Choose a line in range"}
+                {lines ?? "Choose a line in range"}
               </pre>
             </>
           )}

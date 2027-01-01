@@ -1093,6 +1093,7 @@ function TerminalWorkspace({
             onScrollCapture={feedPresented ? reportScroll : undefined}
           >
             <ConversationFeed
+              presented={feedPresented}
               memory={liveSession?.memory}
               ref={feed}
               snapshot={uiSnapshot}

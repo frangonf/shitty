@@ -50,3 +50,35 @@ it("submits the current input before a deferred search paints and ignores compos
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps the match in the excerpt after capitals that grow when lowered", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  const line = "\u0130".repeat(20) + " needle here";
+  try {
+    act(() =>
+      root.render(
+        <History
+          items={[
+            {
+              kind: "shellOutput",
+              id: 1,
+              output: [line],
+              outputTruncated: false,
+            },
+          ]}
+          pinned={new Set()}
+          initialQuery="needle"
+          onOpen={vi.fn()}
+          onClose={vi.fn()}
+          onPin={vi.fn()}
+        />,
+      ),
+    );
+    expect(node.textContent).toContain("needle here");
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

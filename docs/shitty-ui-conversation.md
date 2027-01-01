@@ -501,6 +501,20 @@ one result at a time. From there, pin it, copy the command, output or
 complete result, or filter lines and copy only matches. The copy actions
 for the full result keep their original meaning even while filtered.
 
+History remembers the last query while this reader stays mounted. Expand the
+matching line count to browse twelve hits at a time. Opening a line marks its
+logical location, even when output wraps or was initially folded. The pinned
+shortcut opens a clean search of retained pins. Eviction removes the pin.
+While a classic or alternate screen is visible, the feed yields Back, selection
+and scrolling to that screen. Returning restores the open history or reading
+anchor and indicates new output received during inspection.
+
+Turn off **Wrap lines** for wide tables to scroll one result horizontally.
+The line picker copies a single line or an inclusive range from the original
+output, counting from one. It preserves blank lines between selected rows
+without appending a newline. Filtering, wrapping and paging never change
+logical line numbers.
+
 [Huevish's postmortem](https://github.com/frangonf/huevish/blob/464284b3ad8845f14e47444d8bda2ca853650075/docs/postmortem.md)
 records how inline widgets disrupted cell placement, selection and wrapping.
 Keep these controls outside the live grid. Warp's

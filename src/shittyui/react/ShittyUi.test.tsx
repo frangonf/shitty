@@ -68,3 +68,47 @@ it("isolates themes, reading state and optional actions between viewers", () => 
     vi.unstubAllGlobals();
   }
 });
+
+it("filters output by accents however the program composed them", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  const snapshot = decodeShittyUiSnapshot(JSON.parse(commands));
+  const item = { ...snapshot.items[0]!, output: ["other", "cafe\u0301"] };
+  const onCopy = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <ShittyUi snapshot={{ ...snapshot, items: [item] }} onCopy={onCopy} />,
+      ),
+    );
+    act(() => node.querySelector<HTMLButtonElement>("[data-tools]")!.click());
+    const field = node.querySelector<HTMLInputElement>(
+      '[aria-label="Filter output"]',
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(field, "CAF\u00c9");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(node.querySelectorAll("[data-output-line]")).toHaveLength(1);
+    act(() =>
+      [...node.querySelectorAll("button")]
+        .find((button) => button.textContent === "Copy matches")!
+        .click(),
+    );
+    expect(onCopy).toHaveBeenCalledExactlyOnceWith("cafe\u0301\n");
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
