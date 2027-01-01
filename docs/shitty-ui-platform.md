@@ -226,6 +226,32 @@ Keep the guest experiment local pending a distribution review.
 5. Set `CHROME` to a Chromium executable and run `mise run test:potty`
    to repeat the integration tests with Playwright and a temporary loopback server.
 
+### Offline guest and Android feasibility
+
+The guest demo can boot from browser storage. Give the demo its own origin
+at the root of a trusted HTTPS site or on localhost. A plain LAN address
+doesn't offer service workers. On Android a local development server
+forwarded to localhost can keep the experiment private.
+
+Open **Guest settings** from the prompt icon. The panel reports WebAssembly
+JSPI and worker support, including when startup fails. **Save for offline
+use** opts this browser into a root-scoped service worker for this demo.
+It saves only the static build manifest, including the SDK worker, notices
+and both WASM modules. Each file must match its build digest. Close every
+guest tab before using a new revision. A fresh tab starts with an empty
+guest, no previous commands and capture off. **Remove offline copy**
+unregisters this worker and deletes its caches. Reload the page before saving
+again. The browser may also evict the files when space is low.
+
+Run `mise run test:guest:offline` with the same SDK and Chromium settings
+to test a mobile viewport. It stops the server, disables networking, clears
+the HTTP cache and boots a fresh guest before checking removal. On Android,
+check whether the target browser or WebView exposes the same capabilities,
+whether the guest survives ordinary backgrounding and whether the OS
+reclaims its worker under memory pressure. Returning via browser history
+to a disposed guest requires a fresh start. No service worker, guest assets
+or new Android permissions ship in the SSH app.
+
 ### Shell and screen boundaries
 
 `createCommandShell` from `@potty/session/guest` starts in `/work`. Directory,

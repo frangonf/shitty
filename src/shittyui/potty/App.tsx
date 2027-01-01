@@ -20,6 +20,7 @@ import type { Listener, TerminalView } from "@potty/session";
 import type { CommandShell } from "@potty/session/guest";
 import { LiveJob, type ResultNote } from "./liveJob";
 import { LiveKeys, LiveScreen } from "./LiveScreen";
+import { GuestMenu } from "./GuestMenu";
 import gridStyles from "./grid.css?inline";
 
 const examples = [
@@ -203,12 +204,8 @@ export function App({ guest }: { guest: CommandShell }) {
   return (
     <main aria-label="ShittyUI commands">
       <header className="topbar">
-        <h1>
-          <span className="mark" aria-hidden="true">
-            ❯_
-          </span>{" "}
-          ShittyUI
-        </h1>
+        <GuestMenu />
+        <h1>ShittyUI</h1>
         <span className="engine" title="Potty · Unkernel Linux">
           Browser Linux
         </span>

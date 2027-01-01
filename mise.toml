@@ -438,6 +438,11 @@ description = "Serve the host-connected project reader on loopback only"
 depends = ["build:project"]
 run = "pnpm exec vite preview target --outDir project --host 127.0.0.1 --port 5191 --strictPort"
 
+[tasks."test:guest:offline"]
+description = "Check a fresh Potty guest with browser networking turned off"
+depends = ["build:potty"]
+run = "node scripts/smoke-offline-guest.ts"
+
 [tasks."test:project"]
 description = "Exercise the reader against a clean foreground Potty project"
 depends = ["build:project"]
