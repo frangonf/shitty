@@ -8,6 +8,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::blocks::ShittyUiSnapshot;
 
+use super::display::TerminalDisplay;
 use super::ghostty::{
     EngineEffect, GhosttyEngine, KeyAction, KeyCode, KeyInput, KeyModifiers, MouseInput,
     ViewportScroll,
@@ -64,6 +65,7 @@ enum TerminalCommand {
     Paste(String, Reply<()>),
     ReuseCommand(String, bool, Reply<()>),
     Focus(bool, Reply<()>),
+    Display(TerminalDisplay, Reply<()>),
     Mouse(MouseInput, Reply<()>),
     Scroll(ViewportScroll, Reply<()>),
     Resize {
@@ -91,6 +93,14 @@ impl std::fmt::Debug for TerminalHandle {
     }
 }
 
+/// Initial client state needed before the first byte from the PTY.
+pub struct SessionTerminal {
+    pub token: String,
+    pub cell_width: u32,
+    pub cell_height: u32,
+    pub display: TerminalDisplay,
+}
+
 pub struct TerminalActor {
     handle: TerminalHandle,
     events: mpsc::Receiver<TerminalEvent>,
@@ -116,16 +126,16 @@ impl TerminalActor {
         cols: u16,
         rows: u16,
         max_scrollback: usize,
-        token: String,
+        session: SessionTerminal,
     ) -> Result<Self, ActorError> {
-        Self::launch(cols, rows, max_scrollback, Some(token))
+        Self::launch(cols, rows, max_scrollback, Some(session))
     }
 
     fn launch(
         cols: u16,
         rows: u16,
         max_scrollback: usize,
-        token: Option<String>,
+        session: Option<SessionTerminal>,
     ) -> Result<Self, ActorError> {
         let (command_tx, command_rx) = mpsc::channel(COMMAND_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(EVENT_CAPACITY);
@@ -133,8 +143,21 @@ impl TerminalActor {
         let thread = std::thread::Builder::new()
             .name("shitty-terminal".to_owned())
             .spawn(move || {
-                let engine = match token {
-                    Some(token) => GhosttyEngine::with_token(cols, rows, max_scrollback, token),
+                let engine = match session {
+                    Some(session) => {
+                        GhosttyEngine::with_token(cols, rows, max_scrollback, session.token)
+                            .and_then(|mut engine| {
+                                // Match the initial PTY request before the first remote byte.
+                                engine.resize(
+                                    rows,
+                                    cols,
+                                    session.cell_width,
+                                    session.cell_height,
+                                )?;
+                                engine.set_display(session.display)?;
+                                Ok(engine)
+                            })
+                    }
                     None => GhosttyEngine::new(cols, rows, max_scrollback),
                 }
                 .map_err(|error| ActorError::new(error.to_string()))
@@ -309,6 +332,12 @@ impl TerminalHandle {
         receive_reply(receive).await
     }
 
+    pub async fn display(&self, display: TerminalDisplay) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Display(display, reply)).await?;
+        receive_reply(receive).await
+    }
+
     pub async fn mouse(&self, input: MouseInput) -> Result<(), ActorError> {
         let (reply, receive) = oneshot::channel();
         self.send(TerminalCommand::Mouse(input, reply)).await?;
@@ -453,12 +482,15 @@ fn run(
                 }
             }
             TerminalCommand::Key(input, reply) => {
-                let result =
-                    snap_to_live(&mut engine, &events, &mut frame_notified).and_then(|()| {
-                        engine
-                            .encode_key(&input)
-                            .map_err(|error| ActorError::new(error.to_string()))
-                            .and_then(|bytes| emit_write(&events, bytes))
+                let result = engine
+                    .encode_key(&input)
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|bytes| {
+                        // Merely holding a modifier must not dismiss scrollback.
+                        if !bytes.is_empty() && input.action != KeyAction::Release {
+                            snap_to_live(&mut engine, &events, &mut frame_notified)?;
+                        }
+                        emit_write(&events, bytes)
                     });
                 let _ = reply.send(result);
             }
@@ -521,6 +553,20 @@ fn run(
                     .and_then(|bytes| emit_write(&events, bytes));
                 let _ = reply.send(result);
             }
+            TerminalCommand::Display(display, reply) => {
+                let result = engine
+                    .set_display(display)
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|repaint| {
+                        emit_effects(&engine, &events);
+                        notify_frame(
+                            repaint && engine.frame_available() && frame_waiters.is_empty(),
+                            &events,
+                            &mut frame_notified,
+                        )
+                    });
+                let _ = reply.send(result);
+            }
             TerminalCommand::Mouse(input, reply) => {
                 let result = engine
                     .encode_mouse(&input)
@@ -556,6 +602,9 @@ fn run(
                             .map_err(|_| ActorError::new("terminal event receiver closed"))
                     });
                 let result = result.and_then(|()| {
+                    // Resize itself can generate a DEC 2048 report. An application
+                    // waiting for it may never produce another byte of output.
+                    emit_effects(&engine, &events);
                     notify_frame(frame_waiters.is_empty(), &events, &mut frame_notified)
                 });
                 let _ = reply.send(result);

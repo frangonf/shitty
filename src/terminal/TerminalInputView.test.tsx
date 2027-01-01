@@ -69,7 +69,7 @@ describe("terminal input view", () => {
     expect(textarea.className).not.toContain("top-0");
   });
 
-  it("turns a keyboard Enter press into a composer newline rather than shell Enter", () => {
+  it("routes physical Enter through the composer with its action intact", () => {
     const { textarea, onKey, onNewline } = renderInput();
 
     act(() => {
@@ -89,8 +89,89 @@ describe("terminal input view", () => {
       );
     });
 
-    expect(onNewline).toHaveBeenCalledOnce();
+    expect(onNewline.mock.calls).toMatchObject([
+      [{ action: "press", code: { kind: "enter" } }],
+      [{ action: "release", code: { kind: "enter" } }],
+    ]);
     expect(onKey).not.toHaveBeenCalled();
+  });
+
+  it("delivers physical text once as press, repeat and release, even if Shift comes up first", () => {
+    const { textarea, onKey, onText } = renderInput();
+    const key = (
+      type: string,
+      key: string,
+      code: string,
+      shiftKey: boolean,
+      repeat = false,
+    ) => {
+      const event = new KeyboardEvent(type, {
+        key,
+        code,
+        shiftKey,
+        repeat,
+        bubbles: true,
+        cancelable: true,
+      });
+      textarea.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    key("keydown", "Shift", "ShiftRight", true);
+    expect(key("keydown", "!", "Digit1", true)).toBe(true);
+    expect(key("keydown", "!", "Digit1", true, true)).toBe(true);
+    key("keyup", "Shift", "ShiftRight", false);
+    key("keyup", "1", "Digit1", false);
+    expect(
+      onKey.mock.calls.map(([input]) => [
+        input.code,
+        input.action,
+        input.modifiers.shift,
+        input.unshifted,
+      ]),
+    ).toEqual([
+      [{ kind: "shiftRight" }, "press", true, null],
+      [{ kind: "character", value: "1" }, "press", true, "1"],
+      [{ kind: "character", value: "1" }, "repeat", true, "1"],
+      [{ kind: "shiftRight" }, "release", false, null],
+      [{ kind: "character", value: "1" }, "release", false, "1"],
+    ]);
+    expect(onKey.mock.calls[1]?.[0].text).toBe("!");
+    expect(onText).not.toHaveBeenCalled();
+  });
+
+  it("leaves Android composition and dead keys to the IME and drops orphan releases", () => {
+    const { textarea, onKey, onText, rerender } = renderInput();
+    for (const [type, key, keyCode] of [
+      ["keydown", "a", 229],
+      ["keyup", "a", 65],
+      ["keydown", "Dead", 0],
+    ] as const) {
+      const event = new KeyboardEvent(type, {
+        key,
+        keyCode,
+        code: "KeyA",
+        bubbles: true,
+        cancelable: true,
+      });
+      textarea.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    textarea.value = "á";
+    textarea.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    expect(onText).toHaveBeenCalledExactlyOnceWith("á");
+    const send = (type: string) =>
+      textarea.dispatchEvent(
+        new KeyboardEvent(type, {
+          key: "a",
+          code: "KeyA",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    send("keydown");
+    rerender(true);
+    send("keyup");
+    expect(onKey).toHaveBeenCalledOnce();
   });
 
   it("turns a single Gboard line-break mutation into the newline action", () => {
@@ -109,6 +190,36 @@ describe("terminal input view", () => {
     expect(onNewline).toHaveBeenCalledOnce();
     expect(onPaste).not.toHaveBeenCalled();
     expect(textarea.value).toBe("");
+  });
+
+  it("keeps a native paste gesture on the textarea and ignores a release after focus changes", () => {
+    const { textarea, onKey } = renderInput();
+    const paste = new KeyboardEvent("keydown", {
+      key: "v",
+      code: "KeyV",
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    textarea.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(false);
+    textarea.focus();
+    const key = (type: string) =>
+      textarea.dispatchEvent(
+        new KeyboardEvent(type, {
+          key: "ArrowUp",
+          code: "ArrowUp",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    key("keydown");
+    textarea.blur();
+    textarea.focus();
+    key("keyup");
+    expect(onKey.mock.calls).toMatchObject([
+      [{ action: "press", code: { kind: "arrowUp" } }],
+    ]);
   });
 
   it("keeps a multi-line IME mutation as one paste", () => {

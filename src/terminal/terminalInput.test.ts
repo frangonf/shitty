@@ -50,6 +50,34 @@ describe("terminal input", () => {
     expect(diffImeText("é", "é")).toEqual({ backspaces: 0, inserted: "" });
   });
 
+  it("maps keyboard layout text separately from the physical key and retains Super", () => {
+    const key = keyboardEventToInput(
+      new KeyboardEvent("keydown", {
+        code: "KeyQ",
+        key: "ä",
+        metaKey: true,
+      }),
+    );
+    expect(key).toMatchObject({
+      code: { kind: "character", value: "q" },
+      text: "ä",
+      unshifted: "ä",
+      modifiers: { meta: true },
+    });
+    expect(
+      keyboardEventToInput(new KeyboardEvent("keydown", { key: "İ" }))
+        ?.unshifted,
+    ).toBe("İ");
+    expect(
+      keyboardEventToInput(new KeyboardEvent("keydown", { key: "F24" }))?.code,
+    ).toEqual({ kind: "function", value: 24 });
+    expect(
+      keyboardEventToInput(
+        new KeyboardEvent("keydown", { code: "NumpadEnter", key: "Enter" }),
+      )?.code,
+    ).toEqual({ kind: "numpadEnter" });
+  });
+
   it("releases touch mouse tracking as the primary button after cancellation", () => {
     expect(pointerMouseButton("touch", -1, "release")).toBe("left");
   });

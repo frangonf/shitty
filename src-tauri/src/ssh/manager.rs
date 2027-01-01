@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::engine::actor::TerminalActor;
+use crate::engine::actor::{SessionTerminal, TerminalActor};
+use crate::engine::display::TerminalDisplay;
 use crate::session::{Driver, SessionIo, integration_token};
 pub use crate::session::{ManagerError, SessionManager};
 use crate::ssh::known_hosts::{HostKeyBroker, HostKeyPrompt, KnownHosts};
@@ -89,8 +90,14 @@ impl SessionManager {
         options: ConnectOptions,
         unlock: Option<SavedKeyUnlock>,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
-        self.connect_workspace(options, unlock, None, Transport::Ssh)
-            .await
+        self.connect_workspace(
+            options,
+            unlock,
+            None,
+            Transport::Ssh,
+            TerminalDisplay::default(),
+        )
+        .await
     }
     pub(crate) async fn connect_workspace(
         &self,
@@ -98,6 +105,7 @@ impl SessionManager {
         unlock: Option<SavedKeyUnlock>,
         workspace: Option<String>,
         transport: Transport,
+        display: TerminalDisplay,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
         let authentication = if matches!(options.authentication, Authentication::SavedKey { .. }) {
@@ -112,7 +120,7 @@ impl SessionManager {
         } else {
             None
         };
-        self.connect_deferred(options, authentication, workspace, transport)
+        self.connect_deferred(options, authentication, workspace, transport, display)
             .await
     }
 
@@ -122,6 +130,7 @@ impl SessionManager {
         authentication: Option<DeferredAuthentication>,
         workspace: Option<String>,
         transport: Transport,
+        display: TerminalDisplay,
     ) -> Result<(u64, mpsc::Receiver<SessionEvent>), ManagerError> {
         options.validate()?;
         if transport == Transport::Mosh && workspace.is_some() {
@@ -143,7 +152,12 @@ impl SessionManager {
             options.cols,
             options.rows,
             10_000,
-            integration_token.clone(),
+            SessionTerminal {
+                token: integration_token.clone(),
+                cell_width: options.cell_width,
+                cell_height: options.cell_height,
+                display,
+            },
         )?;
         let (host_prompts, prompts) = mpsc::channel(HOST_PROMPT_CAPACITY);
         let mut broker = HostKeyBroker::new(Arc::clone(&self.ssh.known_hosts), host_prompts);

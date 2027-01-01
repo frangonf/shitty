@@ -41,15 +41,17 @@ export function useTerminalActions(
     [feedPresented, controls, setActionError],
   );
 
-  const sendInputNewline = useCallback((): void => {
-    setKeyModifiers(NO_MODIFIERS);
-    const input = makeKeyInput("enter", keyModifiers);
-    sendKey(
-      isPlainEnter(input)
-        ? newlineInputForShittyUi(feedPresented, uiSnapshotRef.current)
-        : input,
-    );
-  }, [feedPresented, keyModifiers, sendKey, uiSnapshotRef]);
+  const sendInputNewline = useCallback(
+    (input = makeKeyInput("enter", keyModifiers, "tap")): void => {
+      if (input.action !== "release") setKeyModifiers(NO_MODIFIERS);
+      sendKey(
+        isPlainEnter(input)
+          ? newlineInputForShittyUi(feedPresented, uiSnapshotRef.current, input)
+          : input,
+      );
+    },
+    [feedPresented, keyModifiers, sendKey, uiSnapshotRef],
+  );
 
   const moving = useRef(false);
   const moveCursor = async (delta: number) => {
@@ -90,12 +92,12 @@ export function useTerminalActions(
 
   const submitCommand = useCallback((): void => {
     terminalInput.current?.reset();
-    sendKey(makeKeyInput("enter"));
+    sendKey(makeKeyInput("enter", {}, "tap"));
   }, [sendKey]);
 
   const stopCommand = useCallback((): void => {
     terminalInput.current?.reset();
-    sendKey(makeCharacterInput("c", { control: true }));
+    sendKey(makeCharacterInput("c", { control: true }, "tap"));
   }, [sendKey]);
 
   const sendPlainText = useCallback(
@@ -136,7 +138,7 @@ export function useTerminalActions(
         setKeyModifiers(NO_MODIFIERS);
         const { key, rest } = splitModifiedText(text, keyModifiers);
         if (key !== null) {
-          sendKey(makeCharacterInput(key, keyModifiers));
+          sendKey(makeCharacterInput(key, keyModifiers, "tap"));
         }
         if (rest !== "") sendPlainText(rest);
         return;
@@ -196,7 +198,7 @@ export function useTerminalActions(
 
   const sendMouse = useCallback(
     (input: MouseInput): void => {
-      terminalInput.current?.reset();
+      if (input.action === "press") terminalInput.current?.reset();
       if (controls === null) return;
       void controls
         .mouse(input)
@@ -224,8 +226,9 @@ export function useTerminalActions(
 
   const sendBarKey = (input: KeyInput) => {
     terminalInput.current?.reset();
-    if (feedPresented && isPlainEnter(input)) sendInputNewline();
-    else sendKey(input);
+    const tap = { ...input, action: "tap" } as const;
+    if (feedPresented && isPlainEnter(input)) sendInputNewline(tap);
+    else sendKey(tap);
   };
   return {
     terminalInput,

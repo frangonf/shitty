@@ -24,7 +24,7 @@ use libghostty_vt::mouse::{self, Encoder as MouseEncoder, Event as GhosttyMouseE
 use libghostty_vt::paste;
 use libghostty_vt::point::{Coordinate as PointCoordinate, Point, Space as PointSpace};
 use libghostty_vt::render::{CellIterator, Dirty, RowIterator};
-use libghostty_vt::report::{ColorScheme, SizeReportSize};
+use libghostty_vt::report::SizeReportSize;
 use libghostty_vt::screen::{CellSemanticContent, CellWide, RowSemanticPrompt, Screen};
 use libghostty_vt::style::Underline;
 use libghostty_vt::terminal::{
@@ -38,6 +38,7 @@ use crate::blocks::{
 };
 use crate::osc::{OscObserver, SemanticEvent};
 
+use super::display::TerminalDisplay;
 use super::snapshot::{
     Cell, CursorStyle, DEFAULT_COLOR, FLAG_BLINK, FLAG_BOLD, FLAG_DIM, FLAG_HIDDEN, FLAG_ITALIC,
     FLAG_OVERLINE, FLAG_REVERSE, FLAG_SPACER_HEAD, FLAG_SPACER_TAIL, FLAG_STRIKE, FLAG_UNDERLINE,
@@ -68,6 +69,8 @@ pub enum KeyAction {
     Press,
     Release,
     Repeat,
+    /// One accessory button click. Keep the two edges in one actor turn.
+    Tap,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
@@ -99,6 +102,48 @@ pub enum KeyCode {
     PageUp,
     PageDown,
     Insert,
+    ShiftLeft,
+    ShiftRight,
+    ControlLeft,
+    ControlRight,
+    AltLeft,
+    AltRight,
+    MetaLeft,
+    MetaRight,
+    CapsLock,
+    NumLock,
+    Numpad0,
+    Numpad1,
+    Numpad2,
+    Numpad3,
+    Numpad4,
+    Numpad5,
+    Numpad6,
+    Numpad7,
+    Numpad8,
+    Numpad9,
+    NumpadEnter,
+    NumpadMultiply,
+    NumpadDivide,
+    NumpadDecimal,
+    NumpadSubtract,
+    NumpadAdd,
+    NumpadEqual,
+    NumpadSeparator,
+    NumpadLeft,
+    NumpadRight,
+    NumpadUp,
+    NumpadDown,
+    NumpadHome,
+    NumpadEnd,
+    NumpadInsert,
+    NumpadDelete,
+    NumpadPageUp,
+    NumpadPageDown,
+    NumpadBegin,
+    ScrollLock,
+    Pause,
+    PrintScreen,
     Function(u8),
 }
 
@@ -208,6 +253,7 @@ pub struct GhosttyEngine {
     mouse_encoder: MouseEncoder<'static>,
     effects: Rc<EffectQueue>,
     size: Rc<ValueCell<SizeReportSize>>,
+    display: Rc<ValueCell<TerminalDisplay>>,
     render_hold: Rc<ValueCell<Option<Instant>>>,
     observer: OscObserver,
     capture: SemanticCapture,
@@ -270,12 +316,24 @@ impl GhosttyEngine {
             cell_height: 1,
         }));
         let mut terminal = Terminal::new(cols, rows)?;
+        let display = Rc::new(ValueCell::new(TerminalDisplay::default()));
+        display.get().theme.apply(&mut terminal)?;
 
         terminal
             .set_scrollback_max_bytes(Some(max_scrollback))?
             .on_pty_write({
                 let effects = Rc::clone(&effects);
-                move |_terminal, bytes| effects.push(EngineEffect::PtyWrite(bytes.to_vec()))
+                let display = Rc::clone(&display);
+                move |_terminal, bytes| {
+                    // Ghostty handles CSI ? 998 n and DEC 2033, but its C API
+                    // has no visibility setter. Correct only its exact reply.
+                    let reply = if bytes == TerminalDisplay::VISIBLE {
+                        display.get().visibility()
+                    } else {
+                        bytes
+                    };
+                    effects.push(EngineEffect::PtyWrite(reply.to_vec()));
+                }
             })?
             .on_bell({
                 let effects = Rc::clone(&effects);
@@ -330,7 +388,10 @@ impl GhosttyEngine {
                     }
                 }
             })?
-            .on_color_scheme(|_terminal| Some(ColorScheme::Dark))?
+            .on_color_scheme({
+                let display = Rc::clone(&display);
+                move |_terminal| Some(display.get().theme.scheme())
+            })?
             .on_xtversion(|_terminal| Some("shitty 0.1"))?
             .on_device_attributes(|_terminal| {
                 Some(DeviceAttributes {
@@ -360,6 +421,7 @@ impl GhosttyEngine {
             mouse_encoder: MouseEncoder::new()?,
             effects,
             size,
+            display,
             render_hold,
             observer: token.map_or_else(OscObserver::new, OscObserver::with_token),
             capture: SemanticCapture::Idle,
@@ -963,24 +1025,61 @@ impl GhosttyEngine {
         Ok(())
     }
 
+    /// Return whether the renderer needs a fresh palette.
+    pub fn set_display(&mut self, display: TerminalDisplay) -> Result<bool, Error> {
+        let previous = self.display.get();
+        let repaint = previous.theme != display.theme;
+        if repaint {
+            display.theme.apply(&mut self.terminal)?;
+        }
+        self.display.set(display);
+        if previous.theme.scheme() != display.theme.scheme()
+            && self.terminal.mode(Mode::COLOR_SCHEME_REPORT)?
+        {
+            let mut bytes = [0; 16];
+            let len = display.theme.scheme().encode(&mut bytes)?;
+            self.effects
+                .push(EngineEffect::PtyWrite(bytes[..len].to_vec()));
+        }
+        if previous.visible != display.visible && self.terminal.mode(Mode::VISIBILITY_REPORT)? {
+            self.effects
+                .push(EngineEffect::PtyWrite(display.visibility().to_vec()));
+        }
+        Ok(repaint)
+    }
+
     pub fn encode_key(&mut self, input: &KeyInput) -> Result<Vec<u8>, Error> {
         if input.action != KeyAction::Release {
             self.completion_requested = matches!(input.code, KeyCode::Tab);
         }
         self.key_encoder.set_options_from_terminal(&self.terminal);
+        // The layout already applied Shift to printable text. Ghostty still
+        // has the full modifier state when the app asks to report all keys.
+        let mut consumed = GhosttyMods::empty();
+        if input.modifiers.shift
+            && let Some(base) = input.unshifted
+            && let Some(typed) = input.text.as_deref().and_then(|text| text.chars().next())
+            && base != typed
+        {
+            consumed.insert(GhosttyMods::SHIFT);
+        }
         let mut event = GhosttyKeyEvent::new()?;
         event
             .set_action(map_action(input.action))
             .set_key(map_key(&input.code))
             .set_mods(map_modifiers(input.modifiers))
-            .set_consumed_mods(GhosttyMods::empty())
+            .set_consumed_mods(consumed)
             .set_composing(false)
             .set_utf8(input.text.clone());
         if let Some(unshifted) = input.unshifted.or_else(|| character_key(&input.code)) {
             event.set_unshifted_codepoint(unshifted);
         }
-        let mut output = Vec::with_capacity(16);
+        let mut output = Vec::with_capacity(48);
         self.key_encoder.encode_to_vec(&event, &mut output)?;
+        if input.action == KeyAction::Tap {
+            event.set_action(GhosttyKeyAction::Release);
+            self.key_encoder.encode_to_vec(&event, &mut output)?;
+        }
         Ok(output)
     }
 
@@ -1288,7 +1387,7 @@ fn map_width(width: CellWide) -> u16 {
 
 fn map_action(action: KeyAction) -> GhosttyKeyAction {
     match action {
-        KeyAction::Press => GhosttyKeyAction::Press,
+        KeyAction::Press | KeyAction::Tap => GhosttyKeyAction::Press,
         KeyAction::Release => GhosttyKeyAction::Release,
         KeyAction::Repeat => GhosttyKeyAction::Repeat,
     }
@@ -1397,6 +1496,48 @@ fn map_key(code: &KeyCode) -> GhosttyKey {
         KeyCode::PageUp => GhosttyKey::PageUp,
         KeyCode::PageDown => GhosttyKey::PageDown,
         KeyCode::Insert => GhosttyKey::Insert,
+        KeyCode::ShiftLeft => GhosttyKey::ShiftLeft,
+        KeyCode::ShiftRight => GhosttyKey::ShiftRight,
+        KeyCode::ControlLeft => GhosttyKey::ControlLeft,
+        KeyCode::ControlRight => GhosttyKey::ControlRight,
+        KeyCode::AltLeft => GhosttyKey::AltLeft,
+        KeyCode::AltRight => GhosttyKey::AltRight,
+        KeyCode::MetaLeft => GhosttyKey::MetaLeft,
+        KeyCode::MetaRight => GhosttyKey::MetaRight,
+        KeyCode::CapsLock => GhosttyKey::CapsLock,
+        KeyCode::NumLock => GhosttyKey::NumLock,
+        KeyCode::Numpad0 => GhosttyKey::Numpad0,
+        KeyCode::Numpad1 => GhosttyKey::Numpad1,
+        KeyCode::Numpad2 => GhosttyKey::Numpad2,
+        KeyCode::Numpad3 => GhosttyKey::Numpad3,
+        KeyCode::Numpad4 => GhosttyKey::Numpad4,
+        KeyCode::Numpad5 => GhosttyKey::Numpad5,
+        KeyCode::Numpad6 => GhosttyKey::Numpad6,
+        KeyCode::Numpad7 => GhosttyKey::Numpad7,
+        KeyCode::Numpad8 => GhosttyKey::Numpad8,
+        KeyCode::Numpad9 => GhosttyKey::Numpad9,
+        KeyCode::NumpadEnter => GhosttyKey::NumpadEnter,
+        KeyCode::NumpadMultiply => GhosttyKey::NumpadMultiply,
+        KeyCode::NumpadDivide => GhosttyKey::NumpadDivide,
+        KeyCode::NumpadDecimal => GhosttyKey::NumpadDecimal,
+        KeyCode::NumpadSubtract => GhosttyKey::NumpadSubtract,
+        KeyCode::NumpadAdd => GhosttyKey::NumpadAdd,
+        KeyCode::NumpadEqual => GhosttyKey::NumpadEqual,
+        KeyCode::NumpadSeparator => GhosttyKey::NumpadSeparator,
+        KeyCode::NumpadLeft => GhosttyKey::NumpadLeft,
+        KeyCode::NumpadRight => GhosttyKey::NumpadRight,
+        KeyCode::NumpadUp => GhosttyKey::NumpadUp,
+        KeyCode::NumpadDown => GhosttyKey::NumpadDown,
+        KeyCode::NumpadHome => GhosttyKey::NumpadHome,
+        KeyCode::NumpadEnd => GhosttyKey::NumpadEnd,
+        KeyCode::NumpadInsert => GhosttyKey::NumpadInsert,
+        KeyCode::NumpadDelete => GhosttyKey::NumpadDelete,
+        KeyCode::NumpadPageUp => GhosttyKey::NumpadPageUp,
+        KeyCode::NumpadPageDown => GhosttyKey::NumpadPageDown,
+        KeyCode::NumpadBegin => GhosttyKey::NumpadBegin,
+        KeyCode::ScrollLock => GhosttyKey::ScrollLock,
+        KeyCode::Pause => GhosttyKey::Pause,
+        KeyCode::PrintScreen => GhosttyKey::PrintScreen,
         KeyCode::Function(number) => match number {
             1 => GhosttyKey::F1,
             2 => GhosttyKey::F2,
@@ -1410,6 +1551,19 @@ fn map_key(code: &KeyCode) -> GhosttyKey {
             10 => GhosttyKey::F10,
             11 => GhosttyKey::F11,
             12 => GhosttyKey::F12,
+            13 => GhosttyKey::F13,
+            14 => GhosttyKey::F14,
+            15 => GhosttyKey::F15,
+            16 => GhosttyKey::F16,
+            17 => GhosttyKey::F17,
+            18 => GhosttyKey::F18,
+            19 => GhosttyKey::F19,
+            20 => GhosttyKey::F20,
+            21 => GhosttyKey::F21,
+            22 => GhosttyKey::F22,
+            23 => GhosttyKey::F23,
+            24 => GhosttyKey::F24,
+            25 => GhosttyKey::F25,
             _ => GhosttyKey::Unidentified,
         },
     }

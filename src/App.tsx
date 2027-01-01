@@ -1,6 +1,6 @@
 import { SHITTY_UI_PREVIEW } from "./terminal/rendererFlags";
 import { NetBird } from "./NetBird";
-import { demoTerminal, tauriTerminal } from "./tauriTerminal";
+import { demoTerminal } from "./tauriTerminal";
 import { copyTextToClipboard } from "./terminal/clipboard";
 import { ShittyUiPreview } from "./ShittyUiPreview";
 import { makeKeyInput } from "./terminal/terminalInput";
@@ -92,7 +92,7 @@ import {
   type LocalKind,
 } from "./useSessionNavigation";
 import { SavedServers } from "./SavedServers";
-import { DEFAULT_GRID, type GridDimensions } from "./connection";
+import { DEFAULT_GRID, deviceGrid, type GridDimensions } from "./connection";
 
 /**
  * If integrated zsh launches but never confirms a first prompt, fall back to
@@ -213,7 +213,7 @@ function App() {
     disconnect,
     stopRecovery,
     minimize,
-  } = useSessionNavigation(defaultView, agents.forget);
+  } = useSessionNavigation(defaultView, agents.forget, theme, agents.view);
   const checkedStartupVault = useRef(false);
   const takeStartupUnlock = useCallback(() => {
     if (checkedStartupVault.current) return false;
@@ -532,11 +532,13 @@ function TerminalWorkspace({
     SHITTY_UI_PREVIEW &&
     session.shittyUiAvailable !== false &&
     liveSession?.transport === "ssh";
-  const host = useMemo(
-    () =>
-      sessionId === null ? demoTerminal : tauriTerminal(sessionId, withFeed),
-    [sessionId, withFeed],
-  );
+  const terminal = liveSession?.terminal ?? demoTerminal;
+  const host = useMemo(() => {
+    if (withFeed || !terminal.readFeed) return terminal;
+    const classic = { ...terminal };
+    delete classic.readFeed;
+    return classic;
+  }, [terminal, withFeed]);
   const [workspace, setWorkspace] = useState("");
   const [mosh, setMosh] = useState(false);
   const target = mosh ? { transport: "mosh" as const } : { workspace };
@@ -582,11 +584,9 @@ function TerminalWorkspace({
       ? null
       : resolveTerminalViewport(window.visualViewport, window.innerHeight),
   );
-  const grid = useRef<GridDimensions>(DEFAULT_GRID);
+  const grid = useRef(deviceGrid(DEFAULT_GRID, window.devicePixelRatio || 1));
   const [gridDimensions, setGridDimensions] =
     useState<GridDimensions>(DEFAULT_GRID);
-  const pendingResize = useRef<GridDimensions | null>(null);
-  const resizeInFlight = useRef(false);
   const headerSwipe = useRef<{
     pointerId: number;
     x: number;
@@ -697,7 +697,6 @@ function TerminalWorkspace({
     activeWorkspace.current = true;
     return () => {
       activeWorkspace.current = false;
-      pendingResize.current = null;
     };
   }, []);
 
@@ -862,28 +861,9 @@ function TerminalWorkspace({
     };
   }, [inputReady, host]);
 
-  const drainResize = useCallback(async (): Promise<void> => {
-    if (resizeInFlight.current) return;
-    resizeInFlight.current = true;
-    try {
-      while (pendingResize.current !== null) {
-        const dimensions = pendingResize.current;
-        pendingResize.current = null;
-        if (!host.controls) continue;
-        try {
-          await host.controls.resize(dimensions);
-        } catch (error) {
-          setActionError(String(error));
-        }
-      }
-    } finally {
-      resizeInFlight.current = false;
-    }
-  }, [host]);
-
   const onGridSize = useCallback(
-    (dimensions: GridDimensions): void => {
-      grid.current = dimensions;
+    (dimensions: GridDimensions, pixels: GridDimensions): void => {
+      grid.current = pixels;
       setGridDimensions((current) =>
         current.rows === dimensions.rows &&
         current.cols === dimensions.cols &&
@@ -892,11 +872,11 @@ function TerminalWorkspace({
           ? current
           : dimensions,
       );
-      if (sessionId === null) return;
-      pendingResize.current = dimensions;
-      void drainResize();
+      void host.controls
+        ?.resize(pixels)
+        .catch((error) => setActionError(String(error)));
     },
-    [drainResize, sessionId],
+    [host],
   );
 
   const disconnect = (): void => {
@@ -1379,6 +1359,8 @@ function TerminalWorkspace({
         ref={terminalInput}
         disabled={!inputReady || settingsOpen}
         appendOnly={appendOnlyInput}
+        armed={keyModifiers}
+        onConsumeModifiers={clearKeyModifiers}
         onKey={sendKey}
         onText={sendText}
         onNewline={sendInputNewline}

@@ -8,6 +8,7 @@ import * as snapshots from "./terminal/snapshot";
 import * as liveVt from "./terminal/liveVtModel";
 import type { ServerBookmark } from "./ServerBookmarks";
 import type { SessionEvent } from "./sessionState";
+import type { GridDimensions } from "./connection";
 
 const flags = vi.hoisted(() => ({ preview: true }));
 vi.mock("./terminal/rendererFlags", async (importOriginal) => ({
@@ -25,15 +26,26 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("./terminal/TerminalView", () => ({
   TerminalView: ({
     htmlGrid,
+    onGridSize,
     onScroll,
     onMouse,
   }: {
     htmlGrid?: object;
+    onGridSize: (css: GridDimensions, pixels: GridDimensions) => void;
     onScroll: (rows: number) => void;
     onMouse: (input: { action: string; button: string }) => void;
   }) => (
     <>
       {htmlGrid ? <div data-html-screen /> : null}
+      <i
+        data-resize
+        onClick={() =>
+          onGridSize(
+            { rows: 20, cols: 40, cellWidth: 9, cellHeight: 20 },
+            { rows: 20, cols: 40, cellWidth: 18, cellHeight: 40 },
+          )
+        }
+      />
       <i data-scroll onClick={() => onScroll(2)} />
       <i
         data-wheel
@@ -173,6 +185,27 @@ async function connect() {
   expect(host.querySelector("form")).toBeNull();
 }
 
+it("uses the measured device pixels for the initial PTY and subsequent resizes", async () => {
+  const resize = () =>
+    act(() =>
+      Promise.resolve(
+        host.querySelector<HTMLElement>("[data-resize]")!.click(),
+      ),
+    );
+  const grid = { rows: 20, cols: 40, cellWidth: 18, cellHeight: 40 };
+  await resize();
+  await connect();
+  const initial = vi
+    .mocked(invoke)
+    .mock.calls.find(([name]) => name === "session_connect");
+  expect(initial?.[1]).toMatchObject({ options: grid });
+  await resize();
+  expect(invoke).toHaveBeenCalledWith("session_resize", {
+    sessionId: 1,
+    ...grid,
+  });
+});
+
 it("minimizes live sessions from the header and the session list", async () => {
   let events: { onmessage: (event: SessionEvent) => void } | undefined;
   const fallback = vi.mocked(invoke).getMockImplementation()!;
@@ -250,6 +283,46 @@ it("defaults to dark without a system preference and follows system theme change
   expect(setTheme).toHaveBeenLastCalledWith("dark");
   setSystemLight(true);
   expect(documentUsesLight()).toBe(true);
+});
+
+it("reports theme and document visibility independently of window focus", async () => {
+  const setSystemLight = mockSystemTheme(true);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  await restartApp();
+  await connect();
+  const initial = vi
+    .mocked(invoke)
+    .mock.calls.find(([name]) => name === "session_connect");
+  expect(initial?.[1]).toMatchObject({
+    display: { theme: "light", visible: true },
+  });
+  const displays = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name === "session_display")
+      .map(([, args]) => args);
+  const count = displays().length;
+  await act(() => {
+    window.dispatchEvent(new Event("blur"));
+    return Promise.resolve();
+  });
+  expect(displays()).toHaveLength(count);
+  const visibility = (value: boolean) => {
+    hidden.mockReturnValue(value);
+    return act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      return Promise.resolve();
+    });
+  };
+  await visibility(true);
+  setSystemLight(false);
+  await act(() => Promise.resolve());
+  await visibility(false);
+  expect(displays().slice(count)).toEqual([
+    { sessionId: 1, display: { theme: "light", visible: false } },
+    { sessionId: 1, display: { theme: "dark", visible: false } },
+    { sessionId: 1, display: { theme: "dark", visible: true } },
+  ]);
 });
 
 it("uses System for a previous default and retains a previous E-ink opt-in", async () => {
@@ -594,6 +667,7 @@ it.each(["ssh", "zmx", "mosh"])(
         )?.[1],
     ).toMatchObject({
       profileId: profiles[0]!.id,
+      display: { theme: "dark", visible: true },
       workspace: persistent ? "dev" : null,
       transport: mode === "mosh" ? "mosh" : "ssh",
       secret: null,
@@ -953,7 +1027,11 @@ it.each([
     vi.mocked(invoke).mockImplementation((command, args, options) => {
       if (command === "session_local_kind") return Promise.resolve(kind);
       if (command === "session_local_start") {
-        expect(Object.keys(args!).sort()).toEqual(["events", "grid"]);
+        expect(Object.keys(args!).sort()).toEqual([
+          "display",
+          "events",
+          "grid",
+        ]);
         local = (args as { events: typeof local }).events;
         local.onmessage({ type: "status", status: "connected" });
         return Promise.resolve(2);
@@ -1012,7 +1090,7 @@ it("explains Termux before requesting permission and retries only on a new tap",
   vi.mocked(invoke).mockImplementation((command, args, options) => {
     if (command === "session_local_kind") return Promise.resolve("termux");
     if (command === "session_local_start") {
-      expect(Object.keys(args!).sort()).toEqual(["events", "grid"]);
+      expect(Object.keys(args!).sort()).toEqual(["display", "events", "grid"]);
       if (++attempts === 1)
         return Promise.reject(new Error("Termux permission denied."));
       const { events } = args as {
@@ -1056,6 +1134,37 @@ it("reports local startup failures on the connection screen without trying SSH",
   expect(host.textContent).toContain("Could not start the local login shell.");
   expect(host.querySelector("form")).not.toBeNull();
   expect(invoke).not.toHaveBeenCalledWith("session_connect", expect.anything());
+});
+
+it("sends a key-row tap once and applies a sticky modifier to one hardware key", async () => {
+  await connect();
+  const input = host.querySelector<HTMLTextAreaElement>(
+    '[aria-label="Terminal input"]',
+  )!;
+  const buttons = [...keyRow()!.querySelectorAll("button")];
+  act(() => buttons.find((button) => button.textContent === "Tab")!.click());
+  act(() => buttons.find((button) => button.textContent === "Ctrl")!.click());
+  for (const key of ["p", "x"]) {
+    await act(() => {
+      for (const type of ["keydown", "keyup"]) {
+        input.dispatchEvent(
+          new KeyboardEvent(type, { key, bubbles: true, cancelable: true }),
+        );
+      }
+      return Promise.resolve();
+    });
+  }
+  const inputs = vi
+    .mocked(invoke)
+    .mock.calls.filter(([cmd]) => cmd === "session_key")
+    .map(([, args]) => args);
+  expect(inputs).toMatchObject([
+    { input: { action: "tap", code: { kind: "tab" } } },
+    { input: { action: "press", modifiers: { control: true } } },
+    { input: { action: "release", modifiers: { control: true } } },
+    { input: { action: "press", modifiers: { control: false } } },
+    { input: { action: "release", modifiers: { control: false } } },
+  ]);
 });
 
 it("switches two live sessions and disconnects only the selected connection", async () => {
@@ -1126,6 +1235,10 @@ it("switches two live sessions and disconnects only the selected connection", as
   click("New connection");
   await connect();
   expect(await sendKey()).toMatchObject({ sessionId: 2 });
+  expect(invoke).toHaveBeenCalledWith("session_display", {
+    sessionId: 1,
+    display: { theme: "dark", visible: false },
+  });
   act(() =>
     channels.get(2)?.onmessage({ type: "title", title: "First shell" }),
   );
@@ -1137,6 +1250,14 @@ it("switches two live sessions and disconnects only the selected connection", as
     ),
   ).toContain("ShittyUI");
   expect(await sendKey()).toMatchObject({ sessionId: 1 });
+  expect(invoke).toHaveBeenCalledWith("session_display", {
+    sessionId: 1,
+    display: { theme: "dark", visible: true },
+  });
+  expect(invoke).toHaveBeenCalledWith("session_display", {
+    sessionId: 2,
+    display: { theme: "dark", visible: false },
+  });
   act(() =>
     channels
       .get(2)

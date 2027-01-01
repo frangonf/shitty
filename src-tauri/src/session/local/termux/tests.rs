@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::display::TerminalDisplay;
 use crate::engine::snapshot::Snapshot;
 use crate::session::{SessionManager, SessionStatus, integration_token};
 use crate::ssh::known_hosts::KnownHosts;
@@ -157,7 +158,10 @@ async fn real_helper_opens_one_interactive_pty_and_propagates_exit() {
             },
         };
         let manager = SessionManager::new(KnownHosts::default(), None);
-        let (id, mut events) = manager.start_local(GRID, driver).await.unwrap();
+        let (id, mut events) = manager
+            .start_local(GRID, TerminalDisplay::default(), driver)
+            .await
+            .unwrap();
         let (child, mut stalled) = receive.await.unwrap();
         while let Some(event) = events.recv().await {
             match event {
@@ -303,7 +307,10 @@ async fn cancelling_during_launch_closes_the_listener_and_removes_the_session() 
                 std::future::pending().await
             },
         };
-        let (id, mut events) = manager.start_local(GRID, driver).await.unwrap();
+        let (id, mut events) = manager
+            .start_local(GRID, TerminalDisplay::default(), driver)
+            .await
+            .unwrap();
         let port = receive.await.unwrap();
         let mut queued = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
             .await

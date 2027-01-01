@@ -6,5 +6,6 @@
 //! snapshot module is the only rendering contract exposed to the frontend.
 
 pub mod actor;
+pub mod display;
 pub mod ghostty;
 pub mod snapshot;

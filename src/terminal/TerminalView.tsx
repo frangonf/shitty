@@ -3,18 +3,15 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
 
+import { deviceGrid, type GridDimensions } from "../connection";
 import type { TerminalTheme } from "./appearance";
 import { getRendererFlag } from "./rendererFlags";
-import {
-  fitGrid,
-  measureGridMetrics,
-  paintGrid,
-  type GridSize,
-} from "./gridRenderer";
+import { fitGrid, measureGridMetrics, paintGrid } from "./gridRenderer";
 import { ROW_DIRTY, type Snapshot } from "./snapshot";
 import { TerminalGrid } from "./LiveVtSurface";
 import { deriveLiveVtModel } from "./liveVtModel";
@@ -48,13 +45,46 @@ interface TerminalViewProps {
    */
   inactive?: boolean;
   theme?: TerminalTheme;
-  onGridSize?: (
-    size: GridSize & { cellWidth: number; cellHeight: number },
-  ) => void;
+  onGridSize?: (css: GridDimensions, pixels: GridDimensions) => void;
   onFocusInput?: () => void;
   onMouse?: (input: MouseInput) => void;
   onScroll?: (deltaRows: number) => void;
   onRefreshRegion?: ((region: RefreshBounds) => void) | undefined;
+}
+
+function density() {
+  return window.devicePixelRatio || 1;
+}
+
+// Moving between displays or changing zoom can leave the CSS box unchanged.
+function watchDensity(notify: () => void) {
+  let resolution: MediaQueryList | undefined;
+  const update = () => {
+    resolution?.removeEventListener?.("change", update);
+    resolution = window.matchMedia?.(`(resolution: ${density()}dppx)`);
+    resolution?.addEventListener?.("change", update);
+    notify();
+  };
+  update();
+  window.addEventListener("resize", update);
+  return () => {
+    window.removeEventListener("resize", update);
+    resolution?.removeEventListener?.("change", update);
+  };
+}
+
+function position(
+  event:
+    ReactPointerEvent<HTMLCanvasElement> | ReactWheelEvent<HTMLCanvasElement>,
+) {
+  const canvas = event.currentTarget;
+  const bounds = canvas.getBoundingClientRect();
+  const pixel = (offset: number, css: number, size: number) =>
+    Math.max(0, Math.min(size - 1, Math.floor((offset * size) / (css || 1))));
+  return {
+    x: pixel(event.clientX - bounds.left, bounds.width, canvas.width),
+    y: pixel(event.clientY - bounds.top, bounds.height, canvas.height),
+  };
 }
 
 export function TerminalView({
@@ -103,6 +133,7 @@ export function TerminalView({
   const wheelRemainder = useRef(0);
   const debugPaint = useMemo(() => getRendererFlag("debugPaint"), []);
   const [fontRevision, setFontRevision] = useState(0);
+  const dpr = useSyncExternalStore(watchDensity, density);
 
   useEffect(() => {
     let active = true;
@@ -152,14 +183,15 @@ export function TerminalView({
       visibleGrid.current = size;
       cancelAnimationFrame(animationFrame);
       animationFrame = requestAnimationFrame(() => {
-        const key = `${size.cols}x${size.rows}:${metrics.cellWidth}x${metrics.cellHeight}`;
+        const key = `${size.cols}x${size.rows}:${metrics.cellWidth}x${metrics.cellHeight}@${dpr}`;
         if (key === lastGrid.current) return;
         lastGrid.current = key;
-        onGridSize({
+        const css = {
           ...size,
           cellWidth: metrics.cellWidth,
           cellHeight: metrics.cellHeight,
-        });
+        };
+        onGridSize(css, deviceGrid(css, dpr));
       });
     };
     const observer = new ResizeObserver(publish);
@@ -169,7 +201,7 @@ export function TerminalView({
       observer.disconnect();
       cancelAnimationFrame(animationFrame);
     };
-  }, [fontRevision, onGridSize, fontSize]);
+  }, [fontRevision, onGridSize, fontSize, dpr]);
 
   useEffect(
     () => () => {
@@ -184,14 +216,24 @@ export function TerminalView({
     if (fontRevision === 0 || !canvas || !snapshot) return;
     const context = canvas.getContext("2d");
     if (!context) return;
-    const dpr = window.devicePixelRatio || 1;
     const metrics = measureGridMetrics(context, fontSize, TERMINAL_FONT_FAMILY);
     cellHeight.current = metrics.cellHeight;
     const visible = visibleGrid.current ?? snapshot;
-    const width = Math.min(snapshot.cols, visible.cols) * metrics.cellWidth;
-    const height = Math.min(snapshot.rows, visible.rows) * metrics.cellHeight;
-    const backingWidth = Math.round(width * dpr);
-    const backingHeight = Math.round(height * dpr);
+    const cols = Math.min(snapshot.cols, visible.cols);
+    const rows = Math.min(snapshot.rows, visible.rows);
+    const width = cols * metrics.cellWidth;
+    const height = rows * metrics.cellHeight;
+    const pixels = deviceGrid(
+      {
+        cols,
+        rows,
+        cellWidth: metrics.cellWidth,
+        cellHeight: metrics.cellHeight,
+      },
+      dpr,
+    );
+    const backingWidth = cols * pixels.cellWidth;
+    const backingHeight = rows * pixels.cellHeight;
     const resized =
       canvas.width !== backingWidth || canvas.height !== backingHeight;
     const fontChanged =
@@ -204,10 +246,19 @@ export function TerminalView({
     if (resized) {
       canvas.width = backingWidth;
       canvas.height = backingHeight;
+    }
+    if (resized || fontChanged) {
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
     }
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    context.setTransform(
+      backingWidth / width,
+      0,
+      0,
+      backingHeight / height,
+      0,
+      0,
+    );
     const started = performance.now();
     const previous = paintedSnapshot.current;
     paintedSnapshot.current = snapshot;
@@ -286,18 +337,22 @@ export function TerminalView({
     inactive,
     onRefreshRegion,
     fontSize,
+    dpr,
   ]);
 
   const mouseInput = (
     event: ReactPointerEvent<HTMLCanvasElement>,
     action: MouseInput["action"],
   ): MouseInput => {
-    const bounds = event.currentTarget.getBoundingClientRect();
     return {
       action,
-      button: pointerMouseButton(event.pointerType, event.button, action),
-      x: Math.max(0, event.clientX - bounds.left),
-      y: Math.max(0, event.clientY - bounds.top),
+      button: pointerMouseButton(
+        event.pointerType,
+        event.button,
+        action,
+        event.buttons,
+      ),
+      ...position(event),
       modifiers: eventModifiers(event),
       anyButtonPressed: event.buttons !== 0,
     };
@@ -347,12 +402,10 @@ export function TerminalView({
     if (snapshot.mouseTracking && onMouse) {
       event.preventDefault();
       flushMotion();
-      const bounds = event.currentTarget.getBoundingClientRect();
       onMouse({
         action: "press",
         button: event.deltaY < 0 ? "four" : "five",
-        x: Math.max(0, event.clientX - bounds.left),
-        y: Math.max(0, event.clientY - bounds.top),
+        ...position(event),
         modifiers: eventModifiers(event),
         anyButtonPressed: false,
       });
