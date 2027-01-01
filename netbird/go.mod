@@ -5,7 +5,7 @@ go 1.26.12
 require (
 	github.com/coder/websocket v1.8.17
 	github.com/golang/protobuf v1.5.4
-	github.com/netbirdio/netbird v0.85.2
+	github.com/netbirdio/netbird v0.86.1
 	go.opentelemetry.io/otel v1.48.0
 	golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10
 	google.golang.org/grpc v1.86.0
