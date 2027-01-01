@@ -291,8 +291,22 @@ commands, so its grid never becomes a result or searchable text.
 Tap the grid to focus input. Mouse reporting uses the negotiated VT encoding.
 Hold Shift for local selection. **80 cols** keeps tables wide on narrow
 devices. Pan horizontally or turn it off to request a narrower PTY. Some
-tools hide columns at smaller sizes. Inline images, graphics protocols and
-exact font fidelity remain outside the demo's scope.
+tools hide columns at smaller sizes.
+
+The live grid uses the SDK's `createGraphicsRenderer` with transparent
+canvases above and below selectable text. Explicit cell backgrounds and
+z-order come from the same decoded snapshot. This requires a matching
+Potty SDK with graphics support. The guest accepts inline Kitty images,
+frame edits and Unicode placeholders. File and shared-memory transports
+stay disabled. The reader sends the actual device-pixel pitch and pointer
+position, even at mobile display scales. Each backing store has a ceiling
+of four megapixels. At larger sizes the image planes scale to fit while
+input remains in device pixels. Font fidelity depends on the browser.
+
+Switch to **Terminal** during an interactive image update to see the same
+PTY in PottyPanel. Switching back restores the latest frame. The image
+buffers belong to the live view and never enter command history, text
+capture, search or export.
 
 **Ctrl+C** requests an interrupt. **End shell**, outer-shell exit, a lost
 worker or the SDK's five-minute command timeout ends the guest and discards

@@ -1,4 +1,4 @@
-import type { Listener, OpenOptions, TerminalInput, Workspace } from "./index.mjs";
+import type { Listener, OpenOptions, Snapshot, TerminalInput, Workspace } from "./index.mjs";
 /** Keyboard data accepted by the browser renderer, without a DOM dependency. */
 export type KeyInput = {
     key: string;
@@ -15,6 +15,13 @@ export type KeyInput = {
 export declare const keyEvent: (event: KeyInput) => Extract<TerminalInput, {
     type: 'key';
 }> | null;
+/** Draw pixels below and above a transparent text grid without a second controller. */
+export interface GraphicsRenderer {
+    /** Supply same-sized canvases spanning exactly the cell grid. Includes explicit cell backgrounds. */
+    render(snapshot: Snapshot, foreground?: string): void;
+    dispose(): void;
+}
+export declare const createGraphicsRenderer: (underlay: HTMLCanvasElement, overlay: HTMLCanvasElement) => GraphicsRenderer;
 export interface TerminalView {
     readonly sessionId: string;
     readonly readOnly: boolean;

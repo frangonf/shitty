@@ -138,6 +138,11 @@ h1 {
   flex: 1;
   overflow: clip;
 }
+/* The reader's shadow stylesheet makes its host a block. Release its
+   flex space while PottyPanel owns the viewport. */
+.reader[hidden] {
+  display: none;
+}
 .terminal {
   padding: 10px 0;
 }
