@@ -159,12 +159,10 @@ async fn exercise_channels(key: PrivateKey) {
     let server = tokio::spawn(async move {
         for seed in [42, 42, 42, 43] {
             let (stream, _) = listener.accept().await.unwrap();
-            let config = server::Config {
-                keys: vec![fixture(seed)],
-                auth_rejection_time: Duration::ZERO,
-                auth_rejection_time_initial: Some(Duration::ZERO),
-                ..Default::default()
-            };
+            let mut config = server::Config::default();
+            config.keys = vec![fixture(seed)];
+            config.auth_rejection_time = Duration::ZERO;
+            config.auth_rejection_time_initial = Some(Duration::ZERO);
             let peer = Peer {
                 bootstrap: None,
                 expected: expected.clone(),
@@ -224,10 +222,8 @@ async fn missing_zmx_reports_its_exit_before_the_error() {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let config = server::Config {
-            keys: vec![fixture(42)],
-            ..Default::default()
-        };
+        let mut config = server::Config::default();
+        config.keys = vec![fixture(42)];
         let peer = Peer {
             bootstrap: None,
             expected: fixture(7).public_key().clone(),
@@ -413,10 +409,8 @@ async fn exercise_mosh() {
     let relay_paused = paused.clone();
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let config = server::Config {
-            keys: vec![fixture(42)],
-            ..Default::default()
-        };
+        let mut config = server::Config::default();
+        config.keys = vec![fixture(42)];
         let mut output = Command::new("mosh-server")
             .args([
                 "new",

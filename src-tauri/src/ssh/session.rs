@@ -244,12 +244,10 @@ pub(super) async fn run_session(
     launch: Launch,
 ) -> Result<(), SessionError> {
     options.validate()?;
-    let config = client::Config {
-        keepalive_interval: Some(Duration::from_secs(30)),
-        keepalive_max: 3,
-        nodelay: true,
-        ..<_>::default()
-    };
+    let mut config = client::Config::default();
+    config.keepalive_interval = Some(Duration::from_secs(30));
+    config.keepalive_max = 3;
+    config.nodelay = true;
     let observed = Arc::new(std::sync::OnceLock::new());
     let forwards = Arc::new(Forwards::default());
     let handler = ClientHandler {
