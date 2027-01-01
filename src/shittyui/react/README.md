@@ -30,3 +30,8 @@ in explicit callbacks. Supply no actions for an observer.
 
 `JobReader` and `ToolReport` accept host-provided evidence. The library
 has no SSH, Tauri, xterm or Potty dependency. See the included AGPL license.
+
+Pass `resultPlugins` to `ShittyUi` or `ToolReport` for optional, user-selected
+tables and bar charts. Use stable, unique definitions from
+`parseResultPlugin` in `@shittyui/core`. A standalone `ResultViews` accepts
+`plugins`, `output` and `truncated` beside your own plain text viewer.

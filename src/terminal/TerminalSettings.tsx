@@ -5,6 +5,8 @@ import { PortForwards } from "../PortForwards";
 import { InstallKey } from "../InstallKey";
 import type { SessionStatus } from "../sessionState";
 import { TerminalModeToggle } from "./TerminalModeToggle";
+import { ReaderExperiments } from "./ReaderExperiments";
+import { SHITTY_UI_PREVIEW } from "./rendererFlags";
 import { parseAppearance, type AppearancePreference } from "./appearance";
 import {
   MAX_TERMINAL_FONT_SIZE,
@@ -170,6 +172,7 @@ export function TerminalSettings({
             </select>
           </label>
         )}
+        {SHITTY_UI_PREVIEW && presentation && <ReaderExperiments />}
 
         <div className="flex items-center justify-between gap-3 border-t border-zinc-800 py-3">
           <div>

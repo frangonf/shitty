@@ -1,6 +1,7 @@
 import { FeedMemory } from "@shittyui/core";
 import { readAnchor, restoreAnchor } from "./feedAnchors.js";
 import { ResultActions } from "./ResultActions.js";
+import { ResultViews } from "./ResultViews.js";
 import { History } from "./History.js";
 import {
   type ReactNode,
@@ -27,6 +28,7 @@ import {
   splitCommandAtCursor,
   type CommandItem,
   type HistoryFilter,
+  type ResultPlugin,
   type ShittyUiSnapshot,
   type ShellOutputItem,
 } from "@shittyui/core";
@@ -45,6 +47,8 @@ export interface ShittyUiProps {
   snapshot: ShittyUiSnapshot | null;
   /** Keep reading state while a grid or alternate-screen app owns the display. */
   presented?: boolean;
+  /** Opt-in views for complete, immutable output, chosen by the reader. */
+  resultPlugins?: readonly ResultPlugin[] | undefined;
   theme?: "inherit" | "dark" | "light";
   externalHistory?: boolean;
   /** Host-owned launchers can stage a draft without sending any shell input. */
@@ -74,6 +78,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
     {
       snapshot,
       presented = true,
+      resultPlugins,
       memory: sessionMemory,
       theme = "inherit",
       externalHistory,
@@ -529,6 +534,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
                   canReuseCommand={canReuseCommand || !!onStageCommand}
                   renderRunning={renderRunning}
                   renderCompleted={renderCompleted}
+                  resultPlugins={resultPlugins}
                   onFocusComposer={onFocusInput ? focusLive : undefined}
                   onEnterInspecting={enterInspecting}
                   onReuseCommand={onStageCommand ?? onReuseCommand}
@@ -590,6 +596,7 @@ function CommandCard({
   canReuseCommand,
   renderRunning,
   renderCompleted,
+  resultPlugins,
   onFocusComposer,
   onEnterInspecting,
   onReuseCommand,
@@ -611,6 +618,7 @@ function CommandCard({
   canReuseCommand: boolean;
   renderRunning: RunningSurface | undefined;
   renderCompleted: ShittyUiProps["renderCompleted"];
+  resultPlugins: ShittyUiProps["resultPlugins"];
   onFocusComposer: (() => void) | undefined;
   onEnterInspecting: () => void;
   onReuseCommand?: ((command: string) => void) | undefined;
@@ -964,6 +972,14 @@ function CommandCard({
             />
           )}
         </div>
+      )}
+      {hasOutput && !!resultPlugins?.length && (
+        <ResultViews
+          plugins={resultPlugins}
+          output={lines}
+          truncated={item.outputTruncated}
+          showPicker={toolsOpen}
+        />
       )}
       {item.commandTruncated && (
         <p className="px-3 py-1 text-xs text-amber-400">Command truncated</p>

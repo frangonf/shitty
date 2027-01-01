@@ -34,6 +34,9 @@ export const RENDERER_FLAGS = {
     queryParam: "eInkPreview",
     localStorageKey: "shitty:renderer:eInkPreview",
   },
+  resultViews: {
+    localStorageKey: "shitty:renderer:resultViews",
+  },
   booxFastScroll: {
     localStorageKey: "shitty:renderer:booxFastScroll",
   },
