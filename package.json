@@ -4,7 +4,7 @@
   "description": "A hybrid SSH terminal: Rust core, Warp-style blocks, webbish UI",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.23.0",
+  "packageManager": "pnpm@12.31.0",
   "scripts": {
     "dev": "tauri dev",
     "dev:web": "vite",
@@ -23,8 +23,8 @@
     "typecheck": "tsc -p src/shittyui/core --pretty false && tsc -b --pretty false"
   },
   "engines": {
-    "node": ">=26.13.1 <27",
-    "pnpm": ">=12.23.0 <13"
+    "node": ">=26.15.1 <27",
+    "pnpm": ">=12.31.0 <13"
   },
   "dependencies": {
     "@shittyui/core": "workspace:*",

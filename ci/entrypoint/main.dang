@@ -198,7 +198,7 @@ type Entrypoint implements ModuleEntrypoint {
       .withWorkdir("/deps")
       .withDirectory("/deps", installContext)
       .withDirectory("/deps/node_modules", directory)
-      .withExec(["npm", "install", "-g", "pnpm@12.23.0"], disableDaggerInDagger: true)
+      .withExec(["npm", "install", "-g", "pnpm@12.31.0"], disableDaggerInDagger: true)
       .withExec(["pnpm", "install", "--shamefully-hoist=true", "--prod"], disableDaggerInDagger: true)
       .directory("/deps/node_modules")
   }
