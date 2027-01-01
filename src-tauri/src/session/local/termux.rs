@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 use std::io;
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -12,6 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, mpsc};
+use tokio::task::JoinSet;
 use tokio::time::timeout;
 use zeroize::Zeroizing;
 
@@ -29,7 +31,8 @@ mod tests;
 const HELPER: &str = include_str!("termux.py");
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const CANDIDATE_TIMEOUT: Duration = Duration::from_secs(1);
-const MAX_CANDIDATES: usize = 8;
+/// Peers checked at the same time. Others wait in the listener's queue.
+const MAX_CANDIDATES: usize = 32;
 const MAX_CHUNK: usize = 16 * 1024;
 const START_ERROR: &str = "Termux did not start. Open Termux, install Python, enable allow-external-apps and reload Termux settings.";
 
@@ -92,36 +95,52 @@ where
     }
     launch(config).await?;
 
-    for _ in 0..MAX_CANDIDATES {
-        let (mut stream, peer) = listener.accept().await.map_err(failure)?;
-        if peer.ip() != Ipv4Addr::LOCALHOST {
-            continue;
+    // Any local app can reach this port. Check peers side by side, so silent or
+    // failing ones cannot use up the launch. The caller bounds the total time.
+    let secret = Arc::new(secret);
+    let mut candidates = JoinSet::new();
+    let (mut stream, reply) = loop {
+        tokio::select! {
+            accepted = listener.accept(), if candidates.len() < MAX_CANDIDATES => {
+                let (mut stream, peer) = accepted.map_err(failure)?;
+                if peer.ip() != Ipv4Addr::LOCALHOST || stream.set_nodelay(true).is_err() {
+                    continue;
+                }
+                let secret = secret.clone();
+                candidates.spawn(async move {
+                    let reply = timeout(CANDIDATE_TIMEOUT, authenticate(&mut stream, &secret))
+                        .await
+                        .ok()?
+                        .ok()?;
+                    Some((stream, reply))
+                });
+            }
+            Some(checked) = candidates.join_next() => {
+                if let Ok(Some(helper)) = checked {
+                    break helper;
+                }
+            }
         }
-        stream.set_nodelay(true).map_err(failure)?;
-        let Ok(Ok(reply)) = timeout(CANDIDATE_TIMEOUT, authenticate(&mut stream, &secret)).await
-        else {
-            continue;
-        };
-        // Close before authorizing the helper to fork. A stale launch cannot
-        // authenticate a replacement listener, even if Android reuses a port.
-        drop(listener);
-        drop(secret);
-        stream.write_all(&reply).await.map_err(failure)?;
-        stream
-            .write_all(&size(
-                grid.rows,
-                grid.cols,
-                u32::from(grid.cols) * grid.cell_width,
-                u32::from(grid.rows) * grid.cell_height,
-            ))
-            .await
-            .map_err(failure)?;
-        if stream.read_u8().await.map_err(failure)? != 1 {
-            break;
-        }
-        return Ok(stream);
+    };
+    // Close before authorizing the helper to fork. A stale launch cannot
+    // authenticate a replacement listener, even if Android reuses a port.
+    drop(listener);
+    candidates.shutdown().await;
+    drop(secret);
+    stream.write_all(&reply).await.map_err(failure)?;
+    stream
+        .write_all(&size(
+            grid.rows,
+            grid.cols,
+            u32::from(grid.cols) * grid.cell_width,
+            u32::from(grid.rows) * grid.cell_height,
+        ))
+        .await
+        .map_err(failure)?;
+    if stream.read_u8().await.map_err(failure)? != 1 {
+        return Err(SessionError::new(START_ERROR));
     }
-    Err(SessionError::new(START_ERROR))
+    Ok(stream)
 }
 
 fn proof(secret: &[u8; 32], role: &[u8], challenge: &[u8; 32], nonce: &[u8; 32]) -> Hmac<Sha256> {

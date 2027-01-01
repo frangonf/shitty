@@ -241,11 +241,13 @@ async fn close(master: Master, child: &mut Child) -> io::Result<ExitStatus> {
         return status;
     }
     // The session leader is still our unreaped child. Never signal a
-    // foreground group that no longer belongs to this PTY's session.
+    // foreground group that no longer belongs to this PTY's session. In a
+    // pipeline the group can outlive its leader. No new process can take a
+    // group's ID while the group has members, so a missing leader is still ours.
     if let Some(pid) = child.id().map(|id| Pid::from_raw(id as i32)) {
         if let Some(group) = foreground
             && group.as_raw() > 1
-            && unistd::getsid(Some(group)) == Ok(pid)
+            && [Ok(pid), Err(Errno::ESRCH)].contains(&unistd::getsid(Some(group)))
         {
             let _ = killpg(group, Signal::SIGKILL);
         }

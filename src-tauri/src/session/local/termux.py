@@ -114,9 +114,15 @@ def reap(pid, master):
             return status
         time.sleep(0.01)
     # This session leader is our unreaped child. Never signal unrelated jobs.
+    # A pipeline can outlive its group leader. No new process can take the
+    # group's ID while it has members, so a missing leader is still ours.
     for group in (foreground, pid):
         try:
-            if group > 1 and os.getsid(group) == pid:
+            owner = os.getsid(group) if group > 1 else 0
+        except ProcessLookupError:
+            owner = pid
+        try:
+            if owner == pid:
                 os.killpg(group, signal.SIGKILL)
         except ProcessLookupError:
             pass

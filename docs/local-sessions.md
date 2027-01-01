@@ -85,7 +85,8 @@ stream carries terminal bytes and dimensions, without transport
 encryption. A compromised device or Termux installation is outside this
 protection.
 
-Launch times out after 15 seconds and stops after eight failed attempts.
+Launch times out after 15 seconds. Other apps that connect to the port
+cannot end it early or start a shell.
 If startup fails, check Python, Termux settings and Android permissions,
 then tap the launch action again. If Android stops either app, the local
 session ends. Shitty never reconnects or replays input. Shell history
