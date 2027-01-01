@@ -1027,7 +1027,11 @@ it.each([
     vi.mocked(invoke).mockImplementation((command, args, options) => {
       if (command === "session_local_kind") return Promise.resolve(kind);
       if (command === "session_local_start") {
-        expect(Object.keys(args!).sort()).toEqual(["display", "events", "grid"]);
+        expect(Object.keys(args!).sort()).toEqual([
+          "display",
+          "events",
+          "grid",
+        ]);
         local = (args as { events: typeof local }).events;
         local.onmessage({ type: "status", status: "connected" });
         return Promise.resolve(2);

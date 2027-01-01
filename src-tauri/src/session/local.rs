@@ -34,8 +34,7 @@ impl SessionManager {
         grid.validate()?;
         // Never export this tag to the shell. Local programs cannot opt
         // themselves into the preview by printing untagged OSC markers.
-        let terminal =
-            TerminalActor::spawn_with_token(
+        let terminal = TerminalActor::spawn_with_token(
             grid.cols,
             grid.rows,
             10_000,
