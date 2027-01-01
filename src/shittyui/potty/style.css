@@ -446,3 +446,37 @@ button.run:hover:enabled {
   color: var(--muted);
   margin: 10px 0;
 }
+.guest-results {
+  margin: 16px 0;
+  border-block: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.guest-results fieldset,
+.guest-results article {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  margin: 10px 0;
+}
+.guest-results label {
+  display: block;
+  margin: 10px 0;
+}
+.guest-results :is(select, input, textarea, pre) {
+  display: block;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  width: 100%;
+  margin-top: 5px;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 16px;
+}
+.guest-results pre {
+  white-space: pre-wrap;
+  font-size: 14px;
+  max-height: 34dvh;
+  overflow: auto;
+}
