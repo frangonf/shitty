@@ -19,6 +19,37 @@ if (first.type !== "snapshot" || update.type !== "update")
 const agreement: FeedAgreement = { version: 1, features: ["updates"] };
 
 describe("headless reader", () => {
+  it("validates attachment and agreement before accepting an event", () => {
+    expect(() => new FeedReader({ ...first, epoch: "" }, agreement)).toThrow(
+      FeedProtocolError,
+    );
+    expect(
+      () => new FeedReader({ ...first, session: "wrong/id" }, agreement),
+    ).toThrow(FeedProtocolError);
+    expect(
+      () => new FeedReader(first, { version: 1, features: ["completions"] }),
+    ).toThrow(FeedProtocolError);
+  });
+  it("requires an integrated live tail for input and an editing prompt for reuse", () => {
+    const reader = new FeedReader(first, {
+      version: 1,
+      features: ["input", "reuse", "completions", "share"],
+    });
+    const feed = first.feed;
+    reader.receive({ ...first, feed: { ...feed, integration: "unavailable" } });
+    expect(reader.canOffer("input")).toBe(false);
+    expect(reader.canOffer("reuse")).toBe(false);
+    expect(reader.canOffer("share")).toBe(true);
+    reader.receive({
+      ...first,
+      feed: { ...feed, revision: 1, items: feed.items.slice(0, -1) },
+    });
+    expect(reader.canOffer("input")).toBe(false);
+    reader.receive({ ...first, feed: { ...feed, revision: 2 } });
+    expect(reader.canOffer("input")).toBe(true);
+    expect(reader.canOffer("reuse")).toBe(true);
+    expect(reader.canOffer("copy")).toBe(false);
+  });
   it("replays the Rust fixture and seeks without side effects", () => {
     const reader = replayFeed(events, agreement);
     expect(reader.snapshot).toEqual(JSON.parse(fixture));

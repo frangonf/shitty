@@ -62,6 +62,7 @@ function pack({ dir, manifest }: ReturnType<typeof compile>) {
 try {
   const core = compile("core");
   for (const asset of [
+    "protocol/agreement.schema.json",
     "protocol/event.schema.json",
     "protocol/offer.schema.json",
     "protocol/vectors.json",

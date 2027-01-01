@@ -203,7 +203,9 @@ export function Playground() {
                 key={generation}
                 snapshot={reader.snapshot}
                 theme={light ? "light" : "dark"}
-                {...(agreement.features.includes("copy")
+                {...(!waiting &&
+                !reader.end &&
+                agreement.features.includes("copy")
                   ? {
                       onCopy: (text: string) =>
                         navigator.clipboard.writeText(text),

@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { decodeFeedEvent, negotiateFeed, FeedProtocolError } from "./index";
+import {
+  decodeFeedEvent,
+  decodeFeedAgreement,
+  negotiateFeed,
+  FeedProtocolError,
+} from "./index";
 
 const header = { version: 1, session: "shell.2", epoch: "start-1" };
 const feed = { version: 2, revision: 7, items: [], integration: "active" };
@@ -14,6 +19,19 @@ const update = {
 const end = { ...header, type: "end", revision: 7, reason: "disconnected" };
 
 describe("feed negotiation", () => {
+  it("owns and freezes policy after decoding or negotiation", () => {
+    const raw = { version: 1, features: ["copy"] };
+    const decoded = decodeFeedAgreement(raw);
+    raw.features.push("input");
+    expect(decoded.features).toEqual(["copy"]);
+    for (const result of [
+      decoded,
+      negotiateFeed({ versions: [1], features: ["copy"] }, ["copy"])!,
+    ]) {
+      expect(Object.isFrozen(result)).toBe(true);
+      expect(Object.isFrozen(result.features)).toBe(true);
+    }
+  });
   it("intersects offers with local policy and requires input for editing", () => {
     const offer = {
       versions: [3, 1],

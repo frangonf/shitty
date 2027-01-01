@@ -15,11 +15,18 @@ void test("a fresh consumer replays the shipped protocol and builds a React host
     createConsumer(cwd);
     const proof = `
 import assert from "node:assert/strict";
-import {decodeShittyUiSnapshot, historyMatches, parseRecording, FEED_PROTOCOL} from "@shittyui/core";
+import {decodeFeedAgreement, FeedReader, decodeShittyUiSnapshot, historyMatches, parseRecording, FEED_PROTOCOL} from "@shittyui/core";
+import schema from "@shittyui/core/protocol/agreement.schema.json" with { type: "json" };
 import commands from "@shittyui/core/fixtures/commands.json" with { type: "json" };
 import recording from "@shittyui/core/protocol/recording.json" with { type: "json" };
 assert.equal(typeof window, "undefined");
 assert.equal(typeof document, "undefined");
+assert.equal(schema.properties.version.const,FEED_PROTOCOL);
+const reader=new FeedReader(recording[0],decodeFeedAgreement({version:FEED_PROTOCOL,features:["copy"]}));
+assert.equal(reader.canOffer("copy"),false);
+reader.receive(recording[0]);
+assert.equal(reader.canOffer("copy"),true);
+assert.equal(reader.canOffer("input"),false);
 const history=decodeShittyUiSnapshot(commands);
 const matches=historyMatches(history.items,"UTC","failed",new Set());
 assert.equal(matches[0].id,2);
