@@ -1,38 +1,34 @@
-use std::collections::HashMap;
+//! SSH/Mosh setup and the extra capabilities of an authenticated SSH host.
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use tokio::sync::{mpsc, oneshot};
 
-use tokio::sync::{mpsc, oneshot, watch};
-
-use crate::blocks::ShittyUiSnapshot;
-use crate::engine::actor::{ActorError, TerminalActor, TerminalHandle};
-use crate::engine::ghostty::{KeyInput, MouseInput, ViewportScroll};
-use crate::engine::snapshot::MAX_DIM;
+use crate::engine::actor::TerminalActor;
+use crate::session::{Driver, SessionIo};
+pub use crate::session::{ManagerError, SessionManager};
 use crate::ssh::known_hosts::{HostKeyBroker, HostKeyPrompt, KnownHosts};
 use crate::ssh::session::{
-    Authentication, ConnectOptions, DeferredAuthentication, SavedKeyUnlock, SessionError,
-    SessionEvent, Transport, run_session,
+    Authentication, ConnectOptions, ConnectedHost, DeferredAuthentication, Launch, SavedKeyUnlock,
+    SessionError, SessionEvent, Transport, run_session,
 };
 
-const SESSION_EVENT_CAPACITY: usize = 64;
 const HOST_PROMPT_CAPACITY: usize = 1;
-const MAX_TEXT_BYTES: usize = 64 * 1024;
-const MAX_PASTE_BYTES: usize = 1024 * 1024;
-const MAX_CELL_PIXELS: u32 = 16 * 1024;
-const MAX_SCROLL_DELTA: u32 = 10_000;
 
 #[derive(Debug, Clone)]
-struct SessionEntry {
+pub(crate) struct RemoteAccess {
     transport: Transport,
-    terminal: TerminalHandle,
-    connected: Arc<std::sync::OnceLock<super::session::ConnectedHost>>,
-    cancel: watch::Sender<bool>,
+    connected: Arc<OnceLock<ConnectedHost>>,
     host_key_decision: Arc<tokio::sync::Mutex<Option<oneshot::Sender<bool>>>>,
 }
 
-impl SessionEntry {
-    fn check_input(&self, text: &str) -> Result<(), ManagerError> {
+impl RemoteAccess {
+    pub(crate) async fn shutdown(&self) {
+        if let Some(host) = self.connected.get() {
+            host.forwards.shutdown().await;
+        }
+    }
+
+    pub(crate) fn check_input(&self, text: &str) -> Result<(), ManagerError> {
         if self.transport == Transport::Mosh && text.len() > 16 * 1024 {
             return Err(ManagerError::new("Send at most 16 KiB at a time in Mosh."));
         }
@@ -40,51 +36,51 @@ impl SessionEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ManagerError(String);
-
-impl ManagerError {
-    fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
-    }
-}
-
-impl std::fmt::Display for ManagerError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for ManagerError {}
-
-impl From<ActorError> for ManagerError {
-    fn from(error: ActorError) -> Self {
-        Self::new(error.to_string())
-    }
-}
-
-impl From<SessionError> for ManagerError {
-    fn from(error: SessionError) -> Self {
-        Self::new(error.to_string())
-    }
-}
-
 #[derive(Debug, Clone)]
-pub struct SessionManager {
-    sessions: Arc<tokio::sync::Mutex<HashMap<u64, SessionEntry>>>,
+pub(crate) struct SshState {
     known_hosts: Arc<Mutex<KnownHosts>>,
     known_hosts_path: Option<Arc<PathBuf>>,
-    next_id: Arc<AtomicU64>,
+}
+
+struct RemoteSession {
+    options: ConnectOptions,
+    broker: HostKeyBroker,
+    prompts: mpsc::Receiver<HostKeyPrompt>,
+    access: RemoteAccess,
+    launch: Launch,
+}
+
+impl Driver for RemoteSession {
+    async fn run(mut self, io: &mut SessionIo) -> Result<(), SessionError> {
+        let prompt_task = tokio::spawn(forward_host_prompts(
+            self.prompts,
+            io.events.clone(),
+            self.access.host_key_decision.clone(),
+        ));
+        let result = run_session(
+            &mut self.options,
+            &mut io.terminal,
+            self.broker,
+            &io.events,
+            &mut io.cancel,
+            self.launch,
+        )
+        .await;
+        self.access.shutdown().await;
+        prompt_task.abort();
+        result
+    }
 }
 
 impl SessionManager {
     #[must_use]
     pub fn new(known_hosts: KnownHosts, known_hosts_path: Option<PathBuf>) -> Self {
         Self {
-            sessions: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
-            known_hosts: Arc::new(Mutex::new(known_hosts)),
-            known_hosts_path: known_hosts_path.map(Arc::new),
-            next_id: Arc::new(AtomicU64::new(1)),
+            sessions: Default::default(),
+            ssh: SshState {
+                known_hosts: Arc::new(Mutex::new(known_hosts)),
+                known_hosts_path: known_hosts_path.map(Arc::new),
+            },
         }
     }
 
@@ -149,212 +145,50 @@ impl SessionManager {
             10_000,
             integration_token.clone(),
         )?;
-        let terminal_handle = terminal.handle();
-        let (session_events, event_receiver) = mpsc::channel(SESSION_EVENT_CAPACITY);
-        let (host_prompts, prompt_receiver) = mpsc::channel(HOST_PROMPT_CAPACITY);
-        let mut broker = HostKeyBroker::new(Arc::clone(&self.known_hosts), host_prompts);
-        if let Some(path) = &self.known_hosts_path {
+        let (host_prompts, prompts) = mpsc::channel(HOST_PROMPT_CAPACITY);
+        let mut broker = HostKeyBroker::new(Arc::clone(&self.ssh.known_hosts), host_prompts);
+        if let Some(path) = &self.ssh.known_hosts_path {
             broker = broker.with_persistence_path(Arc::clone(path));
         }
-        let (cancel, cancel_receiver) = watch::channel(false);
-        let host_key_decision = Arc::new(tokio::sync::Mutex::new(None));
-        let session_id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let connected = Arc::new(std::sync::OnceLock::new());
-        self.sessions.lock().await.insert(
-            session_id,
-            SessionEntry {
+        let access = RemoteAccess {
+            transport,
+            connected: Arc::new(OnceLock::new()),
+            host_key_decision: Arc::new(tokio::sync::Mutex::new(None)),
+        };
+        let driver = RemoteSession {
+            options,
+            broker,
+            prompts,
+            access: access.clone(),
+            launch: Launch {
                 transport,
-                terminal: terminal_handle,
-                connected: connected.clone(),
-                cancel,
-                host_key_decision: Arc::clone(&host_key_decision),
+                workspace,
+                token: integration_token,
+                authentication,
+                connected: access.connected.clone(),
             },
-        );
-
-        let sessions = Arc::clone(&self.sessions);
-        tokio::spawn(async move {
-            let prompt_events = session_events.clone();
-            let prompt_task = tokio::spawn(forward_host_prompts(
-                prompt_receiver,
-                prompt_events,
-                host_key_decision,
-            ));
-            let _ = run_session(
-                options,
-                terminal,
-                broker,
-                session_events,
-                cancel_receiver,
-                super::session::Launch {
-                    transport,
-                    workspace,
-                    token: integration_token,
-                    authentication,
-                    connected,
-                },
-            )
-            .await;
-            prompt_task.abort();
-            sessions.lock().await.remove(&session_id);
-        });
-        Ok((session_id, event_receiver))
+        };
+        Ok(self.sessions.start(terminal, Some(access), driver).await)
     }
 
-    pub(crate) async fn connected(
-        &self,
-        id: u64,
-    ) -> Result<Arc<std::sync::OnceLock<super::session::ConnectedHost>>, String> {
-        let entry = self.entry(id).await.map_err(|_| "Connection ended.")?;
-        if *entry.cancel.borrow() || entry.connected.get().is_none() {
+    pub(crate) async fn connected(&self, id: u64) -> Result<Arc<OnceLock<ConnectedHost>>, String> {
+        let entry = self
+            .sessions
+            .entry(id)
+            .await
+            .map_err(|_| "Connection ended.")?;
+        let remote = entry.access.ok_or("This session has no SSH connection.")?;
+        if *entry.cancel.borrow() || remote.connected.get().is_none() {
             return Err("Session unavailable.".into());
         }
-        Ok(entry.connected)
-    }
-
-    pub async fn frame(&self, session_id: u64) -> Result<Vec<u8>, ManagerError> {
-        self.entry(session_id)
-            .await?
-            .terminal
-            .frame()
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn ui_update(
-        &self,
-        session_id: u64,
-        after: Option<u64>,
-    ) -> Result<crate::blocks::SemanticUpdate, ManagerError> {
-        self.entry(session_id)
-            .await?
-            .terminal
-            .semantic_update(after)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn ui_snapshot(&self, session_id: u64) -> Result<ShittyUiSnapshot, ManagerError> {
-        self.entry(session_id)
-            .await?
-            .terminal
-            .semantic_snapshot()
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn key(&self, session_id: u64, input: KeyInput) -> Result<(), ManagerError> {
-        self.entry(session_id)
-            .await?
-            .terminal
-            .key(input)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn text(&self, session_id: u64, text: String) -> Result<(), ManagerError> {
-        if text.len() > MAX_TEXT_BYTES {
-            return Err(ManagerError::new("text input is too large"));
-        }
-        let entry = self.entry(session_id).await?;
-        entry.check_input(&text)?;
-        entry.terminal.text(text).await.map_err(Into::into)
-    }
-
-    pub async fn paste(&self, session_id: u64, text: String) -> Result<(), ManagerError> {
-        if text.len() > MAX_PASTE_BYTES {
-            return Err(ManagerError::new("paste is too large"));
-        }
-        let entry = self.entry(session_id).await?;
-        entry.check_input(&text)?;
-        entry.terminal.paste(text).await.map_err(Into::into)
-    }
-
-    pub async fn reuse_command(
-        &self,
-        session_id: u64,
-        text: String,
-        clear_draft: bool,
-    ) -> Result<(), ManagerError> {
-        if text.len() > MAX_PASTE_BYTES {
-            return Err(ManagerError::new("command is too large"));
-        }
-        self.entry(session_id)
-            .await?
-            .terminal
-            .reuse_command(text, clear_draft)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn focus(&self, session_id: u64, focused: bool) -> Result<(), ManagerError> {
-        self.entry(session_id)
-            .await?
-            .terminal
-            .focus(focused)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn scroll(&self, session_id: u64, delta_rows: i32) -> Result<(), ManagerError> {
-        if delta_rows.unsigned_abs() > MAX_SCROLL_DELTA {
-            return Err(ManagerError::new("terminal scroll delta is too large"));
-        }
-        self.entry(session_id)
-            .await?
-            .terminal
-            .scroll(ViewportScroll::Delta(delta_rows))
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn scroll_to_bottom(&self, session_id: u64) -> Result<(), ManagerError> {
-        self.entry(session_id)
-            .await?
-            .terminal
-            .scroll(ViewportScroll::Bottom)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn mouse(&self, session_id: u64, input: MouseInput) -> Result<(), ManagerError> {
-        self.entry(session_id)
-            .await?
-            .terminal
-            .mouse(input)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub async fn resize(
-        &self,
-        session_id: u64,
-        rows: u16,
-        cols: u16,
-        cell_width: u32,
-        cell_height: u32,
-    ) -> Result<(), ManagerError> {
-        if rows == 0
-            || cols == 0
-            || rows > MAX_DIM
-            || cols > MAX_DIM
-            || cell_width == 0
-            || cell_height == 0
-            || cell_width > MAX_CELL_PIXELS
-            || cell_height > MAX_CELL_PIXELS
-        {
-            return Err(ManagerError::new("invalid terminal dimensions"));
-        }
-        self.entry(session_id)
-            .await?
-            .terminal
-            .resize(rows, cols, cell_width, cell_height)
-            .await
-            .map_err(Into::into)
+        Ok(remote.connected)
     }
 
     pub async fn decide_host_key(&self, session_id: u64, accept: bool) -> Result<(), ManagerError> {
-        let entry = self.entry(session_id).await?;
+        let entry = self.sessions.entry(session_id).await?;
         let decision = entry
+            .access
+            .ok_or_else(|| ManagerError::new("This session has no SSH connection."))?
             .host_key_decision
             .lock()
             .await
@@ -363,28 +197,6 @@ impl SessionManager {
         decision
             .send(accept)
             .map_err(|_| ManagerError::new("host-key prompt is no longer active"))
-    }
-
-    pub async fn disconnect(&self, session_id: u64) -> Result<(), ManagerError> {
-        let entry = self.entry(session_id).await?;
-        entry
-            .cancel
-            .send(true)
-            .map_err(|_| ManagerError::new("session is already disconnected"))?;
-        // Release listeners even if the terminal is blocked on SSH or IPC.
-        if let Some(host) = entry.connected.get() {
-            host.forwards.shutdown().await;
-        }
-        Ok(())
-    }
-
-    async fn entry(&self, session_id: u64) -> Result<SessionEntry, ManagerError> {
-        self.sessions
-            .lock()
-            .await
-            .get(&session_id)
-            .cloned()
-            .ok_or_else(|| ManagerError::new(format!("unknown session {session_id}")))
     }
 }
 

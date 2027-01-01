@@ -16,15 +16,16 @@ mod potty;
 mod provision;
 mod server_bookmarks;
 mod server_profiles;
+pub mod session;
 mod session_indicator;
 pub mod ssh;
 
 use blocks::SemanticUpdate;
 use engine::ghostty::{KeyInput, MouseInput};
 use engine::snapshot::Snapshot;
+use session::{SessionEvent, SessionManager, SessionStatus};
 use ssh::known_hosts::KnownHosts;
-use ssh::manager::SessionManager;
-use ssh::session::{ConnectOptions, SessionEvent, SessionStatus};
+use ssh::session::ConnectOptions;
 use tauri::Manager;
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
