@@ -107,7 +107,11 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       query: string;
     } | null>(null);
     const previousQuery = useRef("");
-    const [pageId, setPageId] = useState<number | null>(null);
+    const [page, setPage] = useState<{
+      id: number;
+      button: HTMLButtonElement;
+    } | null>(null);
+    const [pageLost, setPageLost] = useState(false);
     const pageButton = useRef<HTMLButtonElement | null>(null);
     const [located, setLocated] = useState<{ id: number; line: number } | null>(
       null,
@@ -129,10 +133,10 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
     const revision = snapshot?.revision ?? null;
     const items = useMemo(() => snapshot?.items ?? [], [snapshot]);
     const reading =
-      pagedResults && pageId !== null
+      pagedResults && page !== null
         ? items.find(
             (item): item is CommandItem =>
-              item.id === pageId &&
+              item.id === page.id &&
               isCommandItem(item) &&
               item.phase === "completed" &&
               item.output.length > 0,
@@ -142,13 +146,24 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
 
     // Drop the id on eviction or opt-out, including before a later refresh
     // could expose the same id again.
-    if (!reading && pageId !== null) setPageId(null);
+    if (!reading && page !== null) {
+      setPage(null);
+      setPageLost(pagedResults);
+    }
     useLayoutEffect(() => {
-      if (pageId !== null || !pageButton.current) return;
-      if (presented && pageButton.current.isConnected)
-        pageButton.current.focus({ preventScroll: true });
+      // Remember the button only once its reader is on screen. A result that
+      // disappears before that must not move focus later.
+      if (page) {
+        pageButton.current = page.button;
+        return;
+      }
+      const button = pageButton.current;
       pageButton.current = null;
-    }, [pageId, presented]);
+      if (presented && button)
+        (button.isConnected ? button : container.current)?.focus({
+          preventScroll: true,
+        });
+    }, [page, presented]);
     const integration = snapshot?.integration ?? "pending";
     const canReuseCommand = items.some(
       (item) => isCommandItem(item) && item.phase === "editing",
@@ -223,7 +238,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       if (!presented || !overlay) return;
       return subscribeBack?.(() => {
         setHistoryOpen(null);
-        setPageId(null);
+        setPage(null);
       });
     }, [overlay, subscribeBack, presented]);
 
@@ -268,14 +283,14 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       setUnread(false);
       setTools(null);
       setLocated(null);
-      setPageId(null);
+      setPage(null);
       setHistoryOpen(null);
       scrollToLive();
     }, [scrollToLive, setFollowingState]);
 
     const openHistory = useCallback(
       (filter: HistoryFilter = "all") => {
-        setPageId(null);
+        setPage(null);
         setTools(null);
         setFollowingState(false);
         setHistoryOpen({
@@ -478,6 +493,20 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
             again.
           </p>
         )}
+        {pageLost && (
+          <p role="status" className="flex items-center p-2 text-sm">
+            <span className="flex-1">
+              The result you were reading is no longer available.
+            </span>
+            <button
+              type="button"
+              className={ACTION_BUTTON}
+              onClick={() => setPageLost(false)}
+            >
+              Dismiss
+            </button>
+          </p>
+        )}
         {!externalHistory &&
           items.some(
             (item) => item.kind === "shellOutput" || item.phase === "completed",
@@ -508,7 +537,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
             key={reading.id}
             item={reading}
             presented={presented}
-            onClose={() => setPageId(null)}
+            onClose={() => setPage(null)}
           />
         )}
         {historyOpen && (
@@ -539,6 +568,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
         )}
         <div
           ref={container}
+          tabIndex={-1}
           inert={overlay}
           onScroll={presented && !overlay ? handleScroll : undefined}
           onPointerDownCapture={beginGesture}
@@ -578,9 +608,9 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
                   onReadPages={
                     pagedResults
                       ? (button) => {
-                          pageButton.current = button;
                           setFollowingState(false);
-                          setPageId(item.id);
+                          setPageLost(false);
+                          setPage({ id: item.id, button });
                         }
                       : undefined
                   }

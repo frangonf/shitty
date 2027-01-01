@@ -3,23 +3,29 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GuestMenu } from "./GuestMenu";
 
-type Worker = { state: string; scriptURL: string } & EventTarget;
+type Worker = {
+  state: string;
+  scriptURL: string;
+  postMessage: (message: unknown, ports: MessagePort[]) => void;
+} & EventTarget;
 
 let root: Root;
 let node: HTMLElement;
 let copies: Set<string>;
 let registration: {
   active: Worker | null;
-  waiting: null;
+  waiting: Worker | null;
   installing: Worker | null;
   unregister: () => Promise<boolean>;
 } | null;
 let register: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
 
-function worker(state: string): Worker {
+function worker(state: string, revision = "one"): Worker {
   return Object.assign(new EventTarget(), {
     state,
     scriptURL: location.origin + "/guest-cache.js",
+    postMessage: (_: unknown, [port]: MessagePort[]) =>
+      port!.postMessage(copies.has("shittyui-guest-" + revision)),
   });
 }
 
@@ -51,10 +57,12 @@ const button = (name: string) =>
     (item) =>
       item.textContent === name || item.getAttribute("aria-label") === name,
   );
+// The worker answers through a message port, which takes a few turns.
+const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
 const press = (name: string) =>
   act(async () => {
     button(name)!.click();
-    await new Promise((resolve) => setTimeout(resolve));
+    await settled();
   });
 
 beforeEach(() => {
@@ -116,7 +124,31 @@ it("waits for a download that another page started", async () => {
   expect(button("Checking…")).toBeDefined();
   await act(async () => {
     finishDownload();
-    await new Promise((resolve) => setTimeout(resolve));
+    await settled();
   });
   expect(button("Remove offline copy")).toBeDefined();
+});
+
+it("does not count another worker's files as the active copy", async () => {
+  registered("activated");
+  copies.add("shittyui-guest-two");
+  await press("Guest settings");
+  expect(button("Save for offline use")).toBeDefined();
+  expect(button("Remove offline copy")).toBeUndefined();
+});
+
+it("stops waiting when an older worker blocks the finished download", async () => {
+  const current = registered("activated");
+  await press("Guest settings");
+  copies.add("shittyui-guest-two");
+  current.waiting = worker("installed", "two");
+  register.mockResolvedValue(current);
+  await press("Save for offline use");
+  expect(button("Checking…")).toBeDefined();
+  await act(() => new Promise((resolve) => setTimeout(resolve, 2200)));
+  expect(button("Save for offline use")).toBeDefined();
+  expect(node.querySelector('[role="alert"]')?.textContent).toContain(
+    "Close other guest tabs",
+  );
+  expect(registration).toBeNull();
 });

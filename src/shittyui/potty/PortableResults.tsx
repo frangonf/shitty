@@ -55,9 +55,9 @@ export function PortableResults({
       link.href = URL.createObjectURL(file);
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-    } catch {
+    } catch (reason) {
       setError(
-        "Use plain text and nonempty labels. Keep the file under 256 KiB.",
+        reason instanceof Error ? reason.message : "Unable to save the file.",
       );
     }
   }
@@ -75,9 +75,9 @@ export function PortableResults({
     <section className="guest-results" aria-label="Portable results">
       <h3>Portable results</h3>
       <p>
-        Save up to eight captured results. Review the plain text and remove
-        private information, including any echoed input. The file is
-        unencrypted.
+        Save up to eight captured results, 256 KiB in total. Review the plain
+        text and remove private information, including any echoed input. The
+        file is unencrypted.
       </p>
       {available.length > 0 ? (
         <label>

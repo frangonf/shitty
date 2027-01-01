@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { launchBrowser, servePreview } from "./smoke-browser.ts";
 
 const browser = await launchBrowser();
@@ -60,6 +60,29 @@ try {
           .length,
     );
     assert.equal(files, 1);
+    // Evict that copy and publish a new build while another tab still uses the
+    // old worker. Saving must end with advice, then work after following it.
+    const other = await context.newPage();
+    await other.goto(url);
+    await page.evaluate(async () => {
+      for (const name of await caches.keys()) await caches.delete(name);
+    });
+    const worker = resolve("target/potty/guest-cache.js");
+    const script = await readFile(worker, "utf8");
+    const revision = /[\da-f]{64}/.exec(script)![0];
+    await writeFile(worker, script.replace(revision, "0".repeat(64)));
+    await click("Close");
+    await click("Guest settings");
+    await click("Save for offline use");
+    await page.getByText("Close other guest tabs").waitFor();
+    await other.close();
+    await page.reload();
+    await click("Guest settings");
+    await click("Save for offline use");
+    await page.getByRole("button", { name: "Remove offline copy" }).waitFor();
+    assert.deepEqual(await page.evaluate(() => caches.keys()), [
+      "shittyui-guest-" + "0".repeat(64),
+    ]);
     // Drop the page and the server. No worker, browser cache or live tab
     // should be able to supply a response from the network on restart.
     await page.close();

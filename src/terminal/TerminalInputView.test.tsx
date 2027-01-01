@@ -192,7 +192,7 @@ describe("terminal input view", () => {
     expect(textarea.value).toBe("");
   });
 
-  it("keeps a native paste gesture on the textarea and ignores a release after focus changes", () => {
+  it("keeps a native paste gesture on the textarea and releases a held key once when focus leaves", () => {
     const { textarea, onKey } = renderInput();
     const paste = new KeyboardEvent("keydown", {
       key: "v",
@@ -219,7 +219,42 @@ describe("terminal input view", () => {
     key("keyup");
     expect(onKey.mock.calls).toMatchObject([
       [{ action: "press", code: { kind: "arrowUp" } }],
+      [{ action: "release", code: { kind: "arrowUp" } }],
     ]);
+  });
+
+  it("releases held modifiers last when focus leaves or a composition starts", () => {
+    for (const leave of ["blur", "compositionstart"]) {
+      const { textarea, onKey } = renderInput();
+      textarea.focus();
+      const down = (key: string, code: string) =>
+        textarea.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            code,
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      down("Control", "ControlLeft");
+      down("a", "KeyA");
+      if (leave === "blur") textarea.blur();
+      else
+        textarea.dispatchEvent(new CompositionEvent(leave, { bubbles: true }));
+      expect(
+        onKey.mock.calls.map(([input]) => [
+          input.action,
+          input.modifiers.control,
+        ]),
+      ).toEqual([
+        ["press", true],
+        ["press", true],
+        ["release", true],
+        ["release", false],
+      ]);
+      expect(onKey.mock.calls[3]![0].code.kind).toBe("controlLeft");
+    }
   });
 
   it("keeps a multi-line IME mutation as one paste", () => {

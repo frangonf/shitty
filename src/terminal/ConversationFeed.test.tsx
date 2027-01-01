@@ -456,6 +456,45 @@ describe("ShittyUI conversation feed", () => {
     expect(container.querySelector("[data-paper-page]")).toBeNull();
     expect(scrollContainer().hasAttribute("inert")).toBe(false);
     expect(container.textContent).not.toContain("東京");
+    const notice = () => container.querySelector('[role="status"]');
+    expect(notice()?.textContent).toContain("no longer available");
+    // The button that opened the reader is gone too. Keep focus in the feed.
+    expect(document.activeElement).toBe(scrollContainer());
+    click(notice()!.querySelector("button")!);
+    expect(notice()).toBeNull();
+  });
+
+  it("forgets the page button when a result disappears before its reader opens", () => {
+    const item = commandItem({ id: 8, phase: "completed", output: ["first"] });
+    const { container } = renderFeed(snapshotWith([item]));
+    const present = (snapshot: ShittyUiSnapshot, presented = true) =>
+      harness!.root.render(
+        <ConversationFeed
+          pagedResults
+          presented={presented}
+          snapshot={snapshot}
+          liveVtFrame={null}
+          cellWidth={10}
+          cellHeight={20}
+          rendererMetrics={harness!.rendererMetrics}
+        />,
+      );
+    act(() => present(snapshotWith([item])));
+    click(buttonByLabel("Result actions"));
+    const button = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "Read pages",
+    )!;
+    const empty = commandItem({ id: 8, phase: "completed", output: [] });
+    act(() => {
+      button.click();
+      present(snapshotWith([empty], 2));
+    });
+    expect(container.querySelector("[data-paper-page]")).toBeNull();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    act(() => present(snapshotWith([empty], 2), false));
+    act(() => present(snapshotWith([empty], 2)));
+    expect(focus).not.toHaveBeenCalled();
+    focus.mockRestore();
   });
 
   it("refreshes each paper page once, ignores covered changes and returns focus on Back", async () => {
