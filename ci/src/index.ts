@@ -93,7 +93,7 @@ const RUST_CHECKS: readonly CheckStep[] = [
 ];
 
 const RUST_IMAGE =
-  "rust:1.100.0-bookworm@sha256:1b9dc70890ec494e466c87f5ad41ad544bfb30ea6acc99a3e068c47a4ae3f23e";
+  "rust:1.101.0-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19";
 
 // The same NDK as the android:sdk task in mise.toml; the first check compares them.
 const NDK = "android-ndk-r30";
@@ -151,7 +151,7 @@ export class Ci {
     return dag
       .container()
       .from(
-        "node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9",
+        "node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214",
       )
       .withEnvVariable("DEBIAN_FRONTEND", "noninteractive")
       .withExec(["apt-get", "update", "-qq"])

@@ -1,6 +1,6 @@
 # Dependency maintenance
 
-Last reviewed: 2026-12-08.
+Last reviewed: 2027-01-01.
 
 Find tool pins in [mise.toml](../mise.toml) and [mise.lock](../mise.lock), Node
 dependencies in the [workspace lockfile](../pnpm-lock.yaml) and Rust dependencies
@@ -154,6 +154,14 @@ compatibility deprecation warnings; no warning suppressions were added.
 - Dependabot now leaves Tauri minor and major versions to one coordinated manual
   update, and `pnpm check:tauri` guards the CLI's rule in CI. CI never invokes
   the Tauri CLI, so `cargo` checks alone could not catch the mismatch.
+
+## January 1, 2027 refresh
+
+- Updated NetBird, Rust crates, frontend packages, tool pins, the Dagger module
+  and the CI images. `russh` 0.67 marks its client and server settings as
+  non-exhaustive, so start from the default and set fields.
+- Built the bridge with `pion/stun` 3.1.5 on NetBird 0.85.2 and 0.86.1. Both fail
+  on the `pion/transport` 4 types. The hold above remains.
 
 ## Remaining upstream Rust advisories
 
