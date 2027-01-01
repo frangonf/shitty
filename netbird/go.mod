@@ -6,6 +6,7 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/golang/protobuf v1.5.4
 	github.com/netbirdio/netbird v0.86.1
+	github.com/pion/stun/v3 v3.1.0
 	go.opentelemetry.io/otel v1.48.0
 	golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10
 	google.golang.org/grpc v1.86.0
@@ -92,7 +93,6 @@ require (
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/mdns/v2 v2.0.7 // indirect
 	github.com/pion/randutil v0.1.0 // indirect
-	github.com/pion/stun/v3 v3.1.0 // indirect
 	github.com/pion/transport/v3 v3.1.1 // indirect
 	github.com/pion/transport/v5 v5.0.0 // indirect
 	github.com/pion/turn/v4 v4.1.1 // indirect
@@ -149,6 +149,9 @@ require (
 replace github.com/cloudflare/circl => codeberg.org/cunicu/circl v0.0.0-20230801113412-fec58fc7b5f6
 
 replace github.com/mailru/easyjson => github.com/netbirdio/easyjson v0.9.0
+
+// Version 3.1.0 with one security fix. See stun/README.md.
+replace github.com/pion/stun/v3 => ./stun
 
 // NetBird panics at startup with x/crypto 0.60. See docs/dependency-maintenance.md.
 replace golang.org/x/crypto => golang.org/x/crypto v0.59.0

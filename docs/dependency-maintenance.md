@@ -80,10 +80,13 @@ pinned Android emulator.
 
 ## Compatibility holds
 
-- **pion/stun.** `netbird/go.mod` stays on 3.1.0, which can crash on a malformed
-  STUN response ([GHSA-34rh-wp3j-6cxc](https://github.com/advisories/GHSA-34rh-wp3j-6cxc)).
-  The fix is in 3.1.5, and every release after 3.1.0 needs `pion/transport` 4, which
-  NetBird 0.86.1 does not support. Update it when NetBird does.
+- **pion/stun.** `netbird/go.mod` stays on 3.1.0, because every later release
+  needs `pion/transport` 4, which NetBird 0.86.1 does not support. Plain 3.1.0
+  can crash on a malformed STUN response
+  ([GHSA-34rh-wp3j-6cxc](https://github.com/advisories/GHSA-34rh-wp3j-6cxc)), so
+  the build uses a [copy with that fix](../netbird/stun/README.md). Scanners
+  compare version numbers and may keep reporting it. Remove the copy when NetBird
+  supports 3.1.5 ([netbird#8945](https://github.com/netbirdio/netbird/pull/8945)).
 - **golang.org/x/crypto.** `netbird/go.mod` replaces it with 0.59.0. From 0.60 it
   rejects a key that NetBird derives at startup, so the bridge panics on load.
   Remove the replacement when NetBird supports it
@@ -161,7 +164,7 @@ compatibility deprecation warnings; no warning suppressions were added.
   and the CI images. `russh` 0.67 marks its client and server settings as
   non-exhaustive, so start from the default and set fields.
 - Built the bridge with `pion/stun` 3.1.5 on NetBird 0.85.2 and 0.86.1. Both fail
-  on the `pion/transport` 4 types. The hold above remains.
+  on the `pion/transport` 4 types, so the bridge now builds with a patched 3.1.0.
 
 ## Remaining upstream Rust advisories
 
