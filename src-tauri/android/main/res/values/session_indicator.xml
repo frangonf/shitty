@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="session_notification_channel">SSH sessions</string>
+    <string name="session_notification_channel">Terminal sessions</string>
     <plurals name="active_ssh_sessions">
-        <item quantity="one">%d active SSH session</item>
-        <item quantity="other">%d active SSH sessions</item>
+        <item quantity="one">%d active terminal session</item>
+        <item quantity="other">%d active terminal sessions</item>
     </plurals>
     <string name="session_command_finished">A long command finished</string>
     <string name="session_agent_finished">A Pi turn finished</string>

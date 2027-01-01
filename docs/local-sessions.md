@@ -42,3 +42,57 @@ mise exec -- jdix dev -- cargo test --manifest-path src-tauri/Cargo.toml --locke
 
 On macOS, omit `jdix dev --`. The smoke test edits an unsaved buffer,
 checks the editor's size after a window change, and returns to the shell.
+
+## Android with Termux
+
+Termux owns the shell, home directory and packages. Shitty displays the
+live terminal using the same classic grid, keyboard and session switcher
+as desktop. An SSH server, SSH credentials and NetBird are unnecessary.
+
+1. Install a trusted [Termux app](https://github.com/termux/termux-app#installation)
+   using the `com.termux` package and open it to finish setup. It must
+   support background [RUN_COMMAND with standard input](https://github.com/termux/termux-app/wiki/RUN_COMMAND-Intent).
+2. In Termux, run `pkg install python`. Set `allow-external-apps=true` in
+   `~/.termux/termux.properties` and run `termux-reload-settings`.
+3. In Shitty, expand **Local shell with Termux** on the connection screen
+   or in **Sessions**, then tap **Open Termux shell**. Grant permission to
+   run commands in Termux. If Android does not show the prompt, open
+   Shitty's app permissions and look under **Additional permissions**.
+4. Use **Sessions** to switch between local and remote terminals.
+   Run `exit` or choose **End shell** to close the selected shell.
+
+**Only grant this permission to apps you trust.** The setting enables
+external execution for apps with the Termux permission. Such apps can
+read and modify your Termux files. To withdraw access, end open shells
+and revoke Shitty's permission in Android settings. You can also disable
+`allow-external-apps` and reload settings if no other app needs it.
+
+The Android bridge checks the package, its exported command service and
+the owner of the required permission. This assumes you installed a trusted
+copy of Termux. Shitty sends a bundled Python helper to the explicit
+service. Standard input supplies a one-use random capability, separate
+from the command arguments. Shitty does not write it to the frontend,
+logs or storage. Keep verbose third-party intent logging off.
+
+The helper checks its Android UID and connects once to a temporary
+`127.0.0.1` listener in Shitty. Android restricts
+[Unix socket connections across app sandboxes](https://android.googlesource.com/platform/system/sepolicy/+/refs/heads/main/private/mls).
+The loopback port is reachable by other local apps while opening. Each
+side verifies an HMAC-SHA-256 proof covering both fresh challenges.
+Shitty closes the listener before returning its proof. The helper starts
+the Termux login program on a PTY only after verification. The local
+stream carries terminal bytes and dimensions, without transport
+encryption. A compromised device or Termux installation is outside this
+protection.
+
+Launch times out after 15 seconds and stops after eight failed attempts.
+If startup fails, check Python, Termux settings and Android permissions,
+then tap the launch action again. If Android stops either app, the local
+session ends. Shitty never reconnects or replays input. Shell history
+continues to follow your Termux configuration.
+
+On Linux, `mise run verify` runs the bundled helper with `python3` and a
+temporary login shell. It exercises authentication, launch cancellation,
+frame limits, input, resizing, exit status and teardown. Android package
+discovery, permission prompts and background behavior still need device
+testing.

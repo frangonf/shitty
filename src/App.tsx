@@ -239,9 +239,9 @@ function App() {
   if (screen === "sessions") {
     const entries = sessions.map((session) => {
       const address =
-        session.transport === "desktop"
-          ? "Local shell"
-          : `${session.username}@${sessionHeaderLabel(session)}`;
+        "host" in session
+          ? `${session.username}@${sessionHeaderLabel(session)}`
+          : localName(session.transport);
       return { session, address, label: session.state.title || address };
     });
     return (
@@ -260,6 +260,7 @@ function App() {
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           {localKind && (
             <LocalAction
+              kind={localKind}
               disabled={connecting}
               onOpen={() =>
                 void connect({ transport: localKind }, DEFAULT_GRID)
@@ -287,12 +288,11 @@ function App() {
               );
               const number = repeatedLabel ? `Session ${session.id}` : null;
               const accessibleName = number ? `${label} · ${number}` : label;
-              const end =
-                session.transport === "desktop"
-                  ? "End shell"
-                  : session.workspace
-                    ? "Detach"
-                    : "Disconnect";
+              const end = !("host" in session)
+                ? "End shell"
+                : session.workspace
+                  ? "Detach"
+                  : "Disconnect";
               const pi = agents.states.get(session.id);
               const detailsId = `session-details-${session.id}`;
               const status = session.state.hostKeyPrompt
@@ -426,22 +426,41 @@ function SessionMinimizeButton({ onMinimize }: { onMinimize: () => void }) {
   );
 }
 
+const localName = (kind: LocalKind) =>
+  kind === "termux" ? "Termux shell" : "Local shell";
+
 function LocalAction({
+  kind,
   disabled,
   onOpen,
 }: {
+  kind: LocalKind;
   disabled: boolean;
   onOpen: () => void;
 }) {
-  return (
+  const action = (
     <button
       type="button"
       className="my-2 min-h-11 w-full rounded border border-zinc-700 px-3 text-left text-sm text-zinc-200 active:bg-zinc-800 disabled:opacity-50"
       disabled={disabled}
       onClick={onOpen}
     >
-      Open local shell
+      {kind === "termux" ? "Open Termux shell" : "Open local shell"}
     </button>
+  );
+  if (kind === "desktop") return action;
+  return (
+    <details className="max-h-52 overflow-y-auto py-1 text-sm">
+      <summary className="py-2">Local shell with Termux</summary>
+      <p className="text-zinc-300">
+        This gives Shitty permission to run commands as your Termux account. In
+        a trusted Termux installation, run <code>pkg install python</code>, set{" "}
+        <code>allow-external-apps=true</code> in{" "}
+        <code>~/.termux/termux.properties</code> and run{" "}
+        <code>termux-reload-settings</code>.
+      </p>
+      {action}
+    </details>
   );
 }
 
@@ -500,9 +519,9 @@ function TerminalWorkspace({
   );
 
   const sessionId = liveSession?.id ?? null;
-  const local = liveSession?.transport === "desktop";
+  const local = liveSession !== null && !("host" in liveSession);
   const name = local
-    ? "Local shell"
+    ? localName(liveSession.transport)
     : liveSession
       ? sessionHeaderLabel(liveSession)
       : "";
@@ -1220,6 +1239,7 @@ function TerminalWorkspace({
           {localKind && (
             <div className="shrink-0 border-t border-zinc-800 px-3">
               <LocalAction
+                kind={localKind}
                 disabled={settingsOpen || connecting}
                 onOpen={() =>
                   void onConnect({ transport: localKind }, grid.current)

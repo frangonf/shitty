@@ -37,6 +37,8 @@ You can switch between live SSH sessions and
 [save server profiles on Android or server bookmarks on desktop and Android](docs/ssh-keys.md).
 On Linux and macOS, [**Open local shell**](docs/local-sessions.md)
 starts an interactive terminal on this computer.
+On Android, [**Local shell with Termux**](docs/local-sessions.md#android-with-termux)
+opens an interactive Termux shell without an SSH server.
 In a live SSH session, use [**Settings → Port forwarding**](docs/ssh-forwarding.md)
 to forward a TCP port for that connection.
 In **Settings**, set **Appearance** to System, Dark or Light. On BOOX

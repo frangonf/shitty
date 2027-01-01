@@ -69,7 +69,11 @@ fn demo_snapshot() -> tauri::ipc::Response {
 
 #[tauri::command]
 fn session_local_kind() -> Option<&'static str> {
-    cfg!(any(target_os = "linux", target_os = "macos")).then_some("desktop")
+    if cfg!(target_os = "android") {
+        Some("termux")
+    } else {
+        cfg!(any(target_os = "linux", target_os = "macos")).then_some("desktop")
+    }
 }
 
 #[tauri::command]
@@ -79,16 +83,21 @@ async fn session_local_start(
     manager: tauri::State<'_, SessionManager>,
     app: tauri::AppHandle,
 ) -> Result<u64, String> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
     {
+        grid.validate().map_err(|error| error.to_string())?;
+        #[cfg(target_os = "android")]
+        let driver = session::local::termux::driver(app.clone(), grid).await?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let driver = session::local::Desktop::new(grid).await?;
         let (id, receiver) = manager
-            .start_local(grid, session::local::Desktop::new(grid).await?)
+            .start_local(grid, driver)
             .await
             .map_err(|error| error.to_string())?;
         forward_session_events(app, id, receiver, events);
         Ok(id)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "android")))]
     {
         let _ = (grid, events, manager, app);
         Err("Local sessions are unavailable on this platform.".into())
@@ -350,7 +359,9 @@ async fn key_store_delete(
 pub fn run() {
     let builder = tauri::Builder::default().plugin(key_store::init());
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(session_indicator::init());
+    let builder = builder
+        .plugin(session_indicator::init())
+        .plugin(session::local::termux::init());
     #[cfg(all(target_os = "android", debug_assertions))]
     let builder = builder.plugin(display_refresh::init());
     builder

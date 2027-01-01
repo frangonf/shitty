@@ -3745,6 +3745,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "getrandom 0.4.4",
+ "hmac",
  "libghostty-vt",
  "mosh-rs",
  "nix",
@@ -3752,6 +3753,7 @@ dependencies = [
  "russh",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tokio",

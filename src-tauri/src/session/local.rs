@@ -13,8 +13,12 @@ use super::{
 };
 use crate::engine::actor::{TerminalActor, TerminalEvent};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod desktop;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use desktop::Desktop;
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+pub(crate) mod termux;
 
 /// Input a shell may leave unread before Shitty gives up on it.
 const MAX_UNREAD_INPUT: usize = 8 * 1024 * 1024;
