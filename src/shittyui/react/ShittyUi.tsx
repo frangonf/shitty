@@ -2,6 +2,7 @@ import { FeedMemory } from "@shittyui/core";
 import { readAnchor, restoreAnchor } from "./feedAnchors.js";
 import { ResultActions } from "./ResultActions.js";
 import { ResultViews } from "./ResultViews.js";
+import { PaperReader } from "./PaperReader.js";
 import { History } from "./History.js";
 import {
   type ReactNode,
@@ -49,6 +50,8 @@ export interface ShittyUiProps {
   presented?: boolean;
   /** Opt-in views for complete, immutable output, chosen by the reader. */
   resultPlugins?: readonly ResultPlugin[] | undefined;
+  /** Offer a high-contrast paged reader for completed logical output. */
+  pagedResults?: boolean;
   theme?: "inherit" | "dark" | "light";
   externalHistory?: boolean;
   /** Host-owned launchers can stage a draft without sending any shell input. */
@@ -79,6 +82,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       snapshot,
       presented = true,
       resultPlugins,
+      pagedResults = false,
       memory: sessionMemory,
       theme = "inherit",
       externalHistory,
@@ -103,6 +107,8 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       query: string;
     } | null>(null);
     const previousQuery = useRef("");
+    const [pageId, setPageId] = useState<number | null>(null);
+    const pageButton = useRef<HTMLButtonElement | null>(null);
     const [located, setLocated] = useState<{ id: number; line: number } | null>(
       null,
     );
@@ -122,6 +128,27 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
 
     const revision = snapshot?.revision ?? null;
     const items = useMemo(() => snapshot?.items ?? [], [snapshot]);
+    const reading =
+      pagedResults && pageId !== null
+        ? items.find(
+            (item): item is CommandItem =>
+              item.id === pageId &&
+              isCommandItem(item) &&
+              item.phase === "completed" &&
+              item.output.length > 0,
+          )
+        : undefined;
+    const overlay = !!historyOpen || !!reading;
+
+    // Drop the id on eviction or opt-out, including before a later refresh
+    // could expose the same id again.
+    if (!reading && pageId !== null) setPageId(null);
+    useLayoutEffect(() => {
+      if (pageId !== null || !pageButton.current) return;
+      if (presented && pageButton.current.isConnected)
+        pageButton.current.focus({ preventScroll: true });
+      pageButton.current = null;
+    }, [pageId, presented]);
     const integration = snapshot?.integration ?? "pending";
     const canReuseCommand = items.some(
       (item) => isCommandItem(item) && item.phase === "editing",
@@ -193,9 +220,12 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
     }, [memory, setFollowingState, presented]);
 
     useEffect(() => {
-      if (!presented || !historyOpen) return;
-      return subscribeBack?.(() => setHistoryOpen(null));
-    }, [historyOpen, subscribeBack, presented]);
+      if (!presented || !overlay) return;
+      return subscribeBack?.(() => {
+        setHistoryOpen(null);
+        setPageId(null);
+      });
+    }, [overlay, subscribeBack, presented]);
 
     const gestureRef = useRef(false);
     const followingBeforeGestureRef = useRef(false);
@@ -238,12 +268,14 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
       setUnread(false);
       setTools(null);
       setLocated(null);
+      setPageId(null);
       setHistoryOpen(null);
       scrollToLive();
     }, [scrollToLive, setFollowingState]);
 
     const openHistory = useCallback(
       (filter: HistoryFilter = "all") => {
+        setPageId(null);
         setTools(null);
         setFollowingState(false);
         setHistoryOpen({
@@ -451,7 +483,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
             (item) => item.kind === "shellOutput" || item.phase === "completed",
           ) && (
             <div
-              inert={!!historyOpen}
+              inert={overlay}
               className="flex shrink-0 justify-end border-b border-zinc-800 px-2"
             >
               {pinCount > 0 && (
@@ -471,6 +503,14 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
               </button>
             </div>
           )}
+        {reading && (
+          <PaperReader
+            key={reading.id}
+            item={reading}
+            presented={presented}
+            onClose={() => setPageId(null)}
+          />
+        )}
         {historyOpen && (
           <History
             key={historyOpen.filter}
@@ -499,8 +539,8 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
         )}
         <div
           ref={container}
-          inert={!!historyOpen}
-          onScroll={presented && !historyOpen ? handleScroll : undefined}
+          inert={overlay}
+          onScroll={presented && !overlay ? handleScroll : undefined}
           onPointerDownCapture={beginGesture}
           onPointerUpCapture={endGesture}
           onPointerCancelCapture={endGesture}
@@ -535,6 +575,15 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
                   renderRunning={renderRunning}
                   renderCompleted={renderCompleted}
                   resultPlugins={resultPlugins}
+                  onReadPages={
+                    pagedResults
+                      ? (button) => {
+                          pageButton.current = button;
+                          setFollowingState(false);
+                          setPageId(item.id);
+                        }
+                      : undefined
+                  }
                   onFocusComposer={onFocusInput ? focusLive : undefined}
                   onEnterInspecting={enterInspecting}
                   onReuseCommand={onStageCommand ?? onReuseCommand}
@@ -560,7 +609,7 @@ export const ShittyUi = /*#__PURE__*/ forwardRef<ShittyUiHandle, ShittyUiProps>(
           </div>
           <div data-live-end aria-hidden="true" className="h-px" />
         </div>
-        {items.length > 0 && !following && !historyOpen && (
+        {items.length > 0 && !following && !overlay && (
           <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-end px-2">
             <button
               type="button"
@@ -597,6 +646,7 @@ function CommandCard({
   renderRunning,
   renderCompleted,
   resultPlugins,
+  onReadPages,
   onFocusComposer,
   onEnterInspecting,
   onReuseCommand,
@@ -619,6 +669,7 @@ function CommandCard({
   renderRunning: RunningSurface | undefined;
   renderCompleted: ShittyUiProps["renderCompleted"];
   resultPlugins: ShittyUiProps["resultPlugins"];
+  onReadPages: ((button: HTMLButtonElement) => void) | undefined;
   onFocusComposer: (() => void) | undefined;
   onEnterInspecting: () => void;
   onReuseCommand?: ((command: string) => void) | undefined;
@@ -921,6 +972,16 @@ function CommandCard({
           >
             {pinned ? "Unpin" : "Pin result"}
           </button>
+          {hasOutput && onReadPages && (
+            <button
+              type="button"
+              className={ACTION_BUTTON}
+              aria-haspopup="dialog"
+              onClick={(event) => onReadPages(event.currentTarget)}
+            >
+              Read pages
+            </button>
+          )}
           {hasOutput && (
             <button
               type="button"
