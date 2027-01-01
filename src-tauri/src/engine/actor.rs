@@ -516,6 +516,8 @@ fn run(
                     .and_then(|()| engine.set_graphics(enabled))
                     .map_err(|error| ActorError::new(error.to_string()))
                     .and_then(|()| {
+                        // The resize can queue an in-band size report.
+                        emit_effects(&engine, &events);
                         notify_frame(
                             initial_cells.is_none() && engine.frame_available(),
                             &events,

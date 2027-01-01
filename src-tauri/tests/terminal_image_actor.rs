@@ -20,6 +20,24 @@ async fn frame_ready(actor: &mut TerminalActor) {
 }
 
 #[tokio::test]
+async fn enabling_images_sends_the_size_report_without_waiting_for_output() {
+    let mut actor = TerminalActor::spawn(20, 4, 100).unwrap();
+    let report = b"\x1b[48;4;20;64;160t".to_vec();
+    actor.resize(4, 20, 8, 16).await.unwrap();
+    actor
+        .feed(Bytes::from_static(b"\x1b[?2048h"))
+        .await
+        .unwrap();
+    while actor.next_event().await.unwrap() != TerminalEvent::TransportWrite(report.clone()) {}
+    actor.handle().graphics(true, None).await.unwrap();
+    timeout(Duration::from_secs(2), async {
+        while actor.next_event().await.unwrap() != TerminalEvent::TransportWrite(report.clone()) {}
+    })
+    .await
+    .expect("size report deadline");
+}
+
+#[tokio::test]
 async fn startup_fence_and_session_scoped_binary_pixels() {
     let mut actor = TerminalActor::spawn_with_token(
         20,
