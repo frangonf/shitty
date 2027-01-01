@@ -1,4 +1,6 @@
 //! Run via the private loopback sshd in scripts/smoke-tgk.ts.
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::json;
 use shitty_lib::{
     engine::snapshot::Snapshot,
     ssh::{
@@ -140,12 +142,31 @@ async fn interactive_applications_over_openssh() {
     })
     .await;
     term.send("\u{11}").await;
+    term.wait("start demo", |s, text, _| {
+        !s.alt_screen && text.contains("demo-ready")
+    })
+    .await;
+    term.send("\r").await;
     let mut previous = Vec::new();
     let mut count = 0;
+    let output = std::env::var_os("TGK_TEST_REPLAY");
+    let mut frames = Vec::new();
     term.wait("animated demo", |s, _, pixels| {
-        if s.alt_screen && !pixels.is_empty() && previous != pixels {
+        if s.alt_screen && s.images.len() == 1 && !pixels.is_empty() && previous != pixels {
             previous = pixels.to_vec();
             count += 1;
+            if output.is_some() {
+                // Only synthetic demo pixels and placement geometry. Do not copy
+                // text cells, scrollback or the actual terminal snapshot.
+                let mut blank = Snapshot::new(s.cols, s.rows);
+                blank.cursor_visible = false;
+                blank.cell_width = s.cell_width;
+                blank.cell_height = s.cell_height;
+                blank.images.clone_from(&s.images);
+                frames.push(
+                    json!({"grid":STANDARD.encode(blank.encode()), "rgba":STANDARD.encode(pixels)}),
+                );
+            }
         }
         count >= 8
     })
@@ -156,4 +177,7 @@ async fn interactive_applications_over_openssh() {
     })
     .await;
     term.manager.disconnect(term.id).await.unwrap();
+    if let Some(path) = output {
+        serde_json::to_writer(std::fs::File::create_new(path).unwrap(), &frames).unwrap();
+    }
 }

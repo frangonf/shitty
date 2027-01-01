@@ -38,3 +38,25 @@ This covers the direct Kitty transport used over SSH. File, shared-memory
 and temporary-file transfers must stay disabled for remote clients.
 The demo checks successive application frames. It does not certify every
 Kitty protocol extension.
+
+## Replay and measure the animation
+
+Set `CHROME` to a Chromium executable when needed and run
+`mise run bench:tgk`. It runs the OpenSSH check and passes eight
+different demo surfaces to Chromium in a temporary directory. The native
+fixture creates new blank grids with only placement metadata. It never
+copies terminal text. The runner deletes its private files on exit.
+
+For each scale, a separate canvas checks all seven pixel changes before
+timing starts. The timed canvas warms up for eight draws. Each of the next
+96 frames must load a new image generation. The report includes p50 and
+p95 milliseconds for decoding plus populating the image cache, submitting
+Canvas drawing commands and the interval between animation callbacks.
+Browser replay excludes network, IPC, video capture and base64 decoding.
+
+A Linux headless Chromium sample on 2026-12-31 used a 756 × 468 pixel buffer
+and 1,415,232 bytes per RGBA surface. At scales 1 and 2, respectively, p95
+decode and upload took 1.7 and 4.7 ms, paint took 0.2 and 0.3 ms and the
+frame interval was 16.8 and 19.0 ms. Both runs use the same physical
+resolution. Scaling changes the CSS grid size. Repeat on the same host to
+compare changes and measure on devices separately.

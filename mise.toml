@@ -375,6 +375,14 @@ set -eo pipefail
   node scripts/smoke-tgk.ts
 """
 
+[tasks."bench:tgk"]
+description = "Replay eight changing TGK surfaces in headless Chromium after the OpenSSH smoke"
+run = """
+set -eo pipefail
+{{ vars.desktop }}cargo test --manifest-path src-tauri/Cargo.toml --locked --test tgk_openssh --no-run --message-format json-render-diagnostics |
+  node scripts/smoke-tgk.ts --replay
+"""
+
 [tasks."test:netbird:relay"]
 description = "Run SSH and stock Mosh through two temporary NetBird peers on Linux"
 run = """
