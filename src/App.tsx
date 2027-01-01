@@ -174,7 +174,14 @@ function App() {
   const [imagesWanted, setImagesWanted] = useState(
     () => !getRendererFlag("disableImages"),
   );
-  const graphicsEnabled = imagesSupported && imagesWanted && theme !== "eink";
+  // A failed read stops images for this run. It never changes the preference.
+  const [imagesFailed, setImagesFailed] = useState(false);
+  const graphicsEnabled =
+    imagesSupported && imagesWanted && !imagesFailed && theme !== "eink";
+  const chooseImages = (enabled: boolean) => {
+    setImagesFailed(false);
+    setImagesWanted(enabled);
+  };
   useEffect(() => {
     try {
       window.localStorage.setItem(
@@ -399,7 +406,8 @@ function App() {
       onDefaultView={setDefaultView}
       theme={theme}
       graphicsEnabled={graphicsEnabled}
-      onGraphics={imagesSupported ? setImagesWanted : undefined}
+      onGraphics={imagesSupported ? chooseImages : undefined}
+      onImageFailure={() => setImagesFailed(true)}
       appearance={appearance}
       onAppearance={setAppearance}
       booxRefresh={{
@@ -500,6 +508,7 @@ interface TerminalWorkspaceProps {
   theme: TerminalTheme;
   graphicsEnabled: boolean;
   onGraphics: ((enabled: boolean) => void) | undefined;
+  onImageFailure: () => void;
   appearance: AppearancePreference;
   onAppearance: (appearance: AppearancePreference) => void;
   booxRefresh: BooxRefreshSettings;
@@ -528,6 +537,7 @@ function TerminalWorkspace({
   theme,
   graphicsEnabled,
   onGraphics,
+  onImageFailure,
   appearance,
   onAppearance,
   booxRefresh,
@@ -634,7 +644,7 @@ function TerminalWorkspace({
     viewMode === "blocks" && !!host.readFeed,
     setActionError,
     graphicsEnabled,
-    onGraphics,
+    onImageFailure,
   );
   const hasSession = sessionId !== null;
   const connected = session.status === "connected";

@@ -256,6 +256,44 @@ it("negotiates SSH images on connect, revokes for E-ink and remembers explicit o
   ).toMatchObject({ options: { graphics: false } });
 });
 
+it("keeps the image preference when one image read fails", async () => {
+  mockImageSupport();
+  vi.useFakeTimers();
+  vi.spyOn(snapshots, "decodeSnapshot").mockReturnValue(
+    Object.assign(snapshots.demoSnapshot(), {
+      images: [{ id: 7, generation: "1", width: 1, height: 1 }],
+      cellWidth: 8,
+      cellHeight: 16,
+    }),
+  );
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "session_image"
+      ? Promise.reject(new Error("synthetic read failure"))
+      : fallback(command, args, options),
+  );
+  await restartApp();
+  await connect();
+  await act(() => vi.advanceTimersByTimeAsync(48));
+  expect(host.textContent).toContain("disabled after a read error");
+  expect(invoke).toHaveBeenCalledWith("session_graphics", {
+    sessionId: 1,
+    enabled: false,
+  });
+  expect(localStorage.getItem("shitty:renderer:disableImages")).toBe("0");
+  vi.useRealTimers();
+  act(() => settings().click());
+  const toggle = host.querySelector<HTMLInputElement>(
+    '[aria-label="SSH terminal images"]',
+  )!;
+  expect(toggle.checked).toBe(false);
+  await act(() => Promise.resolve(toggle.click()));
+  expect(invoke).toHaveBeenCalledWith("session_graphics", {
+    sessionId: 1,
+    enabled: true,
+  });
+});
+
 it("temporarily shows the rigid grid for graphics and returns to the selected ShittyUI view after deletion", async () => {
   mockImageSupport();
   localStorage.setItem("shitty:default-view", "blocks");

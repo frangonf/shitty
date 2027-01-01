@@ -23,12 +23,12 @@ export function useTerminalSnapshots(
   requestLiveFrame: boolean,
   setActionError: (message: string) => void,
   graphicsEnabled = false,
-  onGraphics?: (enabled: boolean) => void,
+  onImageFailure?: () => void,
 ) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [images, setImages] = useState<ImageSurfaces>();
   const imageFailure = useEffectEvent(() => {
-    onGraphics?.(false);
+    onImageFailure?.();
     setActionError(
       "SSH terminal images were disabled after a read error. You can try again in Settings.",
     );

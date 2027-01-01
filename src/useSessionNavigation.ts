@@ -209,8 +209,7 @@ export function useSessionNavigation(
   ): Promise<void> => {
     if (!isTauri() || connectionAttempt.current) return;
     setRetry(null);
-    const graphics =
-      graphicsEnabled && (request.transport ?? "ssh") === "ssh";
+    const graphics = graphicsEnabled && (request.transport ?? "ssh") === "ssh";
     const workspace =
       "workspace" in request && request.transport !== "mosh"
         ? request.workspace || null
