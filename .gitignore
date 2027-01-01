@@ -52,6 +52,7 @@
 !/netbird/go.mod
 !/netbird/go.sum
 !/netbird/LICENSE.netbird
+!/netbird/stun/**
 !/src-tauri/.mbx.toml
 !/src-tauri/Cargo.lock
 !/src-tauri/Cargo.toml
