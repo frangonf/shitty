@@ -124,10 +124,8 @@ async fn ssh_carries_ordered_graphics_replies_edits_and_pixel_resize() {
         let (id, mut events) = manager.connect(options, None).await.unwrap();
         let (socket, _) = listener.accept().await.unwrap();
         drop(listener);
-        let config = server::Config {
-            keys: vec![key],
-            ..Default::default()
-        };
+        let mut config = server::Config::default();
+        config.keys = vec![key];
         let (channels, receive) = mpsc::channel(2);
         let session = server::run_stream(Arc::new(config), socket, Peer(channels))
             .await

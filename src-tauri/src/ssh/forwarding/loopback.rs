@@ -195,12 +195,9 @@ impl Fixture {
         let (send, receive) = oneshot::channel();
         let transport = tokio::spawn(async move {
             let (socket, _) = ssh.accept().await.unwrap();
-            let config = server::Config {
-                keys: vec![
-                    russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[32; 32]).into(),
-                ],
-                ..Default::default()
-            };
+            let mut config = server::Config::default();
+            config.keys =
+                vec![russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[32; 32]).into()];
             let (handle, session) = server::start_stream(Arc::new(config), socket, peer)
                 .await
                 .unwrap();
