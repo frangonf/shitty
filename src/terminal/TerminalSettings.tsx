@@ -38,6 +38,7 @@ interface TerminalSettingsProps {
   onExtraKeys?: (keys: Shortcut[]) => void;
   session: {
     sshReady?: boolean;
+    local?: boolean;
     agent?: { active: boolean; open: (directory: string) => void } | undefined;
     install?: { sessionId: number; destination: string } | undefined;
     host: string;
@@ -388,7 +389,11 @@ export function TerminalSettings({
             className="mt-2 min-h-11 w-full rounded border border-red-800 bg-red-950 px-3 text-sm font-medium text-red-200 active:bg-red-900"
             onClick={session.onDisconnect}
           >
-            {session.workspace ? "Detach" : "Disconnect"}
+            {session.local
+              ? "End shell"
+              : session.workspace
+                ? "Detach"
+                : "Disconnect"}
           </button>
         )}
       </section>

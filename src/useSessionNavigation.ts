@@ -19,25 +19,34 @@ import {
 import type { TerminalViewMode } from "./terminal/terminalViewMode";
 
 export type Transport = "ssh" | "mosh";
+export type LocalKind = "desktop";
 
-export type ConnectionRequest = (
-  ConnectOptions | { profile: SavedServer; secret: string | null }
-) & { workspace?: string; transport?: Transport };
+export type ConnectionRequest =
+  | { transport: LocalKind }
+  | ((ConnectOptions | { profile: SavedServer; secret: string | null }) & {
+      workspace?: string;
+      transport?: Transport;
+    });
 
-export interface LiveSession {
+type Destination =
+  | { transport: LocalKind }
+  | {
+      transport: Transport;
+      host: string;
+      port: number;
+      username: string;
+      passwordLogin: boolean;
+    };
+
+export type LiveSession = Destination & {
   workspace: string | null;
-  transport: Transport;
   id: number;
-  host: string;
-  port: number;
-  username: string;
-  passwordLogin: boolean;
   connectedAt: number | null;
   memory: FeedMemory | undefined;
   unread: boolean;
   state: SessionUiState;
   viewMode: TerminalViewMode;
-}
+};
 
 interface SessionNavigation {
   screen: "connect" | "sessions" | number;
@@ -73,6 +82,21 @@ export function useSessionNavigation(
   // Separate from detached, so a failed termination cannot undo a detach.
   const terminating = useRef(new Set<number>());
   const [connecting, setConnecting] = useState(false);
+  const [localKind, setLocalKind] = useState<LocalKind | null>(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    void invoke<string | null>("session_local_kind")
+      .then((kind) => {
+        if (active && kind === "desktop") setLocalKind(kind);
+      })
+      .catch(() => {
+        // Older hosts still support ordinary SSH.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const connectionAttempt = useRef<{ openOnConnect: boolean } | null>(null);
   const { screen, sessions, error } = navigation;
   const active = useRef(screen);
@@ -123,8 +147,10 @@ export function useSessionNavigation(
   ): Promise<void> => {
     if (!isTauri() || connectionAttempt.current) return;
     setRetry(null);
-    const transport = request.transport ?? "ssh";
-    const workspace = transport === "ssh" ? request.workspace || null : null;
+    const workspace =
+      "workspace" in request && request.transport !== "mosh"
+        ? request.workspace || null
+        : null;
     const profile =
       "profile" in request && request.secret === null ? request.profile : null;
     const attempt = { openOnConnect: true };
@@ -214,23 +240,41 @@ export function useSessionNavigation(
           ),
         }));
       };
-      const destination = "profile" in request ? request.profile : request;
-      const sessionId =
-        "profile" in request
-          ? await invoke<number>("session_connect_profile", {
-              workspace,
-              transport,
-              profileId: request.profile.id,
-              secret: request.secret,
-              grid,
-              events,
-            })
-          : await invoke<number>("session_connect", {
-              workspace,
-              transport,
-              options: { ...request, ...grid },
-              events,
-            });
+      let destination: Destination;
+      let sessionId: number;
+      if (request.transport === "desktop") {
+        destination = { transport: request.transport };
+        sessionId = await invoke<number>("session_local_start", {
+          grid,
+          events,
+        });
+      } else {
+        const transport = request.transport ?? "ssh";
+        const remote = "profile" in request ? request.profile : request;
+        destination = {
+          transport,
+          host: remote.host,
+          port: remote.port,
+          username: remote.username,
+          passwordLogin: remote.authentication.type === "password",
+        };
+        sessionId =
+          "profile" in request
+            ? await invoke<number>("session_connect_profile", {
+                workspace,
+                transport,
+                profileId: request.profile.id,
+                secret: request.secret,
+                grid,
+                events,
+              })
+            : await invoke<number>("session_connect", {
+                workspace,
+                transport,
+                options: { ...request, ...grid },
+                events,
+              });
+      }
       if (initialState.status === "disconnected") {
         if (attempt.openOnConnect) scheduleRecovery();
         setNavigation((state) => ({ ...state, error: initialState.error }));
@@ -239,16 +283,15 @@ export function useSessionNavigation(
       const session: LiveSession = {
         id: sessionId,
         workspace,
-        transport,
-        host: destination.host,
-        port: destination.port,
-        username: destination.username,
-        passwordLogin: destination.authentication.type === "password",
+        ...destination,
         state: initialState,
-        memory: SHITTY_UI_PREVIEW ? new FeedMemory() : undefined,
+        memory:
+          SHITTY_UI_PREVIEW && destination.transport === "ssh"
+            ? new FeedMemory()
+            : undefined,
         unread: false,
         connectedAt,
-        viewMode: transport === "mosh" ? "terminal" : defaultView,
+        viewMode: destination.transport === "ssh" ? defaultView : "terminal",
       };
       id = sessionId;
       const openOnConnect = attempt.openOnConnect;
@@ -293,6 +336,7 @@ export function useSessionNavigation(
     retry,
     cancelRetry: () => setRetry(null),
     connecting,
+    localKind,
     hasActiveSession,
     openSessions,
     navigate,

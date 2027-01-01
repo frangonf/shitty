@@ -37,6 +37,10 @@ tauri = { version = "=2.13.1", default-features = false, features = ["wry", "com
 tokio = { version = "=1.55.0", features = ["io-util", "sync", "macros", "net", "rt", "time"] }
 zeroize = { version = "=1.9.2", features = ["derive"] }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+nix = { version = "=0.31.4", features = ["fs", "process", "signal", "term", "user"] }
+tokio = { version = "=1.55.0", features = ["process"] }
+
 # Keep debug links within CI and Android debug-build storage limits while
 # retaining line tables for useful crash locations.
 [profile.dev]
