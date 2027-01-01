@@ -86,6 +86,9 @@ pub struct ConnectOptions {
     pub rows: u16,
     pub cell_width: u32,
     pub cell_height: u32,
+    /// Opt in per client attachment. Never inherit this from a saved host.
+    #[serde(default)]
+    pub graphics: bool,
 }
 
 impl ConnectOptions {

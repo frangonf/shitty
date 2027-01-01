@@ -34,9 +34,11 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    snapshots and renders reflowable lines, live primary-screen HTML VT surfaces
    or the rigid Canvas grid; it never parses escape bytes or talks directly to
    the network.
-2. **Use pinned `libghostty-vt` for the MVP.** Ghostty receives remote bytes
-   unchanged and produces render state, PTY replies, title/cwd/bell effects
-   and mode-aware key/paste encodings. Kitty graphics remain disabled.
+2. **Keep the pinned Ghostty library as VT authority.** Ghostty produces
+   render state, PTY replies, title/cwd/bell effects and mode-aware input
+   encodings. Kitty graphics require a renderer that can fetch image data.
+   The engine starts with storage disabled so an unsupported client never
+   answers a graphics probe with a false success.
 3. **Own each Ghostty terminal on one dedicated actor thread.** Ghostty
    handles are deliberately `!Send + !Sync`. Bounded channels serialize feed,
    frame, key, text, paste, resize and shutdown messages. The Tokio SSH task
@@ -47,23 +49,43 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    Unknown and changed host keys block until the user explicitly accepts or
    rejects them; accepted fingerprints are persisted with restrictive file
    permissions. Changed keys are never accepted silently.
-5. **Feed every host byte unchanged to Ghostty.** A bounded, chunk-safe OSC
+5. **Preserve VT ordering at the Rust boundary.** A bounded, chunk-safe OSC
    133 observer reports marker terminator offsets so the actor can apply shell
-   lifecycle events between exact Ghostty writes; it never removes or rewrites
-   bytes. Ghostty remains the sole VT authority and its callbacks surface
+   lifecycle events between Ghostty writes. It leaves the host bytes intact.
+   Ghostty remains the sole VT authority and its callbacks surface
    terminal effects. The observer honors only markers tagged with the session's
    `;shitty=<token>` field, so OSC 133 zones emitted by applications cannot
    mutate shell lifecycle state. OSC 52 clipboard writes are denied by default
-   and size bounded.
-6. **Use snapshot format v1 as the Rust/TypeScript contract.** It represents
+   and size bounded. For Kitty images, Ghostty reports the APC start to Rust.
+   Rust bounds each wire body to 64 KiB, joins direct uploads per screen,
+   checks zlib expansion and PNG dimensions before decoding, and submits
+   complete commands to Ghostty. SSH cannot request local file, temporary
+   file or shared-memory transfers. The native budgets cap each image at
+   4096 pixels per edge and 16 MiB of RGBA (8 MiB on mobile), with 32 MiB
+   of pixel storage per screen (12 MiB on mobile). A separate ceiling of
+   1024 images and extra frames and 512 placements per screen protects
+   against floods of tiny objects. Exhausting metadata clears image storage
+   while keeping the terminal and scrollback usable. The engine answers a
+   small set of direct feature queries for tested transmission and frame edit
+   keys. It ignores graphics probes embedded in other control strings and
+   limits image replies independently of cursor and device reports.
+6. **Keep the Rust/TypeScript snapshot contract versioned.** Text-only
+   frames retain the v1 byte layout. Images require v2. Both versions carry
    grapheme extras, wide/spacer cells, resolved colors and decorations,
    cursor shape, alternate-screen and input modes, wrap semantics, row damage
-   and frame sequence. Frames are self-contained and carry dirty-row hints;
-   delta-only recovery is deferred.
+   and frame sequence. Every frame includes the complete visible grid and
+   placement list. The header records the placement count and device cell
+   dimensions. A placement gives the image ID, opaque 64-bit generation,
+   asset size, crop, viewport geometry, layer and z-order. Pixel data stays
+   separate so ordinary frame pulls never retransmit unchanged images.
 7. **Use genuinely binary Tauri IPC.** Frame-ready events contain no cell
    payload. React pulls the latest frame through `tauri::ipc::Response` at
    most once per animation frame. Actor-side latest-state-wins coalescing
-   bounds work under sustained output.
+   bounds work under sustained output. Image reads use the same binary IPC and
+   require a session, ID and exact generation from the last published frame.
+   A revoked generation returns an empty buffer. During synchronized output
+   the actor can retain one additional completed frame and its assets. A
+   pending redraw notification disarms animation timers until another pull.
 8. **Keep Canvas2D for the rigid terminal grid.** Canvas remains the MVP
    renderer for explicit Terminal, compatibility and alternate-screen content.
    It handles DPR, grapheme clusters, wide-cell spacers, styles, cursor forms
@@ -73,7 +95,10 @@ pinned x86_64 Android emulator and the physical ARM64 target.
    Ghostty as the emulator. The app bundles all four CaskaydiaMono Nerd Font
    Mono faces so private-use icons remain single-cell on Android and desktop.
    Font loading settles before the first grid measurement, with a bounded
-   fallback wait.
+   fallback wait. Canvas paints images below explicit cell backgrounds,
+   between backgrounds and glyphs, or above glyphs according to Ghostty.
+   The cursor remains the last layer. A per-attachment cache holds only
+   visible RGBA surfaces and releases them on deletion, switch or opt-out.
 9. **Send semantic input to Rust.** The web layer reports keys, committed
    text, paste and dimensions. Ghostty performs mode-aware byte encoding. A
    hidden textarea provides the Android IME implementation, with Gboard as the
@@ -106,8 +131,10 @@ pinned x86_64 Android emulator and the physical ARM64 target.
     its title-area swipe and the scrollable key-row settings control switch only
     primary-screen view. Rust keeps collecting bounded command objects in
     either mode, Terminal exposes Ghostty's complete classic viewport, and
-    alternate-screen applications temporarily force the rigid terminal without
-    changing the selected mode. While connected, the top bar defaults visible
+    alternate-screen applications and visible images temporarily force the
+    rigid terminal without changing the selected mode. ShittyUI keeps text
+    history and excludes image pixels and placeholder marks. While connected,
+    the top bar defaults visible
     in portrait and hidden in landscape, with bounded per-orientation
     preferences stored in the WebView; the disconnected form keeps it visible.
 12. **Use native Android status-bar control.** Tauri's generic fullscreen
@@ -116,7 +143,7 @@ pinned x86_64 Android emulator and the physical ARM64 target.
     bar, permit transient system-swipe reveal and reapply the policy after focus
     changes. Navigation bars and the IME remain system-owned.
 13. **Keep one frontend and one Rust crate.** Split only after measured need.
-    Native agent semantics, Kitty images, mosh and further SSH transport work
+    Native agent semantics, mosh and further SSH transport work
     remain post-MVP (in-app switching between live sessions via **Sessions**
     and Android's active-session indicator service are implemented; session
     persistence and reconnection remain post-MVP). Generic VT rendering of an agent TUI is
@@ -177,5 +204,7 @@ pinned x86_64 Android emulator and the physical ARM64 target.
   public-key installation remain planned in [the unified plan](server-key-management.md).
 - **Implemented parallel slice (sessions):** in-app **Sessions** switcher and
   Android active-session indicator notification.
-- **Post-MVP:** widgets, native agent semantics, Kitty images, persistent zmx
+- **Implemented terminal compatibility:** direct Kitty images and bounded
+  Canvas2D composition for SSH. Physical device acceptance remains open.
+- **Post-MVP:** widgets, native agent semantics, persistent zmx
   session UX, mosh and further SSH transport/reconnection work.

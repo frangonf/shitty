@@ -57,6 +57,8 @@ interface TerminalSettingsProps {
   onFontSize: (size: number) => void;
   appearance: AppearancePreference;
   onAppearance: (appearance: AppearancePreference) => void;
+  graphicsEnabled?: boolean;
+  onGraphics?: ((enabled: boolean) => void) | undefined;
   eInkHardware?: boolean | undefined;
   booxRefresh?: BooxRefreshSettings | undefined;
   onRefreshDisplay?: (() => void) | undefined;
@@ -82,6 +84,8 @@ export function TerminalSettings({
   onFontSize,
   appearance,
   onAppearance,
+  graphicsEnabled = false,
+  onGraphics,
   eInkHardware = false,
   booxRefresh,
   onRefreshDisplay,
@@ -275,6 +279,21 @@ export function TerminalSettings({
             ) : null}
           </select>
         </label>
+
+        {onGraphics && (
+          <label className="flex min-h-11 items-center justify-between gap-3 border-t border-zinc-800 py-2 text-sm">
+            <span>
+              SSH terminal images{appearance === "eink" && " (off for E-ink)"}
+            </span>
+            <input
+              type="checkbox"
+              aria-label="SSH terminal images"
+              checked={graphicsEnabled}
+              disabled={appearance === "eink"}
+              onChange={(event) => onGraphics(event.currentTarget.checked)}
+            />
+          </label>
+        )}
 
         {booxRefresh && (
           <>

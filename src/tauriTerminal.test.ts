@@ -1,10 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { tauriTerminal } from "./tauriTerminal";
 import { makeKeyInput, NO_MODIFIERS } from "./terminal/terminalInput";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: vi.fn() }));
+afterEach(() => {
+  vi.mocked(invoke).mockReset();
+});
+
+it("binds a binary image read to its session and exact generation", async () => {
+  const rgba = new ArrayBuffer(8);
+  vi.mocked(invoke).mockResolvedValueOnce(rgba);
+  const host = tauriTerminal(42, false);
+  expect(await host.readImage!(7, "9007199254740993")).toBe(rgba);
+  expect(invoke).toHaveBeenCalledWith("session_image", {
+    sessionId: 42,
+    imageId: 7,
+    generation: "9007199254740993",
+  });
+});
 
 it("keeps a mouse event behind the resize that defines its pixels", async () => {
   let release!: () => void;

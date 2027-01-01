@@ -29,6 +29,10 @@ impl RemoteAccess {
         }
     }
 
+    pub(crate) fn supports_graphics(&self) -> bool {
+        self.transport == Transport::Ssh
+    }
+
     pub(crate) fn check_input(&self, text: &str) -> Result<(), ManagerError> {
         if self.transport == Transport::Mosh && text.len() > 16 * 1024 {
             return Err(ManagerError::new("Send at most 16 KiB at a time in Mosh."));
@@ -159,6 +163,17 @@ impl SessionManager {
                 display,
             },
         )?;
+        if transport == Transport::Ssh {
+            // Set the direct-image policy and pixel geometry before the driver
+            // can feed a single byte, including an immediate DA1-fenced probe.
+            terminal
+                .handle()
+                .graphics(
+                    options.graphics,
+                    Some((options.cell_width, options.cell_height)),
+                )
+                .await?;
+        }
         let (host_prompts, prompts) = mpsc::channel(HOST_PROMPT_CAPACITY);
         let mut broker = HostKeyBroker::new(Arc::clone(&self.ssh.known_hosts), host_prompts);
         if let Some(path) = &self.ssh.known_hosts_path {

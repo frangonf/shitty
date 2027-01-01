@@ -7,6 +7,8 @@ import type { KeyInput, MouseInput } from "./terminalInput";
 /** One stable object per attachment. A grid alone cannot establish shell history. */
 export interface TerminalSource {
   readFrame(metrics: RendererMetrics): Promise<Snapshot>;
+  /** Tightly packed RGBA8 from this frame, or an empty buffer if revoked. */
+  readImage?: (id: number, generation: string) => Promise<ArrayBuffer>;
   /** Full semantic snapshot or an update retaining history through this item. */
   readFeed?(after: number | null): Promise<unknown>;
 }

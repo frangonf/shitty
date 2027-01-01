@@ -27,11 +27,13 @@ vi.mock("./terminal/TerminalView", () => ({
   TerminalView: ({
     htmlGrid,
     onGridSize,
+    images,
     onScroll,
     onMouse,
   }: {
     htmlGrid?: object;
     onGridSize: (css: GridDimensions, pixels: GridDimensions) => void;
+    images?: ReadonlyMap<string, HTMLCanvasElement>;
     onScroll: (rows: number) => void;
     onMouse: (input: { action: string; button: string }) => void;
   }) => (
@@ -46,6 +48,7 @@ vi.mock("./terminal/TerminalView", () => ({
           )
         }
       />
+      {images?.size ? <div data-pixels={images.size} /> : null}
       <i data-scroll onClick={() => onScroll(2)} />
       <i
         data-wheel
@@ -170,6 +173,15 @@ function mockDisplayRefresh(available: boolean) {
   );
 }
 
+function mockImageSupport() {
+  vi.stubGlobal("CanvasRenderingContext2D", class {});
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(),
+    createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    putImageData: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+}
+
 async function restartApp() {
   act(() => root.render(null));
   await act(() => Promise.resolve(root.render(<App />)));
@@ -204,6 +216,118 @@ it("uses the measured device pixels for the initial PTY and subsequent resizes",
     sessionId: 1,
     ...grid,
   });
+});
+
+it("negotiates SSH images on connect, revokes for E-ink and remembers explicit opt-out", async () => {
+  mockImageSupport();
+  mockDisplayRefresh(true);
+  await restartApp();
+  await connect();
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.find(([cmd]) => cmd === "session_connect")?.[1],
+  ).toMatchObject({ options: { graphics: true } });
+  act(() => settings().click());
+  const toggle = () =>
+    host.querySelector<HTMLInputElement>('[aria-label="SSH terminal images"]')!;
+  expect(toggle().checked).toBe(true);
+  await act(() => Promise.resolve(changeAppearance("eink")));
+  expect(toggle().disabled).toBe(true);
+  expect(toggle().checked).toBe(false);
+  expect(invoke).toHaveBeenCalledWith("session_graphics", {
+    sessionId: 1,
+    enabled: false,
+  });
+  await act(() => Promise.resolve(changeAppearance("dark")));
+  expect(invoke).toHaveBeenCalledWith("session_graphics", {
+    sessionId: 1,
+    enabled: true,
+  });
+  await act(() => Promise.resolve(toggle().click()));
+  expect(localStorage.getItem("shitty:renderer:disableImages")).toBe("1");
+  await restartApp();
+  await connect();
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([cmd]) => cmd === "session_connect")
+      .at(-1)?.[1],
+  ).toMatchObject({ options: { graphics: false } });
+});
+
+it("keeps the image preference when one image read fails", async () => {
+  mockImageSupport();
+  vi.useFakeTimers();
+  vi.spyOn(snapshots, "decodeSnapshot").mockReturnValue(
+    Object.assign(snapshots.demoSnapshot(), {
+      images: [{ id: 7, generation: "1", width: 1, height: 1 }],
+      cellWidth: 8,
+      cellHeight: 16,
+    }),
+  );
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "session_image"
+      ? Promise.reject(new Error("synthetic read failure"))
+      : fallback(command, args, options),
+  );
+  await restartApp();
+  await connect();
+  await act(() => vi.advanceTimersByTimeAsync(48));
+  expect(host.textContent).toContain("disabled after a read error");
+  expect(invoke).toHaveBeenCalledWith("session_graphics", {
+    sessionId: 1,
+    enabled: false,
+  });
+  expect(localStorage.getItem("shitty:renderer:disableImages")).toBe("0");
+  vi.useRealTimers();
+  act(() => settings().click());
+  const toggle = host.querySelector<HTMLInputElement>(
+    '[aria-label="SSH terminal images"]',
+  )!;
+  expect(toggle.checked).toBe(false);
+  await act(() => Promise.resolve(toggle.click()));
+  expect(invoke).toHaveBeenCalledWith("session_graphics", {
+    sessionId: 1,
+    enabled: true,
+  });
+});
+
+it("temporarily shows the rigid grid for graphics and returns to the selected ShittyUI view after deletion", async () => {
+  mockImageSupport();
+  localStorage.setItem("shitty:default-view", "blocks");
+  vi.useFakeTimers();
+  const graphics = Object.assign(snapshots.demoSnapshot(), {
+    images: [{ id: 7, generation: "9007199254740993", width: 1, height: 1 }],
+    cellWidth: 8,
+    cellHeight: 16,
+  });
+  const decoded = vi
+    .spyOn(snapshots, "decodeSnapshot")
+    .mockReturnValue(graphics);
+  const fallback = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args, options) =>
+    command === "session_image"
+      ? Promise.resolve(new ArrayBuffer(4))
+      : fallback(command, args, options),
+  );
+  await restartApp();
+  await connect();
+  const { events } = vi
+    .mocked(invoke)
+    .mock.calls.find(([cmd]) => cmd === "session_connect")![1] as {
+    events: { onmessage: (event: SessionEvent) => void };
+  };
+  act(() => events.onmessage({ type: "shittyUiAvailable", available: false }));
+  await act(() => vi.advanceTimersByTimeAsync(48));
+  expect(host.querySelector("[data-pixels]")).not.toBeNull();
+  expect(host.querySelector("[data-html-screen]")).toBeNull();
+  decoded.mockReturnValue(snapshots.demoSnapshot());
+  act(() => events.onmessage({ type: "frameReady" }));
+  await act(() => vi.advanceTimersByTimeAsync(48));
+  expect(host.querySelector("[data-pixels]")).toBeNull();
+  expect(host.querySelector("[data-html-screen]")).not.toBeNull();
 });
 
 it("minimizes live sessions from the header and the session list", async () => {
@@ -607,6 +731,7 @@ it("keeps Mosh in Terminal, hides SSH-only tools and pauses input during roaming
 it.each(["ssh", "zmx", "mosh"])(
   "connects by profile ID without a saved secret (%s)",
   async (mode) => {
+    mockImageSupport();
     const persistent = mode === "zmx";
     const fallback = vi.mocked(invoke).getMockImplementation()!;
     const profiles = [
@@ -668,6 +793,7 @@ it.each(["ssh", "zmx", "mosh"])(
     ).toMatchObject({
       profileId: profiles[0]!.id,
       display: { theme: "dark", visible: true },
+      grid: { graphics: mode !== "mosh" },
       workspace: persistent ? "dev" : null,
       transport: mode === "mosh" ? "mosh" : "ssh",
       secret: null,

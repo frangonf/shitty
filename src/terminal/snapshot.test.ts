@@ -50,6 +50,77 @@ function frameWithScroll(scrollY: number, scrollTotal: number): ArrayBuffer {
   return bytes;
 }
 
+function graphicsFrame(): ArrayBuffer {
+  const grid = new Uint8Array(frameWithScroll(0, 1));
+  const bytes = new Uint8Array(grid.length + 72);
+  bytes.set(grid);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(84, 1, true);
+  view.setUint32(88, 8, true);
+  view.setUint32(92, 16, true);
+  // ID, 64-bit generation, asset size, layer, z, grid origin, pixel offsets,
+  // destination size, source crop and Kitty placement ID.
+  [7, 1, 0x200000, 2, 1, 1, -3, 0, -1, 2, 3, 8, 24, 1, 0, 1, 1, 4].forEach(
+    (value, i) => view.setUint32(grid.length + i * 4, value, true),
+  );
+  return bytes.buffer;
+}
+
+describe("image placement records", () => {
+  it("accepts existing text frames but rejects images presented as version one", () => {
+    const text = frameWithScroll(0, 1);
+    new DataView(text).setUint32(4, 1, true);
+    expect(decodeSnapshot(text).images).toEqual([]);
+    const image = graphicsFrame();
+    new DataView(image).setUint32(4, 1, true);
+    expect(() => decodeSnapshot(image)).toThrow(SnapshotDecodeError);
+  });
+
+  it("preserves generations beyond Number precision, clipping and signed viewport coordinates", () => {
+    const snapshot = decodeSnapshot(graphicsFrame());
+    expect([snapshot.cellWidth, snapshot.cellHeight]).toEqual([8, 16]);
+    expect(snapshot.images).toEqual([
+      {
+        id: 7,
+        generation: "9007199254740993",
+        width: 2,
+        height: 1,
+        layer: 1,
+        z: -3,
+        col: 0,
+        row: -1,
+        offsetX: 2,
+        offsetY: 3,
+        pixelWidth: 8,
+        pixelHeight: 24,
+        sourceX: 1,
+        sourceY: 0,
+        sourceWidth: 1,
+        sourceHeight: 1,
+        placementId: 4,
+      },
+    ]);
+  });
+
+  it("rejects malformed or oversized graphics before rendering", () => {
+    const start = graphicsFrame().byteLength - 72;
+    for (const [offset, value] of [
+      [84, 0xffffffff],
+      [88, 0],
+      [start + 12, 0xffffffff],
+      [start + 20, 3],
+      [start + 60, 2],
+    ] as const) {
+      const buffer = graphicsFrame();
+      new DataView(buffer).setUint32(offset, value, true);
+      expect(() => decodeSnapshot(buffer)).toThrow(SnapshotDecodeError);
+    }
+    expect(() => decodeSnapshot(graphicsFrame().slice(0, -1))).toThrow(
+      SnapshotDecodeError,
+    );
+  });
+});
+
 describe("snapshot v1", () => {
   it("decodes sparse grapheme extras without per-cell objects", () => {
     const snapshot = demoSnapshot();

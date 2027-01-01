@@ -60,6 +60,9 @@ type Reply<T> = oneshot::Sender<Result<T, ActorError>>;
 enum TerminalCommand {
     Feed(Bytes),
     RenderHoldTimeout,
+    AnimationDue,
+    Graphics(bool, Option<(u32, u32)>, Reply<()>),
+    Image(u32, u64, Reply<Bytes>),
     Key(KeyInput, Reply<()>),
     Text(String, Reply<()>),
     Paste(String, Reply<()>),
@@ -375,6 +378,25 @@ impl TerminalHandle {
         receive_reply(receive).await
     }
 
+    /// Apply initial pixels before any SSH bytes, or change support live.
+    pub async fn graphics(
+        &self,
+        enabled: bool,
+        initial_cells: Option<(u32, u32)>,
+    ) -> Result<(), ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Graphics(enabled, initial_cells, reply))
+            .await?;
+        receive_reply(receive).await
+    }
+
+    pub async fn image(&self, id: u32, generation: u64) -> Result<Bytes, ActorError> {
+        let (reply, receive) = oneshot::channel();
+        self.send(TerminalCommand::Image(id, generation, reply))
+            .await?;
+        receive_reply(receive).await
+    }
+
     pub async fn semantic_snapshot(&self) -> Result<ShittyUiSnapshot, ActorError> {
         Ok(self.semantic_update(None).await?.snapshot)
     }
@@ -433,16 +455,23 @@ fn run(
     let mut ui_notified = false;
     let mut ui_revision = engine.semantic_revision();
     loop {
-        let command = match engine.render_hold_started() {
-            Some(started) if started.elapsed() >= RENDER_HOLD_TIMEOUT => {
-                Some(TerminalCommand::RenderHoldTimeout)
-            }
-            Some(started) => timer
-                .block_on(async {
-                    tokio::time::timeout_at((started + RENDER_HOLD_TIMEOUT).into(), commands.recv())
-                        .await
-                })
-                .unwrap_or(Some(TerminalCommand::RenderHoldTimeout)),
+        // A synchronized redraw takes precedence. An unpulled notification
+        // disarms animation timers until this client asks for another frame.
+        let deadline = match engine.render_hold_started() {
+            Some(started) => Some((
+                started + RENDER_HOLD_TIMEOUT,
+                TerminalCommand::RenderHoldTimeout,
+            )),
+            None if !frame_notified => engine
+                .animation_deadline
+                .map(|when| (when, TerminalCommand::AnimationDue)),
+            None => None,
+        };
+        let command = match deadline {
+            Some((when, due)) if when <= std::time::Instant::now() => Some(due),
+            Some((when, due)) => timer
+                .block_on(async { tokio::time::timeout_at(when.into(), commands.recv()).await })
+                .unwrap_or(Some(due)),
             None => commands.blocking_recv(),
         };
         let Some(command) = command else { break };
@@ -473,6 +502,32 @@ fn run(
                 {
                     break;
                 }
+            }
+            TerminalCommand::AnimationDue => {
+                if notify_frame(true, &events, &mut frame_notified).is_err() {
+                    break;
+                }
+            }
+            TerminalCommand::Graphics(enabled, initial_cells, reply) => {
+                let result = initial_cells
+                    .map_or(Ok(()), |(width, height)| {
+                        engine.initial_cell_size(width, height)
+                    })
+                    .and_then(|()| engine.set_graphics(enabled))
+                    .map_err(|error| ActorError::new(error.to_string()))
+                    .and_then(|()| {
+                        // The resize can queue an in-band size report.
+                        emit_effects(&engine, &events);
+                        notify_frame(
+                            initial_cells.is_none() && engine.frame_available(),
+                            &events,
+                            &mut frame_notified,
+                        )
+                    });
+                let _ = reply.send(result);
+            }
+            TerminalCommand::Image(id, generation, reply) => {
+                let _ = reply.send(Ok(engine.image(id, generation).unwrap_or_default()));
             }
             TerminalCommand::RenderHoldTimeout => {
                 if engine.expire_render_hold().is_err()

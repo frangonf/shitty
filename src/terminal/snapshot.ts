@@ -1,10 +1,12 @@
-/** Mirrors `src-tauri/src/engine/snapshot.rs` snapshot format version 1. */
+/** Mirrors `src-tauri/src/engine/snapshot.rs` snapshot format version 2. */
 
 export const MAGIC = 0x74696873;
-export const VERSION = 1;
+const TEXT_VERSION = 1;
+export const VERSION = 2;
 export const HEADER_LEN = 96;
 export const CELL_LEN = 16;
 export const ROW_LEN = 4;
+const IMAGE_LEN = 18 * 4;
 export const DEFAULT_COLOR = 0xffffffff;
 
 export const FLAG_BOLD = 1 << 0;
@@ -39,9 +41,75 @@ export type CursorStyle = 0 | 1 | 2 | 3;
 
 export class SnapshotDecodeError extends Error {}
 
+export interface ImagePlacement {
+  id: number;
+  /** Decimal u64 string, including generations beyond Number precision. */
+  generation: string;
+  width: number;
+  height: number;
+  layer: 0 | 1 | 2;
+  z: number;
+  col: number;
+  row: number;
+  offsetX: number;
+  offsetY: number;
+  pixelWidth: number;
+  pixelHeight: number;
+  sourceX: number;
+  sourceY: number;
+  sourceWidth: number;
+  sourceHeight: number;
+  placementId: number;
+}
+
+function readPlacement(view: DataView, start: number): ImagePlacement {
+  const word = (n: number) => view.getUint32(start + n * 4, true);
+  const width = word(3);
+  const height = word(4);
+  const layer = word(5);
+  if (
+    !word(0) ||
+    (layer !== 0 && layer !== 1 && layer !== 2) ||
+    !width ||
+    width > 4096 ||
+    !height ||
+    height > 4096 ||
+    width * height * 4 > 16 * 1024 * 1024 ||
+    !word(11) ||
+    word(11) > 65536 ||
+    !word(12) ||
+    word(12) > 65536 ||
+    !word(15) ||
+    !word(16) ||
+    word(13) + word(15) > width ||
+    word(14) + word(16) > height
+  ) {
+    throw new SnapshotDecodeError("invalid image placement");
+  }
+  return {
+    id: word(0),
+    generation: view.getBigUint64(start + 4, true).toString(),
+    width,
+    height,
+    layer,
+    z: view.getInt32(start + 24, true),
+    col: view.getInt32(start + 28, true),
+    row: view.getInt32(start + 32, true),
+    offsetX: word(9),
+    offsetY: word(10),
+    pixelWidth: word(11),
+    pixelHeight: word(12),
+    sourceX: word(13),
+    sourceY: word(14),
+    sourceWidth: word(15),
+    sourceHeight: word(16),
+    placementId: word(17),
+  };
+}
+
 /**
  * A zero-copy view over a decoded frame. Cell access reads the backing
- * ArrayBuffer directly; only the sparse multi-codepoint graphemes allocate.
+ * ArrayBuffer directly. Only sparse graphemes and image placements allocate.
  */
 export class Snapshot {
   readonly sequence: number;
@@ -59,6 +127,9 @@ export class Snapshot {
   readonly scrollY: number;
   /** Total rows in the scrollable area; 0 on frames from older producers. */
   readonly scrollTotal: number;
+  readonly cellWidth: number;
+  readonly cellHeight: number;
+  readonly images: readonly ImagePlacement[];
 
   readonly #view: DataView;
   readonly #cellsOffset: number;
@@ -70,6 +141,7 @@ export class Snapshot {
     cellsOffset: number,
     rowsOffset: number,
     graphemeExtras: ReadonlyMap<number, string>,
+    images: readonly ImagePlacement[] = [],
   ) {
     this.#view = view;
     this.#cellsOffset = cellsOffset;
@@ -91,6 +163,9 @@ export class Snapshot {
     this.defaultFg = view.getUint32(48, true);
     this.scrollY = view.getUint32(52, true);
     this.scrollTotal = view.getUint32(80, true);
+    this.cellWidth = view.getUint32(88, true);
+    this.cellHeight = view.getUint32(92, true);
+    this.images = images;
   }
 
   /**
@@ -157,7 +232,7 @@ export function decodeSnapshot(buffer: ArrayBuffer): Snapshot {
   if (word(0) !== MAGIC) {
     throw new SnapshotDecodeError("bad snapshot magic");
   }
-  if (word(4) !== VERSION) {
+  if (word(4) !== VERSION && word(4) !== TEXT_VERSION) {
     throw new SnapshotDecodeError(`unsupported snapshot version ${word(4)}`);
   }
   if (word(8) !== HEADER_LEN) {
@@ -180,7 +255,16 @@ export function decodeSnapshot(buffer: ArrayBuffer): Snapshot {
   }
   const expectedRowsOffset = HEADER_LEN + cols * rows * CELL_LEN;
   const expectedExtrasOffset = expectedRowsOffset + rows * ROW_LEN;
-  const expectedLength = expectedExtrasOffset + extrasLength;
+  const imageCount = word(84);
+  if (
+    (word(4) === TEXT_VERSION && (imageCount || word(88) || word(92))) ||
+    imageCount > 512 ||
+    (imageCount && (!word(88) || !word(92)))
+  ) {
+    throw new SnapshotDecodeError("invalid image header");
+  }
+  const imagesOffset = expectedExtrasOffset + extrasLength;
+  const expectedLength = imagesOffset + imageCount * IMAGE_LEN;
   if (
     cellsOffset !== HEADER_LEN ||
     rowsOffset !== expectedRowsOffset ||
@@ -199,15 +283,18 @@ export function decodeSnapshot(buffer: ArrayBuffer): Snapshot {
 
   const graphemeExtras = new Map<number, string>();
   const recordCount = word(extrasOffset);
+  if (recordCount > cols * rows) {
+    throw new SnapshotDecodeError("too many grapheme records");
+  }
   let offset = extrasOffset + 4;
   for (let record = 0; record < recordCount; record += 1) {
-    if (offset + 8 > bytes.length) {
+    if (offset + 8 > imagesOffset) {
       throw new SnapshotDecodeError("truncated grapheme record");
     }
     const cellIndex = word(offset);
     const count = word(offset + 4);
     offset += 8;
-    if (cellIndex >= cols * rows || offset + count * 4 > bytes.length) {
+    if (cellIndex >= cols * rows || offset + count * 4 > imagesOffset) {
       throw new SnapshotDecodeError("invalid grapheme record");
     }
     let extra = "";
@@ -224,10 +311,14 @@ export function decodeSnapshot(buffer: ArrayBuffer): Snapshot {
     }
     graphemeExtras.set(cellIndex, extra);
   }
-  if (offset !== bytes.length) {
+  if (offset !== imagesOffset) {
     throw new SnapshotDecodeError("trailing grapheme data");
   }
-  return new Snapshot(view, cellsOffset, rowsOffset, graphemeExtras);
+  const images: ImagePlacement[] = [];
+  for (; offset < bytes.length; offset += IMAGE_LEN) {
+    images.push(readPlacement(view, offset));
+  }
+  return new Snapshot(view, cellsOffset, rowsOffset, graphemeExtras, images);
 }
 
 /** Client-side twin of Rust's demo frame for plain-browser development. */
@@ -244,7 +335,7 @@ export function demoSnapshot(): Snapshot {
 
   const header = [
     MAGIC,
-    VERSION,
+    TEXT_VERSION,
     HEADER_LEN,
     0,
     0,

@@ -14,6 +14,9 @@ export interface FlagDef {
 }
 
 export const RENDERER_FLAGS = {
+  disableImages: {
+    localStorageKey: "shitty:renderer:disableImages",
+  },
   debugPaint: {
     queryParam: "debugPaint",
     localStorageKey: "shitty:renderer:debugPaint",

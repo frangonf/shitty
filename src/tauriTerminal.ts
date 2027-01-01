@@ -3,6 +3,10 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { decodeSnapshot, demoSnapshot } from "./terminal/snapshot";
 import type { TerminalHost } from "./terminal/terminalHost";
 
+export function setTerminalGraphics(sessionId: number, enabled: boolean) {
+  return invoke<void>("session_graphics", { sessionId, enabled });
+}
+
 export function tauriTerminal(
   sessionId: number,
   withFeed: boolean,
@@ -17,6 +21,8 @@ export function tauriTerminal(
     return sent;
   };
   const host: TerminalHost = {
+    readImage: (imageId, generation) =>
+      invoke<ArrayBuffer>("session_image", { sessionId, imageId, generation }),
     async readFrame(metrics) {
       const bytes = await invoke<ArrayBuffer>("session_frame", { sessionId });
       return metrics.measure("decode", () => decodeSnapshot(bytes));

@@ -140,7 +140,44 @@ Connections end when the app process exits.
 The new delivery sequence brings persistence and structured agent work forward.
 The original MVP checklist continues to describe the generic terminal path.
 Keep optional features explicit. Never infer agent events from terminal text.
-Kitty images and additional shells remain outside the stack.
+Additional shells remain outside the stack.
+
+## SSH terminal images
+
+On supported WebViews, **Settings → SSH terminal images** controls direct
+Kitty graphics across live, new and saved SSH sessions. E-ink appearance
+turns images off while preserving the choice. Mosh keeps them off. Disabling
+images releases their storage. An application must retransmit its images to
+show them after re-enabling.
+
+The rigid Canvas grid follows Ghostty through primary scrollback and the
+alternate screen. Visible images temporarily take precedence over ShittyUI.
+The [architecture decision](ADR-0001-architecture.md) describes the budgets
+and binary snapshot contract. File, temporary-file and shared-memory transfers
+are disabled. Multiplexer passthrough is outside this compatibility check.
+
+The [loopback test](../src-tauri/tests/ssh_terminal_graphics.rs) runs
+the session manager against an embedded SSH server. It checks ordered
+replies, frame edits, asset revocation, rejected local media and pixel
+resizes. The separate browser replay checks the Canvas layers. These
+fixtures leave physical Android and live server acceptance open.
+
+For the offline check, set `CHROME` to a local Chromium executable if the
+Playwright browser is unavailable. With the Linux development shell ready,
+run the fixed synthetic image stream through Rust and a disposable headless
+browser. No SSH account or display server is required.
+
+```bash
+set -o pipefail
+mise exec -- jdix dev -- cargo run --locked --quiet \
+  --manifest-path src-tauri/Cargo.toml --example terminal_images |
+  mise exec -- node scripts/smoke-terminal-images.ts
+```
+
+The check reads Canvas pixels at two display scales after edits, composition,
+scroll-independent redraws, alternate-screen restoration, Unicode placeholder
+rows and deletion. It also checks asset reuse. Physical Android and E-ink
+verification remain open.
 
 ## Scroll ownership
 
