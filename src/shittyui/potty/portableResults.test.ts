@@ -67,6 +67,35 @@ describe("guest result files", () => {
       readResults(source.replace('{"format"', '{"__proto__":{},"format"')),
     ).toThrow();
   });
+  it("shows hidden characters from captured output for review", () => {
+    const captured = excerpt({
+      ...command,
+      output: ["a\u202eb\tc", "\u0007 d"],
+    });
+    expect(captured.text).toBe("a\ufffdb\tc\n\ufffd d");
+    expect(readResults(serializeResults([captured]))).toEqual([captured]);
+  });
+  it("says which result to change and why", () => {
+    const save =
+      (...results: (typeof item)[]) =>
+      () =>
+        serializeResults(results);
+    expect(save(item, { ...item, label: " " })).toThrow(
+      "Enter a label in result 2.",
+    );
+    expect(save({ ...item, label: "a\u202e" })).toThrow(/control.*label/);
+    expect(save({ ...item, text: " \n" })).toThrow(
+      "Enter some text in result 1.",
+    );
+    expect(save({ ...item, text: "a\u202e" })).toThrow(/control.*text/);
+    expect(save({ ...item, text: "a".repeat(65537) })).toThrow(/65536/);
+    const large = { ...item, text: "a".repeat(65536) };
+    expect(save(large, large, large, large)).toThrow(/257 KiB.*256 KiB/);
+  });
+  it("keeps exit codes above 255", () => {
+    const result = { ...item, exitStatus: 3221225477 };
+    expect(readResults(serializeResults([result]))).toEqual([result]);
+  });
   it("bounds count, characters and encoded bytes", () => {
     expect(() => serializeResults([])).toThrow();
     expect(() =>

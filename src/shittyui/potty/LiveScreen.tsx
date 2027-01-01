@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { density, watchDensity } from "../../terminal/density";
 import { TerminalGrid } from "../../terminal/LiveVtSurface";
 import type { ShittyUiHandle } from "@shittyui/react";
 import {
@@ -20,7 +21,7 @@ const cellHeight = 18;
 
 type Pitch = { width: number; height: number };
 const pitch = (n: number) =>
-  Math.max(1, Math.min(256, Math.round(n * window.devicePixelRatio)));
+  Math.max(1, Math.min(256, Math.round(n * density())));
 
 function ImagePlanes({ snapshot, cell }: { snapshot: Snapshot; cell: Pitch }) {
   const below = useRef<HTMLCanvasElement>(null);
@@ -40,7 +41,13 @@ function ImagePlanes({ snapshot, cell }: { snapshot: Snapshot; cell: Pitch }) {
     height: Math.max(1, Math.floor(height * scale)),
   };
   useLayoutEffect(() => {
-    const view = createGraphicsRenderer(below.current!, above.current!);
+    let view: GraphicsRenderer;
+    try {
+      view = createGraphicsRenderer(below.current!, above.current!);
+    } catch {
+      // The browser can run out of canvas memory. Keep the text screen usable.
+      return;
+    }
     renderer.current = view;
     return () => {
       renderer.current = null;
@@ -251,12 +258,12 @@ export function LiveScreen({
     const observer = new ResizeObserver(resize);
     observer.observe(el);
     observer.observe(probe.current!);
-    resize();
-    window.addEventListener("resize", resize);
+    // Runs once now, then on window resizes and display scale changes.
+    const unwatch = watchDensity(resize);
     document.addEventListener("visibilitychange", resize);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", resize);
+      unwatch();
       document.removeEventListener("visibilitychange", resize);
     };
   }, [job, reader, wide]);
@@ -326,10 +333,17 @@ export function LiveKeys({
     pressed.current.clear();
     composing.current = undefined;
   }
+  // No key-up arrives after focus moves, so release held keys, newest first.
+  function releaseInput(job: LiveJob) {
+    const held = [...pressed.current.values()].reverse();
+    clearInput();
+    for (const key of held) job.send({ ...key, action: "release" });
+  }
   useLayoutEffect(() => {
     clearInput();
-    window.addEventListener("blur", clearInput);
-    return () => window.removeEventListener("blur", clearInput);
+    const release = () => releaseInput(job);
+    window.addEventListener("blur", release);
+    return () => window.removeEventListener("blur", release);
   }, [job, classic]);
   const [confirmEnd, setConfirmEnd] = useState(false);
   function commit(input: HTMLTextAreaElement) {
@@ -376,7 +390,7 @@ export function LiveKeys({
             spellCheck={false}
             onFocus={() => job.send({ type: "focus", focused: true })}
             onBlur={(e) => {
-              clearInput();
+              releaseInput(job);
               e.currentTarget.value = "";
               job.send({ type: "focus", focused: false });
             }}

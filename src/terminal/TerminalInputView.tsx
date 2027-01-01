@@ -62,7 +62,9 @@ export const TerminalInput = forwardRef<
   const composing = useRef(false);
   // Only release keys this sink accepted. A key-up can land in a new
   // session, after composition or after the remote app handed back the PTY.
-  const held = useRef(new Map<string, KeyModifiers>());
+  const held = useRef(
+    new Map<string, { input: KeyInput; sticky: KeyModifiers }>(),
+  );
 
   const resetMirror = (): void => {
     composing.current = false;
@@ -117,6 +119,22 @@ export const TerminalInput = forwardRef<
     if (Array.from(next).length > MAX_MIRROR_CODEPOINTS) resetMirror();
   };
 
+  // No key-up arrives after focus moves or a composition starts. Release the
+  // keys here, newest first, or the remote app keeps treating them as held.
+  const releaseHeld = (): void => {
+    const keys = [...held.current.values()].reverse();
+    held.current.clear();
+    if (disabled) return;
+    for (const { input } of keys) {
+      const modifiers = { ...input.modifiers };
+      const own = /^(shift|control|alt|meta)(?:Left|Right)$/.exec(
+        input.code.kind,
+      )?.[1];
+      if (own) modifiers[own as "shift" | "control" | "alt" | "meta"] = false;
+      onKey({ ...input, modifiers, action: "release" });
+    }
+  };
+
   const onInput = (event: FormEvent<HTMLTextAreaElement>): void => {
     if (!composing.current) emitMutation(event.currentTarget.value);
   };
@@ -155,11 +173,12 @@ export const TerminalInput = forwardRef<
     )
       return;
     event.preventDefault();
-    const sticky = held.current.get(id) ?? (modifier ? NO_MODIFIERS : armed);
+    const sticky =
+      held.current.get(id)?.sticky ?? (modifier ? NO_MODIFIERS : armed);
     if (released) held.current.delete(id);
     else {
       if (event.repeat && !held.current.has(id)) return;
-      held.current.set(id, sticky);
+      held.current.set(id, { input, sticky });
       if (!modifier) resetMirror();
     }
     if (sticky.control || sticky.shift || sticky.alt) {
@@ -187,9 +206,9 @@ export const TerminalInput = forwardRef<
       onInput={onInput}
       onKeyDown={(event) => emitKey(event, false)}
       onKeyUp={(event) => emitKey(event, true)}
-      onBlur={() => held.current.clear()}
+      onBlur={releaseHeld}
       onCompositionStart={() => {
-        held.current.clear();
+        releaseHeld();
         composing.current = true;
       }}
       onCompositionEnd={(event) => {

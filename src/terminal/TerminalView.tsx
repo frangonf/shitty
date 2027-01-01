@@ -1,3 +1,4 @@
+import { density, watchDensity } from "./density";
 import {
   useEffect,
   useMemo,
@@ -52,27 +53,6 @@ interface TerminalViewProps {
   onMouse?: (input: MouseInput) => void;
   onScroll?: (deltaRows: number) => void;
   onRefreshRegion?: ((region: RefreshBounds) => void) | undefined;
-}
-
-function density() {
-  return window.devicePixelRatio || 1;
-}
-
-// Moving between displays or changing zoom can leave the CSS box unchanged.
-function watchDensity(notify: () => void) {
-  let resolution: MediaQueryList | undefined;
-  const update = () => {
-    resolution?.removeEventListener?.("change", update);
-    resolution = window.matchMedia?.(`(resolution: ${density()}dppx)`);
-    resolution?.addEventListener?.("change", update);
-    notify();
-  };
-  update();
-  window.addEventListener("resize", update);
-  return () => {
-    window.removeEventListener("resize", update);
-    resolution?.removeEventListener?.("change", update);
-  };
 }
 
 function position(

@@ -39,6 +39,20 @@ scope.addEventListener("activate", (event) => {
   );
 });
 
+// The page can't tell which cache belongs to this worker. Answer for it.
+scope.addEventListener("message", (event) => {
+  const port = event.ports[0];
+  if (event.data !== "saved" || !port) return;
+  event.waitUntil(
+    (async () => {
+      const stored =
+        (await caches.has(revision)) &&
+        (await (await caches.open(revision)).keys()).length >= paths.size;
+      port.postMessage(stored);
+    })(),
+  );
+});
+
 scope.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
